@@ -1,10 +1,23 @@
+import 'ocr.dart';
+import 'dart:isolate';
 import 'dart:math';
 import 'package:pdfrx/pdfrx.dart';
 import '../domain/paper.dart';
 import 'importer.dart';
 
 class Line {
-  Line(this.text, this.x, this.right, this.y, this.size, this.page, this.edge);
+  Line(
+    this.text,
+    this.x,
+    this.right,
+    this.y,
+    this.size,
+    this.page,
+    this.edge,
+    this.height,
+  );
+  final double height;
+  List<double> get box => [x, y / height, right, (y + size) / height];
   final String text;
   final double x, right, y, size;
   final int page;
@@ -32,6 +45,7 @@ List<Line> lines(PdfPageRawText raw, double width, double height, int page) {
         boxes.map((b) => b.height).reduce(max),
         page,
         y < height * .08 || y > height * .92,
+        height,
       ),
     );
   }
@@ -77,13 +91,23 @@ class ScientificParser implements Parser {
   @override
   Future<Json> parse(PdfDocument doc, String fallback) async {
     final all = <Line>[];
+    final scanned = <int>[], missing = <int>[];
     for (final page in doc.pages) {
-      final raw = await page.loadText();
+      var raw = await page.loadText();
+      if (raw == null || raw.fullText.trim().isEmpty) {
+        raw = await recognize(page);
+        if (raw == null) {
+          missing.add(page.pageNumber);
+        } else {
+          scanned.add(page.pageNumber);
+        }
+      }
       if (raw != null) {
         all.addAll(lines(raw, page.width, page.height, page.pageNumber));
       }
     }
-    return structure(all, fallback);
+    final data = await Isolate.run(() => structure(all, fallback));
+    return {...data, 'ocr': scanned, 'missing': missing};
   }
 }
 
@@ -111,7 +135,13 @@ Json structure(List<Line> all, String fallback) {
       : first.reduce((a, b) => a.size >= b.size ? a : b);
   final title = titleLine?.text ?? fallback;
   final blocks = <Json>[
-    {'kind': 'title', 'page': 1, 'text': title, 'section': 0},
+    {
+      'kind': 'title',
+      'boxes': [if (titleLine != null) titleLine.box],
+      'page': 1,
+      'text': title,
+      'section': 0,
+    },
   ];
   int section = 0;
   final abs = rows.indexWhere((l) => abstract.hasMatch(l.text));
@@ -130,6 +160,7 @@ Json structure(List<Line> all, String fallback) {
       section = blocks.length;
       blocks.add({
         'text': 'Abstract',
+        'boxes': [l.box],
         'kind': 'heading',
         'page': l.page,
         'section': section,
@@ -162,6 +193,7 @@ Json structure(List<Line> all, String fallback) {
         l.y - prev.y < 1.95 * body &&
         (l.x - prev.x).abs() < .018 &&
         !RegExp(r'[.?!:]$').hasMatch(prev.text)) {
+      blocks.last['boxes'].add(l.box);
       final String old = blocks.last['text'];
       blocks.last['text'] = old.endsWith('-')
           ? old.substring(0, old.length - 1) + s
@@ -169,6 +201,7 @@ Json structure(List<Line> all, String fallback) {
     } else {
       blocks.add({
         'text': s,
+        'boxes': [l.box],
         'kind': kind,
         'page': l.page,
         'section': section,

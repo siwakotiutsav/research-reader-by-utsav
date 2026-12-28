@@ -21,7 +21,7 @@ Package: research-reader
 Version: 0.2.0
 Architecture: $arch
 Maintainer: Utsav <developer@localhost>
-Depends: libgtk-3-0 | libgtk-3-0t64, libstdc++6, libgl1, espeak-ng, ffmpeg, xdg-desktop-portal
+Depends: libgtk-3-0 | libgtk-3-0t64, libstdc++6, libgl1, espeak-ng, tesseract-ocr, tesseract-ocr-eng, ffmpeg, xdg-desktop-portal
 Description: Research Reader by Utsav - local academic reading and narration
 CONTROL
 cat >"$stage/usr/share/applications/research-reader.desktop" <<DESKTOP

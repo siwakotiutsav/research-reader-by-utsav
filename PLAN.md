@@ -30,3 +30,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 - See docs/STATUS.md for remaining acceptance criteria. The milestone commits document increments and do not certify feature completeness.
 - 12 Document validation, licensing and publication blocked by GitHub HTTP 401
 - 13 Install opt-in, digest-checked Piper and Kokoro packs and verify both synthesize in Sherpa-ONNX
+- 14 Test scanner fallback with an image-only fixture, add PDF line overlays and tap-to-read

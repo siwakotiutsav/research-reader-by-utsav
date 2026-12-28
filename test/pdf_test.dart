@@ -33,6 +33,15 @@ void main() {
       expect(info["title"], "Signals in Quiet Rooms");
       expect(info["abstract"], contains("128"));
       final rows = info["blocks"] as List;
+      expect(rows.first["boxes"], isNotEmpty);
+      if (Platform.environment["TEST_OCR"] == "1") {
+        final scan = await PdfDocument.openFile("test/fixtures/scan.pdf");
+        final data = await ScientificParser().parse(scan, "fallback");
+        await scan.dispose();
+        expect(data["ocr"], [1]);
+        expect(data["title"], "Quiet Signals");
+        expect(data["abstract"], contains("brain activity"));
+      }
       expect(
         rows.map((b) => b["text"]),
         containsAllInOrder([

@@ -68,7 +68,8 @@ class _Desk extends State<Workspace> {
       query = '';
   Model? downloading;
   double fraction = 0;
-  bool busy = false,
+  bool tapToRead = false,
+      busy = false,
       sidebar = true,
       details = true,
       original = false,
@@ -143,7 +144,7 @@ class _Desk extends State<Workspace> {
         scroll.jumpTo(index: p.index, alignment: .15);
       }
       if (original && pdf.isReady) {
-        pdf.goToPage(pageNumber: p.blocks[p.index]['page']);
+        follow(pdf, p.blocks[p.index], MediaQuery.disableAnimationsOf(context));
       }
     }
   }

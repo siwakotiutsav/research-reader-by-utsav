@@ -287,6 +287,14 @@ extension _ReaderUI on _Desk {
                 },
                 child: Text('$page / ${p.data['pages']}'),
               ),
+              if (p.blocks.any((b) => b['boxes'] != null))
+                icon(
+                  tapToRead ? 'Turn off tap to read' : 'Tap PDF to read',
+                  tapToRead
+                      ? Icons.record_voice_over
+                      : Icons.touch_app_outlined,
+                  () => refresh(() => tapToRead = !tapToRead),
+                ),
               icon('Zoom out', Icons.remove, () {
                 if (pdf.isReady) pdf.zoomDown();
               }),
@@ -343,6 +351,14 @@ extension _ReaderUI on _Desk {
                   });
                 refresh();
               },
+              paper: p,
+              active: player.playing,
+              read: tapToRead
+                  ? (i) {
+                      p.data.remove('selected');
+                      player.jump(p, i, prefs, play: true);
+                    }
+                  : null,
               key: ValueKey(p.id),
             ),
           ),
@@ -354,8 +370,12 @@ extension _ReaderUI on _Desk {
         constraints: const BoxConstraints(maxWidth: 820),
         child: Column(
           children: [
+            if ((p.data['ocr'] as List?)?.isNotEmpty == true)
+              const Text('OCR text · confirm numbers against the PDF'),
+            if ((p.data['missing'] as List?)?.isNotEmpty == true)
+              Text("No text on pages ${p.data['missing'].join(', ')}"),
             if (p.blocks.length == 1)
-              const Text('No body text detected. OCR is unavailable.'),
+              const Text('No readable body text found. Use the original PDF.'),
             if (p.data['selected'] != null)
               TextButton(
                 onPressed: modes,
