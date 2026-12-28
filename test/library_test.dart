@@ -1,3 +1,4 @@
+import 'package:research_reader/features/catalog.dart';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:research_reader/data/library.dart';
@@ -27,6 +28,12 @@ void main() {
     db.save(p);
     db.save(p);
     db.rename('A', 'C');
+    db.assign(p, "C", false);
+    expect(db.list("C", "quant", "title").single.id, id);
+    db.assign(p, "C", true);
+    p.data["authors"] = "Tester";
+    db.save(p);
+    expect(db.find("Tester").single.id, id);
     expect(db.groups['B']['parent'], 'C');
     expect(db.find('quant result').single.labels, contains('C'));
     final backup = await db.backup(root);

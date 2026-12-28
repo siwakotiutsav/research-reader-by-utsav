@@ -161,7 +161,7 @@ PRAGMA user_version=1; COMMIT;''');
       if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(p.id) ||
           p.blocks.isEmpty ||
           p.title.isEmpty ||
-          p.labels is! List<String> && record['labels'] is! List) {
+          record['labels'] is! List) {
         throw FormatException('Invalid record');
       }
       final f = File('${dir.path}/${p.id}.pdf');
