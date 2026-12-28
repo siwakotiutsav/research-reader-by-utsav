@@ -19,3 +19,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 - 02 Test SQLite migration, FTS, labels and verified snapshots
 - 03 Validate PDFium rendering, duplicate detection and byte-preserving import
 - 04 Check geometric column order, title, abstract, Discussion and references against PDFium
+- 05 Test citation, equation, quantity and pronunciation rules
