@@ -16,3 +16,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 
 ## Evidence
 - 01 Scaffold native runners and test dark theme
+- 02 Test SQLite migration, FTS, labels and verified snapshots
