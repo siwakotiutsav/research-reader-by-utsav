@@ -97,7 +97,7 @@ extension _Preferences on _Desk {
     );
     if (result != null) setting('voice', result);
   });
-  Future<void> snapshot(bool restore) => safe(() async {
+  Future<void> snapshot(bool restore, {bool zip = false}) => safe(() async {
     if (restore &&
         !await confirm(
           context,
@@ -105,20 +105,53 @@ extension _Preferences on _Desk {
         )) {
       return;
     }
-    final directory = await FilePicker.platform.getDirectoryPath();
-    if (directory == null) return;
+    String? directory;
+    if (!zip) {
+      directory = await FilePicker.platform.getDirectoryPath();
+      if (directory == null) return;
+    }
     refresh(() => busy = true);
     try {
       if (restore) {
         await player.pause();
-        await db.restore(Directory(directory));
+        if (zip) {
+          final path = (await FilePicker.platform.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: ['zip'],
+          ))?.files.single.path;
+          if (path == null) return;
+          await db.importZip(File(path));
+        } else {
+          await db.restore(Directory(directory!));
+        }
         player.current = null;
         current = db.papers[prefs['current']];
         choose('All papers');
         widget.theme();
         notice('Library restored');
       } else {
-        final dir = await db.backup(Directory(directory));
+        if (zip) {
+          final tmp = await Directory.systemTemp.createTemp('export');
+          try {
+            final archive = File('${tmp.path}/reader.zip');
+            await db.exportZip(archive);
+            if (Platform.isAndroid &&
+                await archive.length() > 128 * 1024 * 1024) {
+              throw StateError('Android export limit is 128 MiB');
+            }
+            final path = await FilePicker.platform.saveFile(
+              fileName: 'research-library.zip',
+              bytes: Platform.isAndroid ? await archive.readAsBytes() : null,
+            );
+            if (path == null) return;
+            if (!Platform.isAndroid) await archive.copy(path);
+            notice('Saved portable backup');
+          } finally {
+            await tmp.delete(recursive: true);
+          }
+          return;
+        }
+        final dir = await db.backup(Directory(directory!));
         notice('Saved to ${dir.path}');
       }
     } finally {
@@ -232,8 +265,20 @@ extension _Preferences on _Desk {
               leading: const Icon(Icons.restore),
               onTap: busy ? null : () => snapshot(true),
             ),
-          ] else
-            const ListTile(title: Text('Folder backup unavailable on Android')),
+          ],
+          ListTile(
+            title: const Text('Export library ZIP'),
+            subtitle: const Text(
+              'Includes PDFs and private notes. Store securely.',
+            ),
+            leading: const Icon(Icons.archive_outlined),
+            onTap: busy ? null : () => snapshot(false, zip: true),
+          ),
+          ListTile(
+            title: const Text('Restore library ZIP'),
+            leading: const Icon(Icons.unarchive_outlined),
+            onTap: busy ? null : () => snapshot(true, zip: true),
+          ),
           const AboutListTile(
             applicationName: 'Research Reader by Utsav',
             applicationVersion: '0.2.0 · Development build',

@@ -295,6 +295,26 @@ extension _CatalogUI on _Desk {
                     () => refresh(selected.clear),
                   ),
                   Text('${selected.length} selected'),
+                  if (selected.length == 2 && filter != 'Trash')
+                    icon(
+                      'Merge into first selection',
+                      Icons.merge,
+                      () => safe(() async {
+                        final keep = selected.first, other = selected.last;
+                        if (!await confirm(
+                          context,
+                          'Keep “${keep.title}” and move “${other.title}” to Trash? Matching marks transfer. Unmatched marks become paper notes. The original record remains recoverable.',
+                        ))
+                          return;
+                        await player.pause();
+                        db.merge(keep, other);
+                        if (current == other) current = keep;
+                        player.current = null;
+                        focus = keep;
+                        selected.clear();
+                        refresh();
+                      }),
+                    ),
                   const Spacer(),
                   TextButton(
                     onPressed: () => assign(selected.toList()),

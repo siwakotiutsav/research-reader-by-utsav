@@ -93,26 +93,102 @@ PRAGMA user_version=1; COMMIT;''');
       ]);
       return;
     }
-    transaction(() {
-      db.execute('DELETE FROM positions WHERE id=?', [p.id]);
-      db.execute('INSERT OR REPLACE INTO records VALUES(?,?)', [
-        p.id,
-        jsonEncode(p.data),
-      ]);
-      if (index) {
-        db.execute('DELETE FROM search WHERE id=?', [p.id]);
-        db.execute('INSERT INTO search VALUES(?,?)', [
-          p.id,
-          [
-            ...p.data.entries
-                .where((e) => !['blocks', 'path', 'id'].contains(e.key))
-                .map((e) => e.value),
-            ...p.blocks.map((b) => b['text']),
-          ].join(' '),
-        ]);
-      }
-    });
+    transaction(() => _write(p));
     papers[p.id] = p;
+  }
+
+  void _write(Paper p) {
+    db.execute('DELETE FROM positions WHERE id=?', [p.id]);
+    db.execute('INSERT OR REPLACE INTO records VALUES(?,?)', [
+      p.id,
+      jsonEncode(p.data),
+    ]);
+    {
+      db.execute('DELETE FROM search WHERE id=?', [p.id]);
+      db.execute('INSERT INTO search VALUES(?,?)', [
+        p.id,
+        [
+          ...p.data.entries
+              .where((e) => !['blocks', 'path', 'id'].contains(e.key))
+              .map((e) => e.value),
+          ...p.blocks.map((b) => b['text']),
+        ].join(' '),
+      ]);
+    }
+  }
+
+  // Keep the source recoverable. Only transfer marks onto identical paragraphs.
+  void merge(Paper target, Paper source) {
+    if (target.id == source.id)
+      throw ArgumentError('Select two different records');
+    final a = target.data, b = source.data;
+    final notes = <String>{
+      for (final item in [a['notes'], b['notes']])
+        if (item is String && item.isNotEmpty) item,
+    };
+    final lookup = <String, List<int>>{};
+    for (final (i, block) in target.blocks.indexed) {
+      (lookup[block['text']] ??= []).add(i);
+    }
+    int? match(int i) {
+      final text = source.blocks[i]['text'];
+      if (i < target.blocks.length && target.blocks[i]['text'] == text)
+        return i;
+      final hits = lookup[text];
+      return hits?.length == 1 ? hits!.first : null;
+    }
+
+    for (final e in source.marks.entries) {
+      if ((e.value as Map).isEmpty) continue;
+      final i = int.parse(e.key), j = match(i);
+      if (j == null) {
+        notes.add(
+          'From ${source.title}, page ${source.blocks[i]['page']} (${e.value.keys.join(', ')})\n${source.blocks[i]['text']}\n${e.value['note'] ?? ''}',
+        );
+        continue;
+      }
+      final mark = target.mark(j);
+      final comments = {
+        for (final v in [mark['note'], e.value['note']])
+          if (v != null) v,
+      };
+      mark.addAll(e.value);
+      if (comments.isNotEmpty) mark['note'] = comments.join('\n\n');
+    }
+    a['notes'] = notes.join('\n\n');
+    a['labels'] = {...target.labels, ...source.labels}.toList();
+    for (final k in [
+      'authors',
+      'journal',
+      'year',
+      'doi',
+      'abstract',
+      'keywords',
+    ]) {
+      if ((a[k] ?? '') == '') a[k] = b[k] ?? '';
+    }
+    for (final k in ['done', 'star']) {
+      if (b[k] == true) a[k] = true;
+    }
+    final position = match(source.index);
+    if (position != null &&
+        (position > target.index ||
+            (position == target.index &&
+                (b['chunk'] ?? 0) > (a['chunk'] ?? 0)))) {
+      a['index'] = position;
+      a['chunk'] = b['chunk'] ?? 0;
+      a['page'] = target.blocks[position]['page'];
+      a['selected'] = null;
+    }
+    if ((b['opened'] ?? '').toString().compareTo(a['opened'] ?? '') > 0)
+      a['opened'] = b['opened'];
+    b['trash'] = true;
+    if (settings['current'] == source.id) settings['current'] = target.id;
+    transaction(() {
+      _write(target);
+      _write(source);
+      config();
+    });
   }
 
   List<Paper> find(String query) {
@@ -183,6 +259,18 @@ PRAGMA user_version=1; COMMIT;''');
     if (m['version'] != 1) {
       throw FormatException('Unknown backup');
     }
+    final Json groupsMap = m['groups'], settingsMap = m['settings'];
+    if (![0, 1, 2].contains(settingsMap['theme'] ?? 0))
+      throw const FormatException('Invalid theme');
+    for (final k in groupsMap.keys) {
+      String? cursor = k;
+      final path = <String>{};
+      while (cursor != null) {
+        if (!path.add(cursor) || !groupsMap.containsKey(cursor))
+          throw const FormatException('Invalid collection hierarchy');
+        cursor = groupsMap[cursor]['parent'];
+      }
+    }
     final docs = <Paper>[];
     for (final Json record in m['papers']) {
       final p = Paper(record..remove('path'));
@@ -191,6 +279,17 @@ PRAGMA user_version=1; COMMIT;''');
           p.title.isEmpty ||
           record['labels'] is! List) {
         throw FormatException('Invalid record');
+      }
+      if (p.index < 0 ||
+          p.index >= p.blocks.length ||
+          p.labels.any((key) => !groupsMap.containsKey(key)) ||
+          p.blocks.any(
+            (b) => b['text'] is! String || b['page'] is! int || b['page'] < 1,
+          ) ||
+          p.marks.keys.any(
+            (key) => int.parse(key) < 0 || int.parse(key) >= p.blocks.length,
+          )) {
+        throw const FormatException('Invalid paper data');
       }
       final f = File('${dir.path}/${p.id}.pdf');
       if (await digest(f) != p.id) {
@@ -212,14 +311,7 @@ PRAGMA user_version=1; COMMIT;''');
       settings = m['settings'];
       config();
       for (final p in docs) {
-        db.execute('insert into records values(?,?)', [
-          p.id,
-          jsonEncode(p.data),
-        ]);
-        db.execute('insert into search values(?,?)', [
-          p.id,
-          jsonEncode(p.data),
-        ]);
+        _write(p);
       }
     });
     reload();
