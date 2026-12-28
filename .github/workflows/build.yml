@@ -1,0 +1,88 @@
+name: Native validation
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.35.7', cache: true}
+      - run: sudo apt-get update && sudo apt-get install -y clang ninja-build cmake libgtk-3-dev libsqlite3-dev espeak-ng ffmpeg xvfb
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test
+      - run: flutter analyze
+      - run: flutter build linux
+      - name: Unit, native engine and widget tests
+        run: |
+          export PDFIUM_PATH="$PWD/build/linux/x64/release/bundle/lib/libpdfium.so"
+          engine="$FLUTTER_ROOT/bin/cache/artifacts/engine/linux-x64/lib"
+          mkdir -p "$engine"
+          cp "$PDFIUM_PATH" "$engine/"
+          SDL_AUDIODRIVER=dummy flutter test
+      - run: xvfb-run -a flutter test -d linux integration_test/app_test.dart
+  packages:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: linux, cpu: x64}
+          - {os: ubuntu-24.04-arm, target: linux, cpu: arm64}
+          - {os: windows-2022, target: windows, cpu: x64}
+          - {os: windows-11-arm, target: windows, cpu: arm64}
+          - {os: macos-15, target: macos, cpu: arm64}
+          - {os: macos-15-intel, target: macos, cpu: x86_64}
+          - {os: ubuntu-24.04, target: android, cpu: arm}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'android'
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.35.7', cache: true}
+      - run: flutter pub get --enforce-lockfile
+      - if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang ninja-build cmake libgtk-3-dev libsqlite3-dev
+          flutter build linux
+          packaging/linux.sh
+          dpkg-deb --info dist/*.deb
+      - if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          flutter build windows --target-platform windows-${{ matrix.cpu }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $pdf = Get-ChildItem build/windows -Recurse -Filter pdfium.dll | Where-Object { $_.FullName -like '*pdfium*chromium*bin*' } | Select-Object -First 1
+          if (!$pdf) { throw 'PDFium notices not found' }
+          $resources = "build/windows/${{ matrix.cpu }}/runner/Release/pdfium-notices"
+          New-Item -Type Directory -Path $resources
+          Copy-Item "$($pdf.Directory.Parent.FullName)/LICENSE","$($pdf.Directory.Parent.FullName)/licenses" $resources -Recurse
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DCpu=${{ matrix.cpu }} packaging/windows.iss
+      - if: matrix.target == 'macos'
+        run: |
+          flutter build macos
+          mkdir -p dist build/dmg
+          cp -R build/macos/Build/Products/Release/*.app build/dmg/
+          cp LICENSE build/dmg/
+          lipo -verify_arch ${{ matrix.cpu }} build/dmg/*.app/Contents/MacOS/"Research Reader"
+          hdiutil create -srcfolder build/dmg -format UDZO dist/ResearchReader-macOS-${{ matrix.cpu }}.dmg
+          hdiutil verify dist/*.dmg
+      - if: matrix.target == 'android'
+        run: |
+          flutter build apk --split-per-abi --target-platform android-arm,android-arm64
+          flutter build appbundle --target-platform android-arm,android-arm64
+          mkdir dist
+          cp build/app/outputs/flutter-apk/*release.apk build/app/outputs/bundle/release/*.aab dist/
+          for file in dist/*; do unzip -tq "$file"; done
+      - shell: bash
+        run: |
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum * >SHA256SUMS; else shasum -a 256 * >SHA256SUMS; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: review-only-${{ matrix.target }}-${{ matrix.cpu }}
+          path: dist/
+          if-no-files-found: error
