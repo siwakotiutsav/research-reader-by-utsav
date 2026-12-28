@@ -29,3 +29,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 - Native integration subsequently passed on Linux x64. The Linux release was rebuilt in isolation and both final package payloads were launched.
 - See docs/STATUS.md for remaining acceptance criteria. The milestone commits document increments and do not certify feature completeness.
 - 12 Document validation, licensing and publication blocked by GitHub HTTP 401
+- 13 Install opt-in, digest-checked Piper and Kokoro packs and verify both synthesize in Sherpa-ONNX

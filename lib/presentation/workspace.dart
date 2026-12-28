@@ -1,3 +1,5 @@
+import '../platform/local_voice.dart';
+import '../platform/models.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:desktop_drop/desktop_drop.dart';
@@ -64,6 +66,8 @@ class _Desk extends State<Workspace> {
       sort = 'imported',
       screen = 'Library',
       query = '';
+  Model? downloading;
+  double fraction = 0;
   bool busy = false,
       sidebar = true,
       details = true,

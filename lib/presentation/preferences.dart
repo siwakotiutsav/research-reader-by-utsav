@@ -1,6 +1,70 @@
 part of 'workspace.dart';
 
 extension _Preferences on _Desk {
+  Widget pack(Model m, LocalVoice voice) {
+    final installed = m.folder(voice.models).existsSync();
+    final active = downloading == m;
+    return ListTile(
+      title: Text(m.label),
+      subtitle: active
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  fraction >= 1
+                      ? 'Verifying and unpacking…'
+                      : '${(100 * fraction).floor()}%',
+                ),
+                LinearProgressIndicator(value: fraction >= 1 ? null : fraction),
+              ],
+            )
+          : Text(
+              installed
+                  ? 'Installed · ${m.count} local voice(s)'
+                  : '${(m.bytes / 1000000).ceil()} MB · English · CPU',
+            ),
+      trailing: TextButton(
+        onPressed: downloading != null
+            ? null
+            : () => safe(() async {
+                if (installed) {
+                  if (!await confirm(
+                    context,
+                    'Remove ${m.label} from this device?',
+                  ))
+                    return;
+                  await player.pause();
+                  await voice.remove(m);
+                  if (Model.from(prefs['voice']) == m) setting('voice', null);
+                  refresh();
+                  return;
+                }
+                if (!await confirm(
+                  context,
+                  'Download ${m.label} from k2-fsa/sherpa-onnx on GitHub? The download uses ${(m.bytes / 1000000).ceil()} MB. Allow 500 MB free during installation. Only model files are requested.',
+                ))
+                  return;
+                refresh(() {
+                  downloading = m;
+                  fraction = 0;
+                });
+                try {
+                  await m.download(voice.models, (v) {
+                    if (v - fraction >= .01 || v == 1)
+                      refresh(() => fraction = v);
+                  });
+                  await player.pause();
+                  setting('voice', m.voices.first);
+                  notice('Voice installed and selected');
+                } finally {
+                  refresh(() => downloading = null);
+                }
+              }),
+        child: Text(installed ? 'Remove' : 'Install'),
+      ),
+    );
+  }
+
   Widget option(String name, String key, List<String> entries) => ListTile(
     title: Text(name),
     trailing: DropdownButton<String>(
@@ -79,6 +143,14 @@ extension _Preferences on _Desk {
             ),
           ),
           const Divider(),
+          if (widget.app.voice case final LocalVoice voice) ...[
+            const ListTile(
+              title: Text('Optional neural voices'),
+              subtitle: Text('Sherpa-ONNX · downloaded once, then offline'),
+            ),
+            for (final m in Model.values) pack(m, voice),
+          ],
+
           ListTile(
             title: Text(
               Platform.isLinux
@@ -131,13 +203,12 @@ extension _Preferences on _Desk {
               setting('terms', terms);
             },
           ),
-          if (Platform.isLinux)
+          if (widget.app.voice case final LocalVoice voice)
             ListTile(
               title: const Text('Clear generated audio'),
               onTap: () => safe(() async {
                 await player.pause();
-                final dir =
-                    (widget.app.voice as LinuxSpeech).generator.directory;
+                final dir = voice.cache;
                 if (await dir.exists()) {
                   await for (final f in dir.list(followLinks: false)) {
                     if (f is File && f.path.endsWith('.wav')) await f.delete();
@@ -165,7 +236,7 @@ extension _Preferences on _Desk {
             const ListTile(title: Text('Folder backup unavailable on Android')),
           const AboutListTile(
             applicationName: 'Research Reader by Utsav',
-            applicationVersion: '0.1.0 · Development build',
+            applicationVersion: '0.2.0 · Development build',
             applicationLegalese: 'Read research. Naturally.',
           ),
         ],

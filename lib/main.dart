@@ -1,3 +1,4 @@
+import 'platform/local_voice.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -18,7 +19,7 @@ Future<void> main(List<String> args) async {
     runApp(
       Research(
         db,
-        speech,
+        LocalVoice(speech, root),
         files: args.where((s) => s.toLowerCase().endsWith('.pdf')).toList(),
       ),
     );

@@ -1,7 +1,7 @@
 name: research_reader
 description: Local research library and offline paper narration by Utsav.
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+2
 environment:
   sdk: ^3.9.0
 dependencies:
@@ -17,6 +17,16 @@ dependencies:
   crypto: ^3.0.6
   scrollable_positioned_list: 0.3.8
   flutter_tts: ^4.2.3
+  sherpa_onnx: 1.12.20
+  sherpa_onnx_linux: 1.12.20
+  sherpa_onnx_android: 1.12.20
+  sherpa_onnx_windows: 1.12.20
+  sherpa_onnx_macos: 1.12.20
+  sherpa_onnx_ios: 1.12.20
+  archive: ^4.0.7
+  just_audio: ^0.10.5
+  audio_service: ^0.18.18
+  audio_session: ^0.2.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

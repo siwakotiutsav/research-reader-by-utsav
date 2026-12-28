@@ -18,7 +18,7 @@ cp -r "$base"/pdfium/*/{LICENSE,licenses} "$prefix/pdfium-notices/"
 cp assets/icon.png "$stage/usr/share/icons/hicolor/512x512/apps/research-reader.png"
 cat >"$stage/DEBIAN/control" <<CONTROL
 Package: research-reader
-Version: 0.1.0
+Version: 0.2.0
 Architecture: $arch
 Maintainer: Utsav <developer@localhost>
 Depends: libgtk-3-0 | libgtk-3-0t64, libstdc++6, libgl1, espeak-ng, ffmpeg, xdg-desktop-portal

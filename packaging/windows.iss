@@ -3,7 +3,7 @@
 #endif
 [Setup]
 AppName=Research Reader
-AppVersion=0.1.0
+AppVersion=0.2.0
 AppPublisher=Utsav
 DefaultDirName={autopf}\Research Reader
 DefaultGroupName=Research Reader
