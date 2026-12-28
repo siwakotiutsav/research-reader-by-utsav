@@ -26,3 +26,6 @@ Each numbered commit records its verification below. Partial milestones remain o
 - 09 Connect responsive workspace, reader, speech and branding at three tested widths
 - 10 Pass twelve tests and analysis, migrate progress and guard scientific measurements
 - 11 Build Linux x64 DEB and AppImage, smoke test via Xvfb and configure review-only CI
+- Native integration subsequently passed on Linux x64. The Linux release was rebuilt in isolation and both final package payloads were launched.
+- See docs/STATUS.md for remaining acceptance criteria. The milestone commits document increments and do not certify feature completeness.
+- 12 Document validation, licensing and publication blocked by GitHub HTTP 401
