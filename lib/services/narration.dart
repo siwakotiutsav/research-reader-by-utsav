@@ -69,6 +69,16 @@ String clean(
   bool formula = false,
 }) {
   var s = input.trim();
+  s = s.replaceAllMapped(
+    RegExp(
+      r'\$((?:[npNP]\s*[=<>≤≥]\s*)?[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\\?%?)\$',
+    ),
+    (m) => m[1]!.replaceAll(r'\%', '%'),
+  );
+  s = s.replaceAllMapped(
+    RegExp(r'(\d+(?:\.\d+)?)\s*[×x]\s*10\^\{?([+-]?\d+)\}?'),
+    (m) => '${m[1]}e${m[2]}',
+  );
   if (formula || equation.hasMatch(s)) {
     if (math == 'Simple' &&
         RegExp(r'^[a-zA-Z]\s*=\s*-?\d+(\.\d+)?$').hasMatch(s)) {
@@ -121,9 +131,11 @@ String clean(
 
 String spoken(Json b, Json settings) =>
     b['override'] ??
-    clean(
-      b['text'],
-      math: settings['math'] ?? 'Skip',
-      terms: settings['terms'] ?? {},
-      formula: b['kind'] == 'math',
-    );
+    (b['kind'] == 'table' || b['kind'] == 'footnote'
+        ? ''
+        : clean(
+            b['text'],
+            math: settings['math'] ?? 'Skip',
+            terms: settings['terms'] ?? {},
+            formula: b['kind'] == 'math',
+          ));

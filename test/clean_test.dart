@@ -28,6 +28,9 @@ void main() {
       clean('94.5% of 128 participants'),
       'ninety-four point five percent of one hundred twenty-eight participants',
     );
+    expect(clean(r'Sample $n = 128$.'), 'Sample n = one hundred twenty-eight.');
+    expect(clean(r'Yield $94.5\%$.'), 'Yield ninety-four point five percent.');
+    expect(clean('1.2 × 10^-5'), clean('1.2e-5'));
     expect(clean('0.001'), 'zero point zero zero one');
     expect(clean('1.2e-5'), 'one point two times ten to the power minus 5');
   });

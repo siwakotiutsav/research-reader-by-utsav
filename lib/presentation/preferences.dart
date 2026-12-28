@@ -31,8 +31,9 @@ extension _Preferences on _Desk {
                   if (!await confirm(
                     context,
                     'Remove ${m.label} from this device?',
-                  ))
+                  )) {
                     return;
+                  }
                   await player.pause();
                   await voice.remove(m);
                   if (Model.from(prefs['voice']) == m) setting('voice', null);
@@ -42,16 +43,18 @@ extension _Preferences on _Desk {
                 if (!await confirm(
                   context,
                   'Download ${m.label} from k2-fsa/sherpa-onnx on GitHub? The download uses ${(m.bytes / 1000000).ceil()} MB. Allow 500 MB free during installation. Only model files are requested.',
-                ))
+                )) {
                   return;
+                }
                 refresh(() {
                   downloading = m;
                   fraction = 0;
                 });
                 try {
                   await m.download(voice.models, (v) {
-                    if (v - fraction >= .01 || v == 1)
+                    if (v - fraction >= .01 || v == 1) {
                       refresh(() => fraction = v);
+                    }
                   });
                   await player.pause();
                   setting('voice', m.voices.first);

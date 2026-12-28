@@ -37,8 +37,9 @@ class LocalVoice implements Speech, TimedSpeech {
         .toString();
     return pending.putIfAbsent(key, () async {
       try {
-        if (!await model.folder(models).exists())
+        if (!await model.folder(models).exists()) {
           throw StateError('Install ${model.label} in Settings');
+        }
         await cache.create(recursive: true);
         final output = File('${cache.path}/$key.wav');
         if (await output.exists() && await output.length() > 44) return output;

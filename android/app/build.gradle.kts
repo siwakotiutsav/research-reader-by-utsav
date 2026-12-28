@@ -29,10 +29,20 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseStore = System.getenv("READER_KEYSTORE")
+    if (releaseStore != null) {
+        signingConfigs.create("distribution") {
+            storeFile = file(releaseStore)
+            storePassword = requireNotNull(System.getenv("READER_STORE_PASSWORD"))
+            keyAlias = requireNotNull(System.getenv("READER_KEY_ALIAS"))
+            keyPassword = requireNotNull(System.getenv("READER_KEY_PASSWORD"))
+        }
+    }
+
     buildTypes {
         release {
             // Local validation only. Never publish test-signed builds.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseStore == null) "debug" else "distribution")
         }
     }
 }

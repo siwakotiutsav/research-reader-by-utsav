@@ -6,6 +6,7 @@ const filters = {
   'All papers': Icons.library_books_outlined,
   'Favorites': Icons.star_outline,
   'Recent': Icons.history,
+  'New imports': Icons.new_releases_outlined,
   'Reading': Icons.headphones_outlined,
   'Unread': Icons.mark_email_unread_outlined,
   'Completed': Icons.task_alt,
@@ -39,6 +40,11 @@ extension Catalog on Library {
       return switch (filter) {
         'Favorites' => d['star'] == true,
         'Recent' => d['opened'] != null,
+        'New imports' =>
+          DateTime.tryParse(
+                d['imported'] ?? '',
+              )?.isAfter(DateTime.now().subtract(const Duration(days: 7))) ??
+              false,
         'Reading' => d['opened'] != null && d['done'] != true,
         'Unread' => d['opened'] == null,
         'Completed' => d['done'] == true,

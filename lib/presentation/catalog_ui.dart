@@ -160,7 +160,21 @@ extension _CatalogUI on _Desk {
       padding: const EdgeInsets.all(12),
       children: [
         for (final e in filters.entries) navRow(e.key, e.value),
-        for (final type in ['Collection', 'Tag', 'Smart collection']) ...[
+        if (db.groups.isNotEmpty)
+          TextFormField(
+            initialValue: labelsQuery,
+            decoration: const InputDecoration(
+              hintText: 'Find labels',
+              prefixIcon: Icon(Icons.search),
+            ),
+            onChanged: (s) => refresh(() => labelsQuery = s),
+          ),
+        for (final type in [
+          'Collection',
+          'Group',
+          'Tag',
+          'Smart collection',
+        ]) ...[
           const SizedBox(height: 12),
           Row(
             children: [
@@ -182,10 +196,16 @@ extension _CatalogUI on _Desk {
           for (final k
               in db
                   .descendants(null)
-                  .where((k) => db.groups[k]['type'] == type))
+                  .where(
+                    (k) =>
+                        db.groups[k]['type'] == type &&
+                        k.toLowerCase().contains(labelsQuery.toLowerCase()),
+                  ))
             navRow(
               k,
-              type == 'Tag'
+              type == 'Group'
+                  ? Icons.workspaces_outline
+                  : type == 'Tag'
                   ? Icons.sell_outlined
                   : type == 'Collection'
                   ? Icons.folder_outlined
@@ -304,8 +324,9 @@ extension _CatalogUI on _Desk {
                         if (!await confirm(
                           context,
                           'Keep “${keep.title}” and move “${other.title}” to Trash? Matching marks transfer. Unmatched marks become paper notes. The original record remains recoverable.',
-                        ))
+                        )) {
                           return;
+                        }
                         await player.pause();
                         db.merge(keep, other);
                         if (current == other) current = keep;

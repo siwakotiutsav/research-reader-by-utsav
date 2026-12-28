@@ -53,7 +53,7 @@ jobs:
       - if: matrix.target == 'windows'
         shell: pwsh
         run: |
-          flutter build windows --target-platform windows-${{ matrix.cpu }}
+          flutter build windows
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $pdf = Get-ChildItem build/windows -Recurse -Filter pdfium.dll | Where-Object { $_.FullName -like '*pdfium*chromium*bin*' } | Select-Object -First 1
           if (!$pdf) { throw 'PDFium notices not found' }
@@ -66,7 +66,7 @@ jobs:
           flutter build macos
           mkdir -p dist build/dmg
           cp -R build/macos/Build/Products/Release/*.app build/dmg/
-          cp LICENSE build/dmg/
+          cp -R LICENSE packaging/notices build/dmg/
           lipo -verify_arch ${{ matrix.cpu }} build/dmg/*.app/Contents/MacOS/"Research Reader"
           hdiutil create -srcfolder build/dmg -format UDZO dist/ResearchReader-macOS-${{ matrix.cpu }}.dmg
           hdiutil verify dist/*.dmg
@@ -86,3 +86,28 @@ jobs:
           name: review-only-${{ matrix.target }}-${{ matrix.cpu }}
           path: dist/
           if-no-files-found: error
+  android-smoke:
+    needs: check
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [pixel_6, pixel_c]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.35.7', cache: true}
+      - run: flutter pub get --enforce-lockfile
+      - name: Permit access to hosted hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          script: flutter test -d emulator-5554 integration_test/app_test.dart

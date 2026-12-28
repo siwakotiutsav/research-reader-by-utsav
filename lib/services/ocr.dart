@@ -63,8 +63,9 @@ Future<PdfPageRawText?> _read(
           return -1;
         },
       ) !=
-      0)
+      0) {
     return null;
+  }
   final text = StringBuffer();
   final boxes = <PdfRect>[];
   String? last;

@@ -384,7 +384,10 @@ extension _ReaderUI on _Desk {
             Expanded(
               child: ScrollablePositionedList.builder(
                 itemScrollController: scroll,
-                initialScrollIndex: p.index,
+                itemPositionsListener: visible,
+                initialScrollIndex: player.playing
+                    ? p.index
+                    : (p.data['visual'] ?? p.index),
                 padding: EdgeInsets.symmetric(
                   vertical: 24,
                   horizontal: phone ? 8 : 32,
@@ -428,7 +431,9 @@ extension _ReaderUI on _Desk {
                                       ),
                                     ),
                                   Text(
-                                    text.isEmpty ? '[Skipped]' : text,
+                                    text.isEmpty
+                                        ? '[Skipped · ${b['kind']}]'
+                                        : text,
                                     style: TextStyle(
                                       fontFamily: 'serif',
                                       height: 1.55,

@@ -13,6 +13,7 @@ prefix="$stage/opt/research-reader"
 mkdir -p "$stage"/{DEBIAN,usr/share/applications,usr/share/icons/hicolor/512x512/apps} "$prefix" dist
 cp -a "$base/bundle/." "$prefix/"
 cp LICENSE "$prefix/"
+cp -r packaging/notices "$prefix/"
 mkdir "$prefix/pdfium-notices"
 cp -r "$base"/pdfium/*/{LICENSE,licenses} "$prefix/pdfium-notices/"
 cp assets/icon.png "$stage/usr/share/icons/hicolor/512x512/apps/research-reader.png"

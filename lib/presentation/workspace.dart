@@ -68,6 +68,22 @@ class _Desk extends State<Workspace> {
   final pdf = PdfViewerController();
   PdfTextSearcher? finder;
   final scroll = ItemScrollController();
+  final visible = ItemPositionsListener.create();
+  String labelsQuery = '';
+  void rememberReading() {
+    final p = current;
+    if (p == null || player.playing || original || screen != 'Reader') return;
+    final indices = visible.itemPositions.value
+        .where((e) => e.itemTrailingEdge > 0 && e.itemLeadingEdge < 1)
+        .map((e) => e.index);
+    if (indices.isEmpty) return;
+    final i = indices.reduce((a, b) => a < b ? a : b);
+    if (i < p.blocks.length && p.data['visual'] != i) {
+      p.data['visual'] = i;
+      db.save(p, index: false);
+    }
+  }
+
   final search = TextEditingController();
   final selected = <Paper>{};
   Paper? focus, current;
@@ -107,6 +123,7 @@ class _Desk extends State<Workspace> {
   @override
   void initState() {
     super.initState();
+    visible.itemPositions.addListener(rememberReading);
     if (Platform.isAndroid) {
       shares.setMethodCallHandler((call) async {
         if (call.method == 'shared') {
@@ -143,6 +160,7 @@ class _Desk extends State<Workspace> {
   @override
   void dispose() {
     if (Platform.isAndroid) shares.setMethodCallHandler(null);
+    visible.itemPositions.removeListener(rememberReading);
     search.dispose();
     finder?.dispose();
     widget.app.voice.stop();
@@ -191,6 +209,7 @@ class _Desk extends State<Workspace> {
   void progress(Paper p) {
     if (!mounted) return;
     widget.app.media?.update(p, player.playing);
+    p.data['visual'] = p.index;
     db.save(p, index: false);
     refresh();
     if (current == p && screen == 'Reader') {

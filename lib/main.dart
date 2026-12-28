@@ -1,3 +1,4 @@
+import 'dart:ffi' show Abi;
 import 'platform/media.dart';
 import 'platform/local_voice.dart';
 import 'dart:io';
@@ -14,13 +15,16 @@ Future<void> main(List<String> args) async {
     await pdfrxFlutterInitialize();
     final root = await getApplicationSupportDirectory();
     final db = Library(Directory('${root.path}/Reader'));
-    final speech = Platform.isLinux
+    final Speech speech = Platform.isLinux
         ? LinuxSpeech(Synthesis(Directory('${root.path}/audio')))
         : SystemSpeech();
+    if (Abi.current() == Abi.windowsArm64) db.settings.remove('voice');
     runApp(
       Research(
         db,
-        LocalVoice(speech, root, db.touchAudio),
+        Abi.current() == Abi.windowsArm64
+            ? speech
+            : LocalVoice(speech, root, db.touchAudio),
         media: Platform.isAndroid ? await ReaderMedia.connect() : null,
         files: args.where((s) => s.toLowerCase().endsWith('.pdf')).toList(),
       ),

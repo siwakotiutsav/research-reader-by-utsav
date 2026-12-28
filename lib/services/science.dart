@@ -133,11 +133,24 @@ Json structure(List<Line> all, String fallback) {
   final titleLine = first.isEmpty
       ? null
       : first.reduce((a, b) => a.size >= b.size ? a : b);
-  final title = titleLine?.text ?? fallback;
+  final titleLines = <Line>[if (titleLine != null) titleLine];
+  if (titleLine != null && titleLine.size > body * 1.2) {
+    for (final l in first.skip(first.indexOf(titleLine) + 1)) {
+      if (l.size < titleLine.size * .9 ||
+          l.y - titleLines.last.y > 2.2 * titleLine.size ||
+          l.y <= titleLines.last.y) {
+        break;
+      }
+      titleLines.add(l);
+    }
+  }
+  final title = titleLines.isEmpty
+      ? fallback
+      : titleLines.map((l) => l.text).join(' ');
   final blocks = <Json>[
     {
       'kind': 'title',
-      'boxes': [if (titleLine != null) titleLine.box],
+      'boxes': [for (final line in titleLines) line.box],
       'page': 1,
       'text': title,
       'section': 0,
@@ -148,7 +161,9 @@ Json structure(List<Line> all, String fallback) {
   Line? prev;
   for (final (i, l) in rows.indexed) {
     var s = l.text;
-    if (l == titleLine || s == title || (i < abs && l.page == 1)) continue;
+    if (titleLines.contains(l) || s == title || (i < abs && l.page == 1)) {
+      continue;
+    }
     if (RegExp(
       r'^(?:\d+[. ]+)?(?:references|bibliography|literature cited|works cited)\s*:?$',
       caseSensitive: false,
@@ -169,7 +184,14 @@ Json structure(List<Line> all, String fallback) {
       prev = null;
       if (s.isEmpty) continue;
     }
-    if (equation.hasMatch(s)) {
+    if (RegExp(r'^(?:\S+\s{2,}){2,}\S+').hasMatch(s) &&
+        RegExp(r'\d').hasMatch(s)) {
+      kind = 'table';
+    } else if (l.edge &&
+        l.size < body * .8 &&
+        RegExp(r'^(?:\d+|[*†‡])\s+').hasMatch(s)) {
+      kind = 'footnote';
+    } else if (equation.hasMatch(s)) {
       kind = 'math';
     } else if (RegExp(
       r'^(?:Figure|Fig\.|Table)\s+\d+',

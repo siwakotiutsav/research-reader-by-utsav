@@ -41,8 +41,9 @@ enum Model {
         ),
       );
       final response = await request.close();
-      if (response.statusCode != 200)
+      if (response.statusCode != 200) {
         throw HttpException('Download returned ${response.statusCode}');
+      }
       final sink = target.openWrite();
       int received = 0;
       try {
@@ -50,8 +51,9 @@ enum Model {
           const Duration(seconds: 45),
         )) {
           received += chunk.length;
-          if (received > bytes)
+          if (received > bytes) {
             throw const FormatException('Unexpected model size');
+          }
           sink.add(chunk);
           progress(received / bytes);
         }
@@ -66,8 +68,9 @@ enum Model {
   }
 
   Future<void> install(File source, Directory home) async {
-    if (await source.length() != bytes || await digest(source) != hash)
+    if (await source.length() != bytes || await digest(source) != hash) {
       throw const FormatException('Voice checksum mismatch');
+    }
     await home.create(recursive: true);
     final stage = await home.createTemp('install-');
     try {
@@ -95,8 +98,9 @@ enum Model {
         if (!item.name.startsWith('$slug/') ||
             item.isSymbolicLink ||
             item.name.contains('..') ||
-            item.name.contains('\\'))
+            item.name.contains('\\')) {
           throw const FormatException('Unsafe model entry');
+        }
         final file = File('${stage.path}/${item.name}')
           ..createSync(recursive: true);
         final sink = OutputFileStream(file.path);
@@ -161,7 +165,11 @@ class NeuralWorker {
           engine = null;
           active = null;
           if (path != null) {
-            onnx.initBindings();
+            onnx.initBindings(
+              Platform.isLinux && Platform.environment['VOICE_FIXTURES'] == null
+                  ? '${File(Platform.resolvedExecutable).parent.path}/lib'
+                  : null,
+            );
             final tokens = '$path/tokens.txt', dir = '$path/espeak-ng-data';
             final model = path.endsWith(Model.kokoro.slug)
                 ? onnx.OfflineTtsModelConfig(
@@ -198,8 +206,9 @@ class NeuralWorker {
                 filename: output,
                 samples: audio.samples,
                 sampleRate: audio.sampleRate,
-              ))
+              )) {
             throw StateError('Empty synthesis');
+          }
         }
         reply.send(null);
       } catch (e) {

@@ -38,8 +38,9 @@ Future<void> unpackSnapshot(File input, Directory dir) => Isolate.run(() {
         output.closeSync();
       }
     }
-    if (!names.contains('library.json'))
+    if (!names.contains('library.json')) {
       throw const FormatException('Missing library manifest');
+    }
   } finally {
     stream.closeSync();
   }

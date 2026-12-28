@@ -89,8 +89,9 @@ class Original extends StatelessWidget {
       onGeneralTap: (_, pdf, event) {
         if (read == null ||
             event.type != PdfViewerGeneralTapType.tap ||
-            event.tapOn == PdfViewerPart.selectedText)
+            event.tapOn == PdfViewerPart.selectedText) {
           return false;
+        }
         final position = event.documentPosition;
         final pages = pdf.layout.pageLayouts;
         final index = pages.indexWhere((r) => r.contains(position));

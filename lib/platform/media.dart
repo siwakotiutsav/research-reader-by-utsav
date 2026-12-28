@@ -57,8 +57,9 @@ class ReaderMedia extends BaseAudioHandler {
   }
 
   void update(Paper paper, bool playing) {
-    if (playing != playbackState.value.playing)
+    if (playing != playbackState.value.playing) {
       unawaited(session.setActive(playing).then((_) {}));
+    }
     if (!playing &&
         (paper.data['done'] == true ||
             playbackState.value.processingState == AudioProcessingState.idle)) {

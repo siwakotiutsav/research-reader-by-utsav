@@ -113,6 +113,7 @@ PRAGMA user_version=1; COMMIT;''');
         for (final k in [
           'index',
           'chunk',
+          'visual',
           'offset',
           'clip',
           'page',
@@ -155,8 +156,9 @@ PRAGMA user_version=1; COMMIT;''');
 
   // Keep the source recoverable. Only transfer marks onto identical paragraphs.
   void merge(Paper target, Paper source) {
-    if (target.id == source.id)
+    if (target.id == source.id) {
       throw ArgumentError('Select two different records');
+    }
     final a = target.data, b = source.data;
     final notes = <String>{
       for (final item in [a['notes'], b['notes']])
@@ -168,8 +170,9 @@ PRAGMA user_version=1; COMMIT;''');
     }
     int? match(int i) {
       final text = source.blocks[i]['text'];
-      if (i < target.blocks.length && target.blocks[i]['text'] == text)
+      if (i < target.blocks.length && target.blocks[i]['text'] == text) {
         return i;
+      }
       final hits = lookup[text];
       return hits?.length == 1 ? hits!.first : null;
     }
@@ -216,8 +219,9 @@ PRAGMA user_version=1; COMMIT;''');
       a['page'] = target.blocks[position]['page'];
       a['selected'] = null;
     }
-    if ((b['opened'] ?? '').toString().compareTo(a['opened'] ?? '') > 0)
+    if ((b['opened'] ?? '').toString().compareTo(a['opened'] ?? '') > 0) {
       a['opened'] = b['opened'];
+    }
     b['trash'] = true;
     if (settings['current'] == source.id) settings['current'] = target.id;
     transaction(() {
@@ -296,14 +300,16 @@ PRAGMA user_version=1; COMMIT;''');
       throw FormatException('Unknown backup');
     }
     final Json groupsMap = m['groups'], settingsMap = m['settings'];
-    if (![0, 1, 2].contains(settingsMap['theme'] ?? 0))
+    if (![0, 1, 2].contains(settingsMap['theme'] ?? 0)) {
       throw const FormatException('Invalid theme');
+    }
     for (final k in groupsMap.keys) {
       String? cursor = k;
       final path = <String>{};
       while (cursor != null) {
-        if (!path.add(cursor) || !groupsMap.containsKey(cursor))
+        if (!path.add(cursor) || !groupsMap.containsKey(cursor)) {
           throw const FormatException('Invalid collection hierarchy');
+        }
         cursor = groupsMap[cursor]['parent'];
       }
     }
