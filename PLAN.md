@@ -34,3 +34,5 @@ Each numbered commit records its verification below. Partial milestones remain o
 - 15 Wire Android sharing, media session, interruption handling and notification controls pending SDK validation
 - 16 Test ZIP backup, traversal rejection and recoverable duplicate merges with consistent FTS indexing
 - 17 Track generated audio with SQLite eviction and save paused WAV offsets
+- 18 Added regression coverage for geometry and title parsing, persistent visual position, label search, groups, recent imports and architecture-aware Windows speech selection.
+- 19 Validated Linux x64 0.2.0 payloads. Full local suite passed 16/16 and Linux integration passed 1/1. GitHub CLI authentication still returns HTTP 401. No remote configured. Other platform jobs remain unexecuted.
