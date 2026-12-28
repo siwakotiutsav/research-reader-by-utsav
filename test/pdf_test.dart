@@ -1,3 +1,4 @@
+import 'package:research_reader/services/science.dart';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -26,6 +27,25 @@ void main() {
     'native PDFium render, validate, deduplicate and copy',
     () async {
       await pdfrxInitialize();
+      final document = await PdfDocument.openFile("test/fixtures/study.pdf");
+      final info = await ScientificParser().parse(document, "fallback");
+      await document.dispose();
+      expect(info["title"], "Signals in Quiet Rooms");
+      expect(info["abstract"], contains("128"));
+      final rows = info["blocks"] as List;
+      expect(
+        rows.map((b) => b["text"]),
+        containsAllInOrder([
+          "1 Methods",
+          "1.1 Sensors",
+          "We calibrated each sensor.",
+          "2 Discussion",
+          "x = 2",
+          "Noise remained low.",
+        ]),
+      );
+      expect(rows.last["text"], "Noise remained low.");
+      expect(rows.where((b) => b["kind"] == "math"), hasLength(1));
       final dir = Directory.systemTemp.createTempSync();
       final db = Library(dir);
       addTearDown(() {
