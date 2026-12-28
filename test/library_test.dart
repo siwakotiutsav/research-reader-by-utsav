@@ -36,10 +36,13 @@ void main() {
     expect(db.find("Tester").single.id, id);
     expect(db.groups['B']['parent'], 'C');
     expect(db.find('quant result').single.labels, contains('C'));
+    p.data['chunk'] = 3;
+    db.save(p, index: false);
     final backup = await db.backup(root);
     db.db.dispose();
     db = Library(root);
-    expect(db.db.userVersion, 1);
+    expect(db.papers[id]!.data['chunk'], 3);
+    expect(db.db.userVersion, 2);
     expect(db.papers[id]!.markdown(), contains('result'));
     await db.restore(backup);
     expect(db.find('Gravity').length, 1);

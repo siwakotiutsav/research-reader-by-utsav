@@ -48,6 +48,7 @@ extension _Preferences on _Desk {
       if (restore) {
         await player.pause();
         await db.restore(Directory(directory));
+        player.current = null;
         current = db.papers[prefs['current']];
         choose('All papers');
         widget.theme();

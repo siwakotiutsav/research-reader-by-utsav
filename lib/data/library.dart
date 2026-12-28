@@ -16,7 +16,7 @@ class Library {
     root.createSync(recursive: true);
     db = sqlite3.open('${root.path}/library.db');
     db.execute('PRAGMA journal_mode=WAL');
-    if (db.userVersion > 1) {
+    if (db.userVersion > 2) {
       throw StateError('Newer library version');
     }
     if (db.userVersion == 0) {
@@ -26,6 +26,11 @@ CREATE VIRTUAL TABLE search USING fts5(id UNINDEXED, body);
 CREATE TABLE config(name TEXT PRIMARY KEY, body TEXT NOT NULL);
 PRAGMA user_version=1; COMMIT;''');
     }
+    if (db.userVersion == 1) {
+      db.execute(
+        "BEGIN; CREATE TABLE positions(id TEXT PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=2; COMMIT;",
+      );
+    }
     reload();
   }
   void reload() {
@@ -33,6 +38,9 @@ PRAGMA user_version=1; COMMIT;''');
     for (final row in db.select('SELECT body FROM records')) {
       final p = Paper(jsonDecode(row['body']));
       papers[p.id] = p;
+    }
+    for (final row in db.select('SELECT id,body FROM positions')) {
+      papers[row['id']]?.data.addAll(jsonDecode(row['body']));
     }
     Json read(String k) => jsonDecode(
       db.select('select body from config where name=?', [
@@ -66,7 +74,27 @@ PRAGMA user_version=1; COMMIT;''');
   }
 
   void save(Paper p, {bool index = true}) {
+    if (!index && papers.containsKey(p.id)) {
+      final position = {
+        for (final k in [
+          'index',
+          'chunk',
+          'page',
+          'opened',
+          'selected',
+          'done',
+        ])
+          if (p.data.containsKey(k)) k: p.data[k],
+      };
+      position['selected'] = p.data['selected'];
+      db.execute('INSERT OR REPLACE INTO positions VALUES(?,?)', [
+        p.id,
+        jsonEncode(position),
+      ]);
+      return;
+    }
     transaction(() {
+      db.execute('DELETE FROM positions WHERE id=?', [p.id]);
       db.execute('INSERT OR REPLACE INTO records VALUES(?,?)', [
         p.id,
         jsonEncode(p.data),
@@ -177,7 +205,9 @@ PRAGMA user_version=1; COMMIT;''');
       docs.add(p);
     }
     transaction(() {
-      db.execute('delete from records; delete from search;');
+      db.execute(
+        'delete from records; delete from search; delete from positions;',
+      );
       groups = m['groups'];
       settings = m['settings'];
       config();

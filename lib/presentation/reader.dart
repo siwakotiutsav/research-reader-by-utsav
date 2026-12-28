@@ -335,7 +335,12 @@ extension _ReaderUI on _Desk {
               finder,
               (doc, controller) {
                 finder?.dispose();
-                finder = PdfTextSearcher(controller)..addListener(refresh);
+                finder = PdfTextSearcher(controller)
+                  ..addListener(() {
+                    if (controller.isReady) {
+                      controller.invalidate();
+                    }
+                  });
                 refresh();
               },
               key: ValueKey(p.id),

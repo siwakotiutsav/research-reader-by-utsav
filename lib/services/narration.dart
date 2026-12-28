@@ -84,7 +84,7 @@ String clean(
       final before = s.substring(0, m.start);
       final after = s.substring(m.end);
       return RegExp(
-                r'(?:range|interval|CI|vector|matrix|array|sample|group|index|dimension|shape|values?|sizes?|count|length|was|is|of|in|=|:)$',
+                r'\b(?:range|interval|CI|vector|matrix|array|sample|group|index|dimension|shape|values?|sizes?|count|length|was|is|of|in)$|[=:]$',
                 caseSensitive: false,
               ).hasMatch(before) ||
               RegExp(
@@ -96,7 +96,7 @@ String clean(
   );
   s = s
       .replaceAll(
-        RegExp(r'\s*\([A-Z][\w-]+(?: et al\.)?,? (?:19|20)\d\d[a-z]?\)'),
+        RegExp(r'\s*\([A-Z][\w-]+(?: et al\.,?|,) (?:19|20)\d\d[a-z]?\)'),
         '',
       )
       .replaceAll(RegExp(r'(?<=et al\.) \((?:19|20)\d\d\)'), '');

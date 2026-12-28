@@ -24,3 +24,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 - 07 Exercise playback cancellation, resume and bounded chunks
 - 08 Test nested filters, metadata, membership, notes and Markdown export
 - 09 Connect responsive workspace, reader, speech and branding at three tested widths
+- 10 Pass twelve tests and analysis, migrate progress and guard scientific measurements

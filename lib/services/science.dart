@@ -69,7 +69,7 @@ List<Line> lines(PdfPageRawText raw, double width, double height, int page) {
 }
 
 final equation = RegExp(
-  r'^(?:\$\$?.+\$\$?|\\(?:begin|frac|sum|int|left).*|[\wα-ωΑ-Ω()[\]²^+*/ −-]{1,26}\s*[=≈≤≥∝]\s*[^.?!]+)$',
+  r'^(?:\$\$?.+\$\$?|\\(?:begin|frac|sum|int|left).*|(?![nNpP]\s*=)[a-zA-Zα-ωΑ-Ω](?:[0-9²_]|\([^)]*\))?\s*[=≈≤≥∝]\s*[^?!]+)$',
 );
 final abstract = RegExp(r'^abstract\b[\s:—.–-]*', caseSensitive: false);
 
@@ -188,6 +188,27 @@ Json structure(List<Line> all, String fallback) {
         .takeWhile((b) => b['kind'] != 'heading')
         .map((b) => b['text'])
         .join(' '),
+    'authors':
+        RegExp(
+          r'^Authors?\s*[:—-]\s*(.+)',
+          multiLine: true,
+          caseSensitive: false,
+        ).firstMatch(raw)?[1] ??
+        '',
+    'journal':
+        RegExp(
+          r'^Journal\s*[:—-]\s*(.+)',
+          multiLine: true,
+          caseSensitive: false,
+        ).firstMatch(raw)?[1] ??
+        '',
+    'year':
+        RegExp(
+          r'^(?:Published|Year)\s*[:—-]?\s*((?:19|20)\d\d)',
+          multiLine: true,
+          caseSensitive: false,
+        ).firstMatch(raw)?[1] ??
+        '',
     'doi': RegExp(r'10\.\d{4,9}/[^\s]+').firstMatch(raw)?[0] ?? '',
     'keywords':
         RegExp(

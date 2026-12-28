@@ -13,6 +13,16 @@ void main() {
     );
     expect(clean('CI [12, 18] and array [2]'), contains('[twelve, eighteen]'));
   });
+  test('ambiguous scientific statements', () {
+    expect(clean('n = 128'), 'n = one hundred twenty-eight');
+    expect(
+      clean('Accuracy = 94.5%'),
+      'Accuracy = ninety-four point five percent',
+    );
+    expect(clean('Recorded (June 2022).'), 'Recorded (June 2022).');
+    expect(clean('This [3] works.'), 'This works.');
+    expect(clean('Use vector [3, 4].'), 'Use vector [three, four].');
+  });
   test('quantities', () {
     expect(
       clean('94.5% of 128 participants'),
