@@ -1,0 +1,17 @@
+# Research Reader delivery plan
+Each numbered commit records its verification below. Partial milestones remain open until the acceptance checks in README pass.
+
+1. Scaffold Flutter native runners, identity, system themes and dependency injection. Check analyzer and launch.
+2. Version SQLite schema, store documents and labels, implement search and snapshots. Exercise reopen, migrations and restore.
+3. Stream file hashes, manage copies and external paths, integrate PDFium and pickers. Test a generated PDF and duplicates.
+4. Segment page geometry into columns, paragraphs and sections. Check reading order, abstract and end matter.
+5. Normalize speech independently of stored text. Test ambiguous citations, quantities and math modes.
+6. Integrate local voices and audio generation. Test offline synthesis and caching.
+7. Queue bounded chunks and persist position. Exercise interruption and navigation.
+8. Connect metadata, marks, collection management, full-text filtering and Markdown export. Check round trips.
+9. Adapt workspace, reader and playback to compact widths. Check phone, tablet and desktop.
+10. Run regression tests and inspect accessibility, visual output and failure paths.
+11. Package native builds, check contents and checksums, configure matrix CI for remaining targets.
+12. Review licenses, privacy and tracked files. Verify authenticated destination before public push. Gate releases on device acceptance.
+
+## Evidence
