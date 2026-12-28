@@ -20,7 +20,7 @@ Future<void> main(List<String> args) async {
     runApp(
       Research(
         db,
-        LocalVoice(speech, root),
+        LocalVoice(speech, root, db.touchAudio),
         media: Platform.isAndroid ? await ReaderMedia.connect() : null,
         files: args.where((s) => s.toLowerCase().endsWith('.pdf')).toList(),
       ),

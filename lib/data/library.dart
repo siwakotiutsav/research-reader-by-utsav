@@ -16,7 +16,7 @@ class Library {
     root.createSync(recursive: true);
     db = sqlite3.open('${root.path}/library.db');
     db.execute('PRAGMA journal_mode=WAL');
-    if (db.userVersion > 2) {
+    if (db.userVersion > 3) {
       throw StateError('Newer library version');
     }
     if (db.userVersion == 0) {
@@ -31,8 +31,42 @@ PRAGMA user_version=1; COMMIT;''');
         "BEGIN; CREATE TABLE positions(id TEXT PRIMARY KEY, body TEXT NOT NULL); PRAGMA user_version=2; COMMIT;",
       );
     }
+    if (db.userVersion == 2) {
+      db.execute(
+        'BEGIN; CREATE TABLE audio(name TEXT PRIMARY KEY, bytes INTEGER, used INTEGER); PRAGMA user_version=3; COMMIT;',
+      );
+    }
     reload();
   }
+  void touchAudio(File f, {int budget = 256 * 1024 * 1024}) {
+    final name = f.uri.pathSegments.last;
+    if (!RegExp(r'^[0-9a-f]{64}\.wav$').hasMatch(name)) return;
+    db.execute('INSERT OR REPLACE INTO audio VALUES(?,?,?)', [
+      name,
+      f.lengthSync(),
+      DateTime.now().microsecondsSinceEpoch,
+    ]);
+    var size =
+        db.select('SELECT SUM(bytes) AS total FROM audio').single['total']
+            as int;
+    if (size <= budget) return;
+    for (final row in db.select(
+      'SELECT name,bytes FROM audio WHERE name<>? ORDER BY used',
+      [name],
+    )) {
+      final old = File('${f.parent.path}/${row['name']}');
+      try {
+        if (old.existsSync()) old.deleteSync();
+      } on FileSystemException {
+        continue;
+      }
+      db.execute('DELETE FROM audio WHERE name=?', [row['name']]);
+      size -= row['bytes'] as int;
+      if (size <= budget) break;
+    }
+  }
+
+  void clearAudioIndex() => db.execute('DELETE FROM audio');
   void reload() {
     papers.clear();
     for (final row in db.select('SELECT body FROM records')) {
@@ -79,6 +113,8 @@ PRAGMA user_version=1; COMMIT;''');
         for (final k in [
           'index',
           'chunk',
+          'offset',
+          'clip',
           'page',
           'opened',
           'selected',

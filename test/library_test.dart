@@ -38,11 +38,19 @@ void main() {
     expect(db.find('quant result').single.labels, contains('C'));
     p.data['chunk'] = 3;
     db.save(p, index: false);
+    final older = File('${root.path}/${'a' * 64}.wav')
+      ..writeAsStringSync('1234');
+    final recent = File('${root.path}/${'b' * 64}.wav')
+      ..writeAsStringSync('1234');
+    db.touchAudio(older, budget: 6);
+    db.touchAudio(recent, budget: 6);
+    expect(older.existsSync(), false);
+    expect(recent.existsSync(), true);
     final backup = await db.backup(root);
     db.db.dispose();
     db = Library(root);
     expect(db.papers[id]!.data['chunk'], 3);
-    expect(db.db.userVersion, 2);
+    expect(db.db.userVersion, 3);
     expect(db.papers[id]!.markdown(), contains('result'));
     await db.restore(backup);
     expect(db.find('Gravity').length, 1);

@@ -48,18 +48,38 @@ class Synthesis {
   }
 }
 
+abstract interface class TimedSpeech {
+  int get elapsed;
+}
+
 class WavePlayer {
+  final timer = Stopwatch();
+  int start = 0, generation = 0;
+  int get elapsed => active == null
+      ? 0
+      : start + (timer.elapsedMilliseconds - 250).clamp(0, 3600000);
   Process? active;
-  Future<void> play(File f, double volume) async {
-    final p = active = await Process.start('ffplay', [
+  Future<void> play(File f, double volume, [int offset = 0]) async {
+    final token = ++generation;
+    final p = await Process.start('ffplay', [
       '-nodisp',
       '-autoexit',
       '-loglevel',
       'error',
+      if (offset > 0) ...['-ss', (offset / 1000).toString()],
       '-volume',
       (volume * 100).round().toString(),
       f.path,
     ]);
+    if (token != generation) {
+      p.kill();
+      return;
+    }
+    active = p;
+    timer
+      ..reset()
+      ..start();
+    start = offset;
     p.stdout.drain<void>();
     final errors = p.stderr.transform(utf8.decoder).join();
     final code = await p.exitCode;
@@ -74,6 +94,8 @@ class WavePlayer {
   }
 
   void stop() {
+    generation++;
+    timer.stop();
     active?.kill();
     active = null;
   }

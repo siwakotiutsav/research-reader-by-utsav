@@ -247,6 +247,7 @@ extension _Preferences on _Desk {
                     if (f is File && f.path.endsWith('.wav')) await f.delete();
                   }
                 }
+                db.clearAudioIndex();
                 notice('Audio cache cleared');
               }),
             ),

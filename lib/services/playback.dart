@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import '../domain/paper.dart';
 import '../platform/speech.dart';
 import 'narration.dart';
@@ -31,6 +33,10 @@ class Playback {
   bool playing = false;
   Paper? current;
   Future<void> pause() async {
+    if (playing && current != null && voice is TimedSpeech) {
+      final ms = (voice as TimedSpeech).elapsed;
+      if (ms > 0) current!.data['offset'] = ms;
+    }
     epoch++;
     playing = false;
     if (current != null) {
@@ -46,6 +52,7 @@ class Playback {
     p.data
       ..['index'] = index.clamp(0, p.blocks.length - 1)
       ..['chunk'] = chunk
+      ..['offset'] = 0
       ..['done'] = false;
     current = p;
     changed(p);
@@ -89,8 +96,21 @@ class Playback {
           p.data
             ..['index'] = i
             ..['chunk'] = c;
+          final clip = sha256
+              .convert(
+                utf8.encode(
+                  '${options['voice']}|${options['speed']}|${parts[c]}',
+                ),
+              )
+              .toString();
+          if (p.data['clip'] != clip) p.data['offset'] = 0;
+          p.data['clip'] = clip;
           changed(p);
-          await voice.say(parts[c], options);
+          await voice.say(parts[c], {
+            ...options,
+            'offset': p.data['offset'] ?? 0,
+          });
+          if (token == epoch) p.data['offset'] = 0;
           if (token != epoch) return;
         }
       }

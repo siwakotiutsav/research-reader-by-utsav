@@ -6,11 +6,16 @@ import '../domain/paper.dart';
 import 'models.dart';
 import 'speech.dart';
 
-class LocalVoice implements Speech {
-  LocalVoice(this.system, Directory root)
+class LocalVoice implements Speech, TimedSpeech {
+  LocalVoice(this.system, Directory root, this.touch)
     : models = Directory('${root.path}/voices'),
       cache = Directory('${root.path}/audio');
   final Directory models, cache;
+  final void Function(File) touch;
+  bool mobilePlaying = false;
+  @override
+  int get elapsed =>
+      mobilePlaying ? native!.position.inMilliseconds : desktop.elapsed;
   final Speech system;
   final worker = NeuralWorker();
   final desktop = WavePlayer();
@@ -55,11 +60,17 @@ class LocalVoice implements Speech {
   @override
   Future<void> say(String text, Json options) async {
     final token = ++epoch;
-    if (Model.from(options['voice']) == null) {
+    final File audio;
+    if (Model.from(options['voice']) != null) {
+      audio = await render(text, options);
+    } else if (system is LinuxSpeech) {
+      audio = await (system as LinuxSpeech).generator.render(text, options);
+    } else {
       await system.say(text, options);
       return;
     }
-    final audio = await render(text, options);
+    touch(audio);
+    final int offset = options['offset'] ?? 0;
     if (token != epoch) return;
     final double volume = options['volume'] ?? 1.0;
     if (Platform.isAndroid || Platform.isMacOS) {
@@ -67,15 +78,24 @@ class LocalVoice implements Speech {
       await player.setVolume(volume);
       if (token != epoch) return;
       await player.setFilePath(audio.path);
-      if (token == epoch) await player.play();
+      if (token != epoch) return;
+      if (offset > 0) await player.seek(Duration(milliseconds: offset));
+      if (token != epoch) return;
+      mobilePlaying = true;
+      try {
+        await player.play();
+      } finally {
+        if (token == epoch) mobilePlaying = false;
+      }
     } else {
-      await desktop.play(audio, volume);
+      await desktop.play(audio, volume, offset);
     }
   }
 
   @override
   Future<void> stop() async {
     epoch++;
+    mobilePlaying = false;
     desktop.stop();
     await native?.stop();
     await system.stop();
@@ -84,9 +104,13 @@ class LocalVoice implements Speech {
   @override
   Future<void> prepare(String text, Json options) async {
     if (Model.from(options['voice']) == null) {
-      await system.prepare(text, options);
+      if (system is LinuxSpeech) {
+        touch(await (system as LinuxSpeech).generator.render(text, options));
+      } else {
+        await system.prepare(text, options);
+      }
     } else {
-      await render(text, options);
+      touch(await render(text, options));
     }
   }
 

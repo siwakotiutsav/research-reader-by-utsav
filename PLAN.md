@@ -33,3 +33,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 - 14 Test scanner fallback with an image-only fixture, add PDF line overlays and tap-to-read
 - 15 Wire Android sharing, media session, interruption handling and notification controls pending SDK validation
 - 16 Test ZIP backup, traversal rejection and recoverable duplicate merges with consistent FTS indexing
+- 17 Track generated audio with SQLite eviction and save paused WAV offsets
