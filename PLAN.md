@@ -15,3 +15,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 12. Review licenses, privacy and tracked files. Verify authenticated destination before public push. Gate releases on device acceptance.
 
 ## Evidence
+- 01 Scaffold native runners and test dark theme

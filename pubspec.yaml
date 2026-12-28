@@ -1,0 +1,28 @@
+name: research_reader
+description: Local research library and offline paper narration by Utsav.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ^3.9.0
+dependencies:
+  flutter:
+    sdk: flutter
+  sqlite3: ^2.9.0
+  sqlite3_flutter_libs: ^0.5.39
+  pdfrx: 2.2.24
+  file_picker: ^10.3.3
+  desktop_drop: ^0.6.1
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  crypto: ^3.0.6
+  archive: ^4.0.7
+  flutter_tts: ^4.2.3
+  intl: ^0.20.2
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+flutter:
+  uses-material-design: true
