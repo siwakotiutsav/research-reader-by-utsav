@@ -7,7 +7,9 @@ class Original extends StatelessWidget {
     this.controller,
     this.page,
     this.changed,
-    this.password, {
+    this.password,
+    this.finder,
+    this.ready, {
     super.key,
   });
   final String path;
@@ -15,12 +17,21 @@ class Original extends StatelessWidget {
   final int page;
   final ValueChanged<int?> changed;
   final PdfPasswordProvider password;
+  final PdfTextSearcher? finder;
+  final PdfViewerReadyCallback ready;
   @override
   Widget build(BuildContext context) => PdfViewer.file(
     path,
     controller: controller,
     initialPageNumber: page,
     passwordProvider: password,
-    params: PdfViewerParams(onPageChanged: changed),
+    params: PdfViewerParams(
+      onPageChanged: changed,
+      onViewerReady: ready,
+      textSelectionParams: const PdfTextSelectionParams(),
+      pagePaintCallbacks: [
+        if (finder != null) finder!.pageTextMatchPaintCallback,
+      ],
+    ),
   );
 }

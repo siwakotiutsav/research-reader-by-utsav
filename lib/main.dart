@@ -1,8 +1,36 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
-import 'core/design.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'data/library.dart';
+import 'platform/speech.dart';
+import 'presentation/workspace.dart';
 
-void main() => runApp(
-  const ReaderApp(
-    Scaffold(body: Center(child: Text('Research Reader by Utsav'))),
-  ),
-);
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await pdfrxFlutterInitialize();
+    final root = await getApplicationSupportDirectory();
+    final db = Library(Directory('${root.path}/Reader'));
+    final speech = Platform.isLinux
+        ? LinuxSpeech(Synthesis(Directory('${root.path}/audio')))
+        : SystemSpeech();
+    runApp(
+      Research(
+        db,
+        speech,
+        files: args.where((s) => s.toLowerCase().endsWith('.pdf')).toList(),
+      ),
+    );
+  } catch (e) {
+    runApp(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SelectableText('Could not open the local library.\n$e'),
+          ),
+        ),
+      ),
+    );
+  }
+}

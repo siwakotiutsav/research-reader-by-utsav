@@ -25,7 +25,7 @@ const digits = [
 ];
 String cardinal(int n) {
   if (n < 20) return digits[n];
-  if (n < 100)
+  if (n < 100) {
     return [
           '',
           '',
@@ -38,12 +38,13 @@ String cardinal(int n) {
           'eighty',
           'ninety',
         ][n ~/ 10] +
-        (n % 10 == 0 ? '' : '-' + digits[n % 10]);
+        (n % 10 == 0 ? '' : '-${digits[n % 10]}');
+  }
   if (n >= 1000000) return '$n';
   final scale = n >= 1000 ? 1000 : 100;
   return cardinal(n ~/ scale) +
       (scale == 1000 ? ' thousand' : ' hundred') +
-      (n % scale == 0 ? '' : ' ' + cardinal(n % scale));
+      (n % scale == 0 ? '' : ' ${cardinal(n % scale)}');
 }
 
 String normalize(String text) => text.replaceAllMapped(
@@ -54,11 +55,10 @@ String normalize(String text) => text.replaceAllMapped(
     return (n.startsWith('0') && n.length > 1 ? n : cardinal(int.parse(n))) +
         (m[2] == null
             ? ''
-            : ' point ' +
-                  m[2]!.split('').map((d) => digits[int.parse(d)]).join(' ')) +
+            : ' point ${m[2]!.split('').map((d) => digits[int.parse(d)]).join(' ')}') +
         (m[3] == null
             ? ''
-            : ' times ten to the power ' + m[3]!.replaceFirst('-', 'minus ')) +
+            : ' times ten to the power ${m[3]!.replaceFirst('-', 'minus ')}') +
         (m[4] == null ? '' : ' percent');
   },
 );

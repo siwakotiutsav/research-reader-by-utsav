@@ -50,8 +50,9 @@ List<Line> lines(PdfPageRawText raw, double width, double height, int page) {
   flush(n);
   rows.sort((a, b) => a.y.compareTo(b.y));
   if (rows.where((l) => l.x >= .48).length < 3 ||
-      rows.where((l) => l.right < .51).length < 3)
+      rows.where((l) => l.right < .51).length < 3) {
     return rows;
+  }
   final result = <Line>[], pending = <Line>[];
   for (final l in rows) {
     if (l.x >= .48) {
@@ -121,8 +122,9 @@ Json structure(List<Line> all, String fallback) {
     if (RegExp(
       r'^(?:\d+[. ]+)?(?:references|bibliography|literature cited|works cited)\s*:?$',
       caseSensitive: false,
-    ).hasMatch(s))
+    ).hasMatch(s)) {
       break;
+    }
     String kind = 'body';
     if (abstract.hasMatch(s)) {
       section = blocks.length;

@@ -23,3 +23,4 @@ Each numbered commit records its verification below. Partial milestones remain o
 - 06 Synthesize eSpeak WAV and test cache and ffplay on virtual output
 - 07 Exercise playback cancellation, resume and bounded chunks
 - 08 Test nested filters, metadata, membership, notes and Markdown export
+- 09 Connect responsive workspace, reader, speech and branding at three tested widths
