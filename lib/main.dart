@@ -1,3 +1,4 @@
+import 'platform/media.dart';
 import 'platform/local_voice.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ Future<void> main(List<String> args) async {
       Research(
         db,
         LocalVoice(speech, root),
+        media: Platform.isAndroid ? await ReaderMedia.connect() : null,
         files: args.where((s) => s.toLowerCase().endsWith('.pdf')).toList(),
       ),
     );

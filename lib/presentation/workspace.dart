@@ -1,3 +1,4 @@
+import '../platform/media.dart';
 import '../platform/local_voice.dart';
 import '../platform/models.dart';
 import 'dart:io';
@@ -23,9 +24,16 @@ part 'reader.dart';
 part 'preferences.dart';
 
 class Research extends StatefulWidget {
-  const Research(this.db, this.voice, {super.key, this.files = const []});
+  const Research(
+    this.db,
+    this.voice, {
+    super.key,
+    this.media,
+    this.files = const [],
+  });
   final Library db;
   final Speech voice;
+  final ReaderMedia? media;
   final List<String> files;
   @override
   State<Research> createState() => _ResearchState();
@@ -78,9 +86,52 @@ class _Desk extends State<Workspace> {
   double get width => MediaQuery.sizeOf(context).width;
   bool get phone => width < 760;
   bool get wide => width >= 1110;
+  static const shares = MethodChannel('org.utsav.reader/import');
+  Future<void> shared(List<String> files) async {
+    if (files.isEmpty) {
+      notice('Unable to access shared PDF');
+      return;
+    }
+    while (busy && mounted) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    if (!mounted) return;
+    await importFiles(files);
+    for (final file in files) {
+      final f = File(file);
+      if (await f.exists()) await f.delete();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (Platform.isAndroid) {
+      shares.setMethodCallHandler((call) async {
+        if (call.method == 'shared') {
+          await safe(() => shared(List<String>.from(call.arguments)));
+        }
+      });
+      safe(() async {
+        final list = await shares.invokeListMethod<String>('ready');
+        if (list != null && list.isNotEmpty) await shared(list);
+      });
+    }
+    final media = widget.app.media;
+    if (media != null) {
+      media.resumeReading = () {
+        if (current != null && !player.playing) toggle();
+      };
+      media.hold = () {
+        if (player.playing) player.pause();
+      };
+      media.end = () {
+        if (current != null) player.jump(current!, 0, prefs, play: false);
+      };
+      media.move = (d) {
+        if (current != null) step(d);
+      };
+    }
     current = db.papers[prefs['current']];
     focus = current ?? db.papers.values.firstOrNull;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -90,6 +141,7 @@ class _Desk extends State<Workspace> {
 
   @override
   void dispose() {
+    if (Platform.isAndroid) shares.setMethodCallHandler(null);
     search.dispose();
     finder?.dispose();
     widget.app.voice.stop();
@@ -137,6 +189,7 @@ class _Desk extends State<Workspace> {
   void show(String name) => refresh(() => screen = name);
   void progress(Paper p) {
     if (!mounted) return;
+    widget.app.media?.update(p, player.playing);
     db.save(p, index: false);
     refresh();
     if (current == p && screen == 'Reader') {
