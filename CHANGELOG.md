@@ -2,13 +2,17 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [0.2.0] - 2026-12-29
+
+### Added
+- **Background Isolate Worker & Cooperative Cancellation:** Moved PDF geometric parsing, archive extraction, Ollama AI calls, and Sherpa-ONNX neural TTS synthesis off the UI thread (`TtsWorkerIsolate`, `CancellationToken`) with full status indicators (`Idle`, `Loading PDF`, `Downloading Voice`, `Synthesizing`, `Playing`, `Paused`, `Completed`, `Error`).
+- **Kokoro-ONNX (`af_heart`) Default Voice & First-Run Setup Wizard:** Switched default voice to Kokoro v1.0 (`af_heart`, `sid=3` in `kokoro-int8-multi-lang-v1_0`) with automatic startup setup dialog, download progress bar, error/retry, and skip option. Singleton in-memory model cache enables instant zero-reload voice switching across all Kokoro speakers.
+- **Smart Research Paper Mode & Abbreviation-Safe Sentence Splitter:** Reads **Paper Title → `<First Author> et al.` → Abstract (or First Section)** while skipping affiliations, emails, and ORCIDs. Added `SentenceSplitter` handling `Fig.`, `Eq.`, `et al.`, `vs.`, `e.g.`, `i.e.`, initials, and decimals cleanly.
+- **Upgraded Multi-Column Sorting & Column-Aware Tap-to-Read:** Dynamic 1D X-gutter column detection, watermark & raw table cell filtering, cross-page paragraph continuity, and accurate PDF tap-to-read bounding-box hit testing.
+- **Two-Stage Free Local AI Engine (Stage A + Optional Ollama Stage B):** Always-on deterministic Stage A filter (Greek/math phrasing, figure/table detection & bounding-box highlights) plus optional free local Ollama integration (`qwen2.5:14b`, `llama3.1:8b`, `phi-4`) for figure/table summarization with automatic Stage A fallback.
+- **Built-In GitHub Auto-Updater:** Checks `releases/latest` on startup or manually in Settings, compares SemVer tags, downloads matching OS/arch installers, verifies SHA-256 checksums (`SHA256SUMS.txt`), and launches platform installers.
+
 ## [0.1.0-beta.1] - 2026-12-29
 
 ### Added
-- **Zotero-style Research Library:** Resizable/collapsible 3-panel desktop layout, 2-panel tablet layout, and 4-tab phone layout with nested collections, organizational groups, multi-collection membership, colored tags, bulk tagging, and rule-based Smart Collections.
-- **Real PDF Import & Viewer:** File picker, multi-PDF import, folder import, desktop drag-and-drop, Android `VIEW`/`SEND` intents, SHA-256/DOI/title duplicate detection & safe merge, PDFium rendering (`pdfrx`) with zoom, in-PDF search, password support, and synchronized active-narration highlight overlays.
-- **Scientific Document Parser:** 2D geometric single-column and two-column reading order reconstruction, title/abstract/author/DOI/year extraction, universal section & nested subsection detection, running header/footer/page-number removal, equation/table/figure detection, and References boundary detection.
-- **Natural Academic Narration Engine:** Grammar-preserving numeric and author-year citation filtering, scientific number preservation & speech normalization, three equation handling modes (Skip / Announce / Read Simple), built-in & custom scientific pronunciation dictionary, and five reading modes (Full Paper, Abstract Only, Selected Sections, Read From Here, Continue Reading).
-- **Offline Speech & Audiobook Player:** Sherpa-ONNX Kokoro-82M & Piper VITS offline voice model manager with streaming downloads, local WAV audio cache, upcoming paragraph prefetch, native OS TTS offline fallback, speed/volume/sleep timer controls, Android media notifications, and persistent reading progress restoration.
-- **Notes, Annotations, Search & Backup:** Paragraph notes, highlights, underlines, bookmarks, Markdown export, SQLite FTS5 full-text search, schema migrations, and portable ZIP backup & restore.
-- **CI/CD & Packaging:** GitHub Actions CI (`flutter analyze`, `flutter test`) and cross-platform release workflows for Windows x64, macOS Apple Silicon, Ubuntu x64/ARM64, and Android APKs/AAB.
+- Initial public beta release with Zotero-inspired responsive library, PDFium viewer, scientific document parser, citation filtering, Sherpa-ONNX offline TTS, SQLite FTS5 search, notes/annotations/bookmarks, Markdown export, ZIP backup & restore, and cross-platform CI/CD packaging.

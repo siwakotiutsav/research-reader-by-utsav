@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import '../core/models/parsed_document.dart';
@@ -45,15 +46,18 @@ class _TextLine {
   );
 }
 
-/// Structured scientific PDF parser.
+/// Layout-aware scientific PDF parser with dynamic X-gutter column clustering.
 ///
-/// Transforms raw 2D page layouts into an accurate hierarchical academic paper:
-/// - True single-column and two-column reading order (never mixes columns)
-/// - Running header/footer and page number detection
-/// - Title, authors, DOI, year, abstract, and keyword extraction
-/// - Universal section, subsection, and nested subsubsection detection
-/// - Discussion, Limitations, Future Work, Conclusion always preserved
-/// - Standalone equation, table, figure caption, footnote, and reference tagging
+/// Features:
+/// - Runs off the main UI thread via [parseInBackground]
+/// - Dynamic X-projection gutter detection for symmetric & asymmetric
+///   two-column papers (never mixes columns)
+/// - Seamless paragraph continuity across column 1 -> column 2 AND across
+///   page N column 2 -> page N+1 column 1 when a sentence wraps across breaks
+/// - Strips running headers, footers, page numbers, watermarks, footnotes,
+///   ORCIDs, emails, and raw numeric table cell grids
+/// - Accurate Title, First Author, Abstract, universal sections/subsections,
+///   Figures, Tables, Equations, Discussion, Conclusion, and References boundary
 class ScientificDocumentParser {
   const ScientificDocumentParser({
     this.equationDetector = const EquationDetector(),
@@ -66,7 +70,11 @@ class ScientificDocumentParser {
   );
   static final RegExp _yearRegex = RegExp(r'\b(19[5-9]\d|20[0-3]\d)\b');
   static final RegExp _pageNumberOnlyRegex = RegExp(
-    r'^(?:page\s*)?\d{1,4}(?:\s*(?:/|of)\s*\d{1,4})?$',
+    r'^(?:page\s*)?[-–—]?\s*\d{1,4}\s*[-–—]?(?:\s*(?:/|of)\s*\d{1,4})?$',
+    caseSensitive: false,
+  );
+  static final RegExp _watermarkRegex = RegExp(
+    r'^(?:draft|confidential|preprint|under\s+review|accepted\s+manuscript|author\s+manuscript|uncorrected\s+proof|do\s+not\s+distribute|submitted\s+to\s+.+|arxiv:\d{4}\.\d{4,5}(?:v\d+)?.*)$',
     caseSensitive: false,
   );
   static final RegExp _referencesHeadingRegex = RegExp(
@@ -94,7 +102,7 @@ class ScientificDocumentParser {
     caseSensitive: false,
   );
   static final RegExp _copyrightPublisherRegex = RegExp(
-    r'(?:©|\bcopyright\b|\ball\s+rights\s+reserved\b|\bpreprint\b|\barxiv:\d|\belsevier\b|\bspringer\b|\bieee\b.*\bpermission|\bcreative\s+commons\b|\bcc\s+by\b|\bpublished\s+by\b|\bdownloaded\s+from\b|\bdoi:\s*10\.)',
+    r'(?:©|\bcopyright\b|\ball\s+rights\s+reserved\b|\bpreprint\b|\barxiv:\d|\belsevier\b|\bspringer\b|\bieee\b.*\bpermission|\bcreative\s+commons\b|\bcc\s+by\b|\bpublished\s+by\b|\bdownloaded\s+from\b|\bdoi:\s*10\.|\borcid\b|\b0000-\d{4}-\d{4}-\d{3}[\dX]\b|\bmanuscript\s+received\b|\baccepted\s+\d)',
     caseSensitive: false,
   );
   static final RegExp _numberedHeadingRegex = RegExp(
@@ -105,12 +113,28 @@ class ScientificDocumentParser {
     caseSensitive: false,
   );
   static final RegExp _affiliationHintRegex = RegExp(
-    r'(?:@|university|institute|department\s+of|faculty\s+of|laboratory|school\s+of|hospital|medical\s+center|correspondence\s*:|orcid)',
+    r'(?:@|university|institute|department\s+of|faculty\s+of|laboratory|school\s+of|hospital|medical\s+center|correspondence\s*:|orcid|equal\s+contribution|corresponding\s+author)',
     caseSensitive: false,
   );
   static final RegExp _referenceEntryStartRegex = RegExp(
     r'^(?:\[\d+\]|\d+\.\s+[A-Z][a-z]+,?\s+[A-Z]\.|[A-Z][a-z]+,\s+[A-Z]\.)',
   );
+
+  /// Offloads full geometric parsing to a background isolate so the Flutter UI
+  /// thread remains completely responsive during PDF import/opening.
+  Future<ParsedDocument> parseInBackground({
+    required String paperId,
+    required ExtractedDocumentLayout layout,
+    String fallbackTitle = '',
+  }) {
+    return Isolate.run(
+      () => const ScientificDocumentParser().parse(
+        paperId: paperId,
+        layout: layout,
+        fallbackTitle: fallbackTitle,
+      ),
+    );
+  }
 
   ParsedDocument parse({
     required String paperId,
@@ -132,20 +156,28 @@ class ScientificDocumentParser {
       );
     }
 
-    // 1. Reconstruct lines per page (grouping spans sharing same y baseline)
+    // 1. Reconstruct lines per page with dynamic X-gutter multi-column clustering
     final linesByPage = <int, List<_TextLine>>{};
     final allLines = <_TextLine>[];
     var twoColumnPages = 0;
 
     for (final page in layout.pages) {
       final rawLines = _buildLinesForPage(page);
-      final isTwoCol = _detectTwoColumnPage(rawLines, page.pageWidth);
-      if (isTwoCol) twoColumnPages++;
-      final ordered = isTwoCol
-          ? _orderTwoColumnLines(rawLines, page.pageWidth)
-          : _orderSingleColumnLines(rawLines);
-      linesByPage[page.pageNumber] = ordered;
-      allLines.addAll(ordered);
+      final gutterX = _detectColumnGutterX(rawLines, page.pageWidth);
+      if (gutterX != null) {
+        twoColumnPages++;
+        final ordered = _orderTwoColumnLines(
+          rawLines,
+          page.pageWidth,
+          gutterX: gutterX,
+        );
+        linesByPage[page.pageNumber] = ordered;
+        allLines.addAll(ordered);
+      } else {
+        final ordered = _orderSingleColumnLines(rawLines);
+        linesByPage[page.pageNumber] = ordered;
+        allLines.addAll(ordered);
+      }
     }
 
     final isDocumentTwoColumn =
@@ -175,7 +207,7 @@ class ScientificDocumentParser {
           : fallbackTitle,
     );
 
-    // 5. Extract DOI, year, journal, keywords from page 1 + raw text
+    // 5. Extract DOI, year, authors, keywords from Page 1
     final firstPageFullText = page1Lines.map((l) => l.text).join('\n');
     final detectedDoi = _doiRegex.firstMatch(firstPageFullText)?.group(1) ?? '';
     final detectedYear = _extractPublicationYear(firstPageFullText);
@@ -197,7 +229,6 @@ class ScientificDocumentParser {
     String? currentSectionId;
     String? currentSectionTitle;
 
-    // Emit detected title block ONCE at index 0 if found
     if (titleResult.title.isNotEmpty) {
       blocks.add(
         DocumentBlock(
@@ -215,7 +246,6 @@ class ScientificDocumentParser {
       titleEmitted = true;
     }
 
-    // Track lines buffered into current paragraph
     final paragraphBuffer = <_TextLine>[];
     DocumentBlockType? bufferType;
 
@@ -235,11 +265,14 @@ class ScientificDocumentParser {
                     : DocumentBlockType.bodyParagraph));
 
       if (cleaned.isNotEmpty) {
-        final finalType =
-            (type == DocumentBlockType.bodyParagraph &&
-                equationDetector.isStandaloneEquation(cleaned))
-            ? DocumentBlockType.standaloneEquation
-            : type;
+        var finalType = type;
+        if (type == DocumentBlockType.bodyParagraph) {
+          if (equationDetector.isStandaloneEquation(cleaned)) {
+            finalType = DocumentBlockType.standaloneEquation;
+          } else if (_looksLikeRawTableCells(cleaned)) {
+            finalType = DocumentBlockType.table;
+          }
+        }
 
         final includeDefault = switch (finalType) {
           DocumentBlockType.title ||
@@ -281,8 +314,27 @@ class ScientificDocumentParser {
         final trimmed = line.text.trim();
         if (trimmed.isEmpty) continue;
 
-        // Skip lines already captured as Page 1 title
         if (page.pageNumber == 1 && titleResult.lineIndices.contains(li)) {
+          continue;
+        }
+
+        // Watermarks (DRAFT, CONFIDENTIAL, arXiv stamp, etc.)
+        if (_watermarkRegex.hasMatch(trimmed)) {
+          flushParagraph();
+          blocks.add(
+            DocumentBlock(
+              id: 'blk_$blockIndex',
+              index: blockIndex,
+              type: DocumentBlockType.publisherNotice,
+              rawText: trimmed,
+              cleanText: trimmed,
+              pageNumber: page.pageNumber,
+              columnIndex: line.columnIndex,
+              bounds: line.toNormalizedRect(),
+              includeInDefaultNarration: false,
+            ),
+          );
+          blockIndex++;
           continue;
         }
 
@@ -296,7 +348,7 @@ class ScientificDocumentParser {
                     titleResult.title.toLowerCase().contains(
                       normalizedLower,
                     )))) {
-          flushParagraph();
+          // Do NOT break an active paragraph wrapping across pages!
           blocks.add(
             DocumentBlock(
               id: 'blk_$blockIndex',
@@ -319,7 +371,6 @@ class ScientificDocumentParser {
         if (line.bottomRatio >= 0.92 &&
             (_pageNumberOnlyRegex.hasMatch(trimmed) ||
                 repeatedFooterTexts.contains(normalizedLower))) {
-          flushParagraph();
           blocks.add(
             DocumentBlock(
               id: 'blk_$blockIndex',
@@ -339,9 +390,9 @@ class ScientificDocumentParser {
           continue;
         }
 
-        // Copyright / Publisher / DOI notices
+        // Copyright / Publisher / DOI / ORCID notices
         if (_copyrightPublisherRegex.hasMatch(trimmed) &&
-            trimmed.length < 220 &&
+            trimmed.length < 240 &&
             (page.pageNumber == 1 ||
                 line.topRatio < 0.12 ||
                 line.bottomRatio > 0.88)) {
@@ -389,7 +440,7 @@ class ScientificDocumentParser {
           continue;
         }
 
-        // Keywords line (metadata, skip narration)
+        // Keywords line
         if (_keywordsRegex.hasMatch(trimmed) && page.pageNumber <= 2) {
           flushParagraph();
           inAbstract = false;
@@ -449,7 +500,6 @@ class ScientificDocumentParser {
           continue;
         }
 
-        // Inside references section: split each reference entry
         if (inReferences) {
           if (paragraphBuffer.isNotEmpty &&
               (_referenceEntryStartRegex.hasMatch(trimmed) ||
@@ -572,6 +622,28 @@ class ScientificDocumentParser {
           continue;
         }
 
+        // Raw numeric table cell line (skip reading raw cells)
+        if (_looksLikeRawTableCells(trimmed)) {
+          flushParagraph();
+          blocks.add(
+            DocumentBlock(
+              id: 'blk_$blockIndex',
+              index: blockIndex,
+              type: DocumentBlockType.table,
+              rawText: trimmed,
+              cleanText: trimmed,
+              pageNumber: page.pageNumber,
+              sectionId: currentSectionId,
+              sectionTitle: currentSectionTitle,
+              columnIndex: line.columnIndex,
+              bounds: line.toNormalizedRect(),
+              includeInDefaultNarration: false,
+            ),
+          );
+          blockIndex++;
+          continue;
+        }
+
         // Section / Subsection / Subsubsection heading detection
         final headingLevel = _detectHeadingLevel(line, bodyFontSize);
         if (headingLevel > 0) {
@@ -638,8 +710,8 @@ class ScientificDocumentParser {
         }
 
         // Footnotes (small font near bottom of page)
-        if (line.bottomRatio > 0.83 &&
-            line.fontSize < bodyFontSize * 0.84 &&
+        if (line.bottomRatio > 0.82 &&
+            line.fontSize < bodyFontSize * 0.85 &&
             RegExp(r'^(?:\d+|[*†‡§])\s+').hasMatch(trimmed)) {
           flushParagraph();
           blocks.add(
@@ -680,7 +752,8 @@ class ScientificDocumentParser {
         paragraphBuffer.add(line);
       }
 
-      // Keep multi-page paragraph flow only if previous line didn't end a sentence
+      // Cross-page continuity: keep paragraph open across page N col 2 -> page N+1 col 1
+      // if the last line ended mid-sentence (does not end with sentence punctuation)
       if (paragraphBuffer.isNotEmpty) {
         final lastText = paragraphBuffer.last.text.trim();
         if (RegExp(r'[.!?:"”]$').hasMatch(lastText)) {
@@ -710,7 +783,6 @@ class ScientificDocumentParser {
       );
     }
 
-    // Aggregate detected abstract
     final detectedAbstract = blocks
         .where((b) => b.type == DocumentBlockType.abstractBody)
         .map((b) => b.cleanText)
@@ -737,13 +809,12 @@ class ScientificDocumentParser {
   }
 
   // ---------------------------------------------------------------------------
-  // GEOMETRIC LINE RECONSTRUCTION & TWO-COLUMN SEGMENTATION
+  // GEOMETRIC LINE RECONSTRUCTION & DYNAMIC X-GUTTER MULTI-COLUMN CLUSTERING
   // ---------------------------------------------------------------------------
 
   List<_TextLine> _buildLinesForPage(ExtractedPageLayout page) {
     if (page.spans.isEmpty) return const [];
 
-    // Sort spans roughly top-to-bottom, left-to-right
     final sorted = List<ExtractedTextSpan>.from(page.spans)
       ..sort((a, b) {
         final dy = a.centerY - b.centerY;
@@ -751,8 +822,6 @@ class ScientificDocumentParser {
         return a.left.compareTo(b.left);
       });
 
-    // Cluster spans into horizontal lines, keeping left/right columns split
-    // when there is a wide horizontal gap (> 4.5% of page width) between spans!
     final lines = <_TextLine>[];
     final groups = <List<ExtractedTextSpan>>[];
 
@@ -760,7 +829,7 @@ class ScientificDocumentParser {
       var placed = false;
       for (
         var i = groups.length - 1;
-        i >= math.max(0, groups.length - 12);
+        i >= math.max(0, groups.length - 14);
         i--
       ) {
         final g = groups[i];
@@ -770,11 +839,11 @@ class ScientificDocumentParser {
             (span.centerY - ref.centerY).abs() <= math.max(3.0, verticalTol);
         if (!sameBaseline) continue;
 
-        // Check horizontal gap so two columns on the same y line are NEVER merged!
+        // Wide horizontal gap (> 4.2% of page width) splits column spans cleanly
         final gap = span.left - ref.right;
         final maxInlineGap = math.max(
-          page.pageWidth * 0.045,
-          ref.estimatedFontSize * 2.2,
+          page.pageWidth * 0.042,
+          ref.estimatedFontSize * 2.1,
         );
         if (gap >= -ref.estimatedFontSize * 0.8 && gap <= maxInlineGap) {
           g.add(span);
@@ -839,29 +908,77 @@ class ScientificDocumentParser {
     return lines;
   }
 
-  bool _detectTwoColumnPage(List<_TextLine> lines, double pageWidth) {
-    if (lines.length < 6 || pageWidth <= 0) return false;
-    final mid = pageWidth * 0.50;
-    final margin = pageWidth * 0.03;
-    var leftOnly = 0;
-    var rightOnly = 0;
-    var crossingMid = 0;
+  /// Dynamically detects the vertical column gutter X position via 1D X-projection
+  /// across the middle [35%..65%] band of the page. Returns `null` if single-column.
+  double? _detectColumnGutterX(List<_TextLine> lines, double pageWidth) {
+    if (lines.length < 6 || pageWidth <= 0) return null;
 
-    for (final l in lines) {
-      if (l.topRatio < 0.08 || l.bottomRatio > 0.92) continue;
-      if (l.text.length < 10) continue;
-      if (l.right <= mid + margin && l.widthRatio < 0.48) {
-        leftOnly++;
-      } else if (l.left >= mid - margin && l.widthRatio < 0.48) {
-        rightOnly++;
-      } else if (l.left < mid - margin && l.right > mid + margin) {
-        crossingMid++;
+    final bodyLines = lines
+        .where(
+          (l) =>
+              l.topRatio >= 0.08 &&
+              l.bottomRatio <= 0.92 &&
+              l.text.length >= 8 &&
+              l.widthRatio < 0.56,
+        )
+        .toList();
+    if (bodyLines.length < 6) return null;
+
+    // 100-bin X-occupancy histogram
+    const bins = 100;
+    final occupancy = List<int>.filled(bins, 0);
+    for (final l in bodyLines) {
+      final b0 = ((l.left / pageWidth) * bins).floor().clamp(0, bins - 1);
+      final b1 = ((l.right / pageWidth) * bins).ceil().clamp(0, bins - 1);
+      for (var b = b0; b <= b1; b++) {
+        occupancy[b]++;
       }
     }
 
-    return leftOnly >= 3 &&
+    // Find lowest-occupancy contiguous valley inside [35..65]
+    var bestGutterBin = 50;
+    var minOcc = 1 << 30;
+    for (var b = 36; b <= 64; b++) {
+      if (occupancy[b] < minOcc) {
+        minOcc = occupancy[b];
+        bestGutterBin = b;
+      }
+    }
+
+    // Center the gutter across consecutive bins sharing minOcc
+    var leftBin = bestGutterBin;
+    var rightBin = bestGutterBin;
+    while (leftBin > 35 && occupancy[leftBin - 1] <= minOcc) {
+      leftBin--;
+    }
+    while (rightBin < 65 && occupancy[rightBin + 1] <= minOcc) {
+      rightBin++;
+    }
+    final gutterX = (((leftBin + rightBin) / 2.0) / bins) * pageWidth;
+    final tol = pageWidth * 0.025;
+
+    var leftOnly = 0;
+    var rightOnly = 0;
+    var crossing = 0;
+    for (final l in lines) {
+      if (l.topRatio < 0.08 || l.bottomRatio > 0.92 || l.text.length < 8) {
+        continue;
+      }
+      if (l.right <= gutterX + tol && l.widthRatio < 0.54) {
+        leftOnly++;
+      } else if (l.left >= gutterX - tol && l.widthRatio < 0.54) {
+        rightOnly++;
+      } else if (l.left < gutterX - tol && l.right > gutterX + tol) {
+        crossing++;
+      }
+    }
+
+    if (leftOnly >= 3 &&
         rightOnly >= 3 &&
-        (leftOnly + rightOnly) > crossingMid * 1.3;
+        (leftOnly + rightOnly) > crossing * 1.25) {
+      return gutterX;
+    }
+    return null;
   }
 
   List<_TextLine> _orderSingleColumnLines(List<_TextLine> lines) {
@@ -874,23 +991,21 @@ class ScientificDocumentParser {
     return sorted;
   }
 
-  /// Segments a two-column page into alternating full-width bands (e.g. Title,
-  /// Authors, full-width Abstract/Figure) and dual-column zones where the ENTIRE
-  /// left column is read top-to-bottom before the right column!
   List<_TextLine> _orderTwoColumnLines(
     List<_TextLine> lines,
-    double pageWidth,
-  ) {
-    final mid = pageWidth * 0.50;
+    double pageWidth, {
+    required double gutterX,
+  }) {
     final gutterAllowance = pageWidth * 0.025;
 
     final byY = List<_TextLine>.from(lines)
       ..sort((a, b) => a.top.compareTo(b.top));
 
     bool isFullWidth(_TextLine l) {
-      final spansCenter =
-          l.left < mid - pageWidth * 0.06 && l.right > mid + pageWidth * 0.06;
-      return spansCenter && l.widthRatio >= 0.48;
+      final spansGutter =
+          l.left < gutterX - pageWidth * 0.05 &&
+          l.right > gutterX + pageWidth * 0.05;
+      return spansGutter && l.widthRatio >= 0.48;
     }
 
     final result = <_TextLine>[];
@@ -940,8 +1055,8 @@ class ScientificDocumentParser {
       if (isFullWidth(line)) {
         flushZone();
         result.add(line);
-      } else if (line.right <= mid + gutterAllowance ||
-          ((line.left + line.right) / 2.0) < mid) {
+      } else if (line.right <= gutterX + gutterAllowance ||
+          ((line.left + line.right) / 2.0) < gutterX) {
         zoneLeft.add(line);
       } else {
         zoneRight.add(line);
@@ -952,14 +1067,45 @@ class ScientificDocumentParser {
   }
 
   // ---------------------------------------------------------------------------
-  // HEURISTICS: FONT SIZE, HEADERS, TITLE, HEADINGS, PARAGRAPH BOUNDARIES
+  // HEURISTICS: TABLE CELLS, FONT SIZE, HEADERS, TITLE, AUTHORS, HEADINGS
   // ---------------------------------------------------------------------------
+
+  bool _looksLikeRawTableCells(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+    if (_tableCaptionRegex.hasMatch(trimmed) ||
+        _figureCaptionRegex.hasMatch(trimmed)) {
+      return false;
+    }
+    // High density of pipe/tab separators or 4+ space-separated numeric cells
+    if (trimmed.contains('|') && '|'.allMatches(trimmed).length >= 2) {
+      return true;
+    }
+    final tokens = trimmed.split(RegExp(r'\s+'));
+    if (tokens.length >= 4 && tokens.length <= 18) {
+      final numericTokens = tokens
+          .where((t) => RegExp(r'^[+-±]?\d+(?:\.\d+)?%?$').hasMatch(t))
+          .length;
+      final wordTokens = tokens
+          .where((t) => RegExp(r'^[A-Za-z]{4,}$').hasMatch(t))
+          .length;
+      if (numericTokens >= 3 &&
+          numericTokens >= tokens.length * 0.55 &&
+          !trimmed.endsWith('.')) {
+        return true;
+      }
+      if (numericTokens >= 4 && wordTokens <= 2 && !trimmed.endsWith('.')) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   double _estimateBodyFontSize(List<_TextLine> allLines) {
     final buckets = <int, int>{};
     for (final l in allLines) {
       if (l.text.length < 25) continue;
-      final rounded = (l.fontSize * 2).round(); // 0.5pt precision
+      final rounded = (l.fontSize * 2).round();
       buckets[rounded] = (buckets[rounded] ?? 0) + l.text.length;
     }
     if (buckets.isEmpty) {
@@ -1015,7 +1161,6 @@ class ScientificDocumentParser {
       return (title: fallbackTitle, lineIndices: <int>{}, bounds: null);
     }
 
-    // Look in top 45% of page 1 for largest font size cluster (ignoring tiny headers/copyright)
     double maxFont = 0;
     for (var i = 0; i < page1Lines.length; i++) {
       final l = page1Lines[i];
@@ -1024,7 +1169,10 @@ class ScientificDocumentParser {
           repeatedHeaders.contains(_normalizeForRepetition(l.text))) {
         continue;
       }
-      if (_copyrightPublisherRegex.hasMatch(l.text)) continue;
+      if (_copyrightPublisherRegex.hasMatch(l.text) ||
+          _watermarkRegex.hasMatch(l.text.trim())) {
+        continue;
+      }
       if (l.text.trim().length < 4) continue;
       if (l.fontSize > maxFont) {
         maxFont = l.fontSize;
@@ -1032,11 +1180,11 @@ class ScientificDocumentParser {
     }
 
     if (maxFont < bodyFontSize * 1.12) {
-      // Fallback: pick first non-header substantive line near top
       for (var i = 0; i < math.min(6, page1Lines.length); i++) {
         final t = page1Lines[i].text.trim();
         if (t.length >= 12 &&
             !_copyrightPublisherRegex.hasMatch(t) &&
+            !_watermarkRegex.hasMatch(t) &&
             !_abstractHeadingRegex.hasMatch(t)) {
           return (
             title: _normalizeWhitespace(t),
@@ -1058,7 +1206,8 @@ class ScientificDocumentParser {
         break;
       }
       if (l.fontSize >= maxFont * 0.90 &&
-          !_copyrightPublisherRegex.hasMatch(l.text)) {
+          !_copyrightPublisherRegex.hasMatch(l.text) &&
+          !_watermarkRegex.hasMatch(l.text.trim())) {
         if (titleLines.isNotEmpty &&
             (l.top - titleLines.last.bottom) > maxFont * 1.8) {
           break;
@@ -1111,10 +1260,11 @@ class ScientificDocumentParser {
         break;
       }
       if (_affiliationHintRegex.hasMatch(t) ||
-          _copyrightPublisherRegex.hasMatch(t)) {
+          _copyrightPublisherRegex.hasMatch(t) ||
+          _watermarkRegex.hasMatch(t)) {
         continue;
       }
-      if (t.length >= 4 && t.length <= 160 && !t.endsWith('.')) {
+      if (t.length >= 4 && t.length <= 180 && !t.endsWith('.')) {
         candidateLines.add(t);
       }
     }
@@ -1125,10 +1275,11 @@ class ScientificDocumentParser {
     );
     for (final line in candidateLines) {
       final cleaned = line
-          .replaceAll(RegExp(r'[*†‡§\d]+'), '')
+          .replaceAll(RegExp(r'\b\S+@\S+\b'), '')
+          .replaceAll(RegExp(r'[*†‡§∗\d¹²³⁴⁵⁶⁷⁸⁹⁰]+'), '')
           .replaceAll(RegExp(r'\band\b', caseSensitive: false), ',');
       for (final part in cleaned.split(RegExp(r'[,;]'))) {
-        final name = part.trim();
+        final name = part.replaceAll(RegExp(r'\s+'), ' ').trim();
         if (namePattern.hasMatch(name) && name.length <= 50) {
           authors.add(name);
         }
@@ -1174,13 +1325,10 @@ class ScientificDocumentParser {
     return const [];
   }
 
-  /// Returns 0 if not a heading, 1 for top-level section, 2 for subsection,
-  /// 3 for subsubsection. Never relies on a closed list of section names.
   int _detectHeadingLevel(_TextLine line, double bodyFontSize) {
     final text = line.text.trim();
     if (text.length < 3 || text.length > 110) return 0;
     if (text.endsWith('.') && !RegExp(r'^[A-Z0-9.]+$').hasMatch(text)) {
-      // Sentences ending with a period are rarely headings (unless numbered like "1.")
       if (!_knownSectionNameRegex.hasMatch(
         text.substring(0, text.length - 1),
       )) {
@@ -1189,7 +1337,6 @@ class ScientificDocumentParser {
     }
     if (equationDetector.isStandaloneEquation(text)) return 0;
 
-    // 1. Explicit hierarchical numbering: "1. Introduction", "2.1 Methods", "2.1.3 Details", "IV. DISCUSSION", "A. Setup"
     final numbered = _numberedHeadingRegex.firstMatch(text);
     if (numbered != null) {
       final prefix = numbered.group(1)!;
@@ -1200,12 +1347,9 @@ class ScientificDocumentParser {
           final depth = prefix.split('.').where((p) => p.isNotEmpty).length;
           return depth.clamp(2, 3);
         }
-        // Single capital letter ("A. Dataset") -> subsection
         if (RegExp(r'^[A-Z]$').hasMatch(prefix) && prefix != 'I') {
           return 2;
         }
-        // Arabic number or Roman numeral ("1 Introduction", "III. RESULTS") -> top section
-        // Guard against sentence starting with a year ("2024 Results show...")
         if (RegExp(r'^\d+$').hasMatch(prefix)) {
           final numVal = int.tryParse(prefix) ?? 99;
           if (numVal > 30) return 0;
@@ -1214,19 +1358,16 @@ class ScientificDocumentParser {
       }
     }
 
-    // 2. Known academic section names even without numbering (Introduction, Discussion, Conclusion, etc.)
     if (_knownSectionNameRegex.hasMatch(text)) {
       return 1;
     }
 
-    // 3. Visual heading detection: larger font than body + short standalone line
     final isLargerFont = line.fontSize >= bodyFontSize * 1.12;
     final wordCount = text.split(RegExp(r'\s+')).length;
     if (isLargerFont && wordCount <= 10 && RegExp(r'^[A-Z]').hasMatch(text)) {
       return line.fontSize >= bodyFontSize * 1.24 ? 1 : 2;
     }
 
-    // 4. All-caps short standalone heading (e.g., "EXPERIMENTAL SETUP", "LIMITATIONS")
     if (text.length >= 5 &&
         text.length <= 45 &&
         wordCount <= 6 &&
@@ -1254,13 +1395,11 @@ class ScientificDocumentParser {
     if (verticalGap > bodyFontSize * 0.95) {
       return true;
     }
-    // First-line indentation check
     final indent = curr.left - prev.left;
     if (indent > bodyFontSize * 1.0 &&
         RegExp(r'[.!?:]$').hasMatch(prev.text.trim())) {
       return true;
     }
-    // Short previous line ending a sentence
     if (prev.widthRatio < 0.34 &&
         RegExp(r'[.!?]$').hasMatch(prev.text.trim()) &&
         verticalGap > bodyFontSize * 0.25) {
@@ -1279,7 +1418,6 @@ class ScientificDocumentParser {
         continue;
       }
       final current = sb.toString();
-      // De-hyphenate wrapped words like "compu-\ntational" -> "computational"
       if (current.endsWith('-') &&
           !current.endsWith(' -') &&
           RegExp(r'[A-Za-z]-$').hasMatch(current) &&
@@ -1322,7 +1460,7 @@ class ScientificDocumentParser {
 
   String _normalizeWhitespace(String input) {
     return input
-        .replaceAll('\u00AD', '') // soft hyphen
+        .replaceAll('\u00AD', '')
         .replaceAll('\uFB01', 'fi')
         .replaceAll('\uFB02', 'fl')
         .replaceAll('\uFB00', 'ff')

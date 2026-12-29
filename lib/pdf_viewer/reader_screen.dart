@@ -85,6 +85,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     var parsed = await library.loadParsedDocument(widget.paper.id);
     if (parsed == null && File(widget.paper.filePath).existsSync()) {
       setState(() => _isParsing = true);
+      narration.setLoadingPdfState(true);
       try {
         const extractor = PdfLayoutExtractor();
         const parser = ScientificDocumentParser();
@@ -92,13 +93,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
           widget.paper.filePath,
           passwordProvider: _promptPdfPassword,
         );
-        parsed = parser.parse(
+        parsed = await parser.parseInBackground(
           paperId: widget.paper.id,
           layout: layout,
           fallbackTitle: widget.paper.title,
         );
         await library.saveParsedDocumentEdits(parsed);
       } catch (_) {}
+      narration.setLoadingPdfState(false);
       if (mounted) setState(() => _isParsing = false);
     }
 
@@ -662,11 +664,37 @@ class _ReaderScreenState extends State<ReaderScreen> {
               _textSearcher ??= PdfTextSearcher(controller);
             },
             pageOverlaysBuilder: (context, pageRect, page) {
-              final overlays = <Widget>[];
+              final overlays = <Widget>[
+                // Accurate column-aware tap-to-read hit layer over the PDF page
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapUp: (details) {
+                      if (pageRect.width <= 0 || pageRect.height <= 0) return;
+                      final nx = (details.localPosition.dx / pageRect.width)
+                          .clamp(0.0, 1.0);
+                      final ny = (details.localPosition.dy / pageRect.height)
+                          .clamp(0.0, 1.0);
+                      context.read<NarrationController>().playFromPdfTap(
+                        pageNumber: page.pageNumber,
+                        normalizedX: nx,
+                        normalizedY: ny,
+                      );
+                    },
+                  ),
+                ),
+              ];
               if (activeSeg != null &&
                   activeSeg.pageNumber == page.pageNumber &&
                   activeSeg.bounds != null) {
                 final b = activeSeg.bounds!;
+                final isFigOrTable = activeSeg.isFigureOrTableHighlight;
+                final fillColor = isFigOrTable
+                    ? Colors.teal.withValues(alpha: 0.22)
+                    : Colors.amber.withValues(alpha: 0.24);
+                final borderColor = isFigOrTable
+                    ? Colors.teal.shade700
+                    : Colors.amber.shade700;
                 overlays.add(
                   Positioned(
                     left: b.left * pageRect.width,
@@ -682,10 +710,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     child: IgnorePointer(
                       child: Container(
                         decoration: BoxDecoration(
-                          color: Colors.amber.withValues(alpha: 0.24),
+                          color: fillColor,
                           border: Border.all(
-                            color: Colors.amber.shade700,
-                            width: 1.5,
+                            color: borderColor,
+                            width: isFigOrTable ? 2.2 : 1.5,
                           ),
                           borderRadius: BorderRadius.circular(4),
                         ),

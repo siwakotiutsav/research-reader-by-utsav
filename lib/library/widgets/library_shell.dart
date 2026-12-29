@@ -10,6 +10,10 @@ import '../../design_system/responsive_breakpoints.dart';
 import '../../design_system/widgets/brand_logo.dart';
 import '../../pdf_viewer/reader_screen.dart';
 import '../../settings/settings_screen.dart';
+import '../../speech_engine/model_download_manager.dart';
+import '../../speech_engine/widgets/kokoro_setup_dialog.dart';
+import '../../updater/github_updater.dart';
+import '../../updater/update_dialog.dart';
 import '../library_controller.dart';
 import 'left_navigation_panel.dart';
 import 'paper_details_panel.dart';
@@ -21,7 +25,9 @@ import 'paper_list_panel.dart';
 /// - Phone (< 700px): Single-panel layout with bottom navigation
 ///   (Library, Collections, Reader, Settings) + persistent mini audio player
 class LibraryShell extends StatefulWidget {
-  const LibraryShell({super.key});
+  const LibraryShell({super.key, this.enableStartupChecks = true});
+
+  final bool enableStartupChecks;
 
   @override
   State<LibraryShell> createState() => _LibraryShellState();
@@ -33,6 +39,60 @@ class _LibraryShellState extends State<LibraryShell> {
   bool _showLeftPanel = true;
   bool _showRightPanel = true;
   int _phoneTabIndex = 0;
+  bool _startupChecksTriggered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.enableStartupChecks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _runStartupChecks();
+      });
+    }
+  }
+
+  Future<void> _runStartupChecks() async {
+    if (_startupChecksTriggered || !mounted) return;
+    _startupChecksTriggered = true;
+
+    final library = context.read<LibraryController>();
+    final voiceManager = context.read<VoiceModelManager>();
+    final updater = context.read<GitHubUpdater>();
+
+    // Wait briefly until settings finish initial load
+    for (var i = 0; i < 20 && library.isLoading && mounted; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!mounted) return;
+
+    // 1. First-run Kokoro (af_heart) voice setup wizard
+    if (!library.settings.kokoroSetupDismissed) {
+      try {
+        final hasKokoro = await voiceManager.isDefaultKokoroInstalled();
+        if (!hasKokoro && mounted) {
+          await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => const KokoroSetupDialog(),
+          );
+        }
+      } catch (_) {}
+    }
+
+    // 2. Non-intrusive background startup update check
+    if (mounted && library.settings.autoCheckUpdates) {
+      try {
+        final update = await updater.checkForUpdates();
+        if (update.isUpdateAvailable && mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (_) =>
+                UpdateAvailableDialog(result: update, updater: updater),
+          );
+        }
+      } catch (_) {}
+    }
+  }
 
   Future<void> _openReader(Paper paper, {bool autoPlay = false}) async {
     final library = context.read<LibraryController>();

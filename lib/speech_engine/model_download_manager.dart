@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
@@ -6,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/models/app_settings.dart';
+import '../core/utils/cancellation_token.dart';
 import 'voice_catalog.dart';
 
 class ModelDownloadProgress {
@@ -20,13 +22,13 @@ class ModelDownloadProgress {
   final String stage;
 }
 
-/// Manages local storage, streaming download, archive extraction, verification,
-/// and deletion of Sherpa-ONNX Kokoro and Piper offline voice models.
+/// Manages local storage, streaming download, off-main-thread archive
+/// extraction, verification, and deletion of Kokoro v1.0 & Piper voice models.
 class VoiceModelManager {
   VoiceModelManager({this.customRootDir});
 
   final String? customRootDir;
-  final Map<String, bool> _cancelFlags = {};
+  final Map<String, CancellationToken> _activeTokens = {};
 
   Future<Directory> getModelsRootDirectory() async {
     final base =
@@ -39,22 +41,45 @@ class VoiceModelManager {
     return dir;
   }
 
+  /// Checks whether the preferred Kokoro (`af_heart`) bundle is installed locally.
+  Future<bool> isDefaultKokoroInstalled() async {
+    final dir = await getInstalledModelDirectory(
+      VoiceCatalog.defaultKokoroProfile,
+    );
+    return dir != null;
+  }
+
   Future<String?> getInstalledModelDirectory(VoiceProfile profile) async {
     if (profile.engineType == VoiceEngineType.systemNative) return null;
-    if (profile.archiveFolderName == null || profile.modelFileName == null) {
-      return null;
-    }
+    if (profile.archiveFolderName == null) return null;
+
     final root = await getModelsRootDirectory();
     final folder = Directory(p.join(root.path, profile.archiveFolderName!));
     if (!await folder.exists()) return null;
-    final modelFile = File(p.join(folder.path, profile.modelFileName!));
-    final tokensFile = File(
-      p.join(folder.path, profile.tokensFileName ?? 'tokens.txt'),
+
+    final modelCandidates = [
+      if (profile.modelFileName != null) profile.modelFileName!,
+      'model.int8.onnx',
+      'kokoro-v1.0.onnx',
+      'model.onnx',
+    ];
+    final hasModel = modelCandidates.any(
+      (f) => File(p.join(folder.path, f)).existsSync(),
     );
-    if (await modelFile.exists() && await tokensFile.exists()) {
-      return folder.path;
+    final hasTokens = File(
+      p.join(folder.path, profile.tokensFileName ?? 'tokens.txt'),
+    ).existsSync();
+
+    if (profile.engineType == VoiceEngineType.sherpaKokoro) {
+      final hasVoices = [
+        if (profile.voicesFileName != null) profile.voicesFileName!,
+        'voices-v1.0.bin',
+        'voices.bin',
+      ].any((f) => File(p.join(folder.path, f)).existsSync());
+      return (hasModel && hasTokens && hasVoices) ? folder.path : null;
     }
-    return null;
+
+    return (hasModel && hasTokens) ? folder.path : null;
   }
 
   Future<List<VoiceProfile>> listProfilesWithInstallState() async {
@@ -71,17 +96,19 @@ class VoiceModelManager {
   }
 
   void cancelDownload(String voiceId) {
-    _cancelFlags[voiceId] = true;
+    _activeTokens[voiceId]?.cancel();
   }
 
   Future<String> downloadAndInstall(
     VoiceProfile profile, {
     void Function(ModelDownloadProgress progress)? onProgress,
+    CancellationToken? cancelToken,
   }) async {
     if (profile.downloadUrl == null || profile.archiveFolderName == null) {
       throw ArgumentError('Voice ${profile.id} has no downloadable package.');
     }
-    _cancelFlags[profile.id] = false;
+    final token = cancelToken ?? CancellationToken();
+    _activeTokens[profile.id] = token;
 
     final root = await getModelsRootDirectory();
     final tempArchive = File(
@@ -89,14 +116,17 @@ class VoiceModelManager {
     );
 
     final client = http.Client();
+    token.addListener(client.close);
+
     try {
       onProgress?.call(
         ModelDownloadProgress(
           voiceId: profile.id,
           fraction: 0.02,
-          stage: 'Connecting...',
+          stage: 'Connecting to model repository...',
         ),
       );
+
       final req = http.Request('GET', Uri.parse(profile.downloadUrl!));
       final resp = await client.send(req);
       if (resp.statusCode != 200) {
@@ -110,55 +140,49 @@ class VoiceModelManager {
       var received = 0;
       final sink = tempArchive.openWrite();
 
-      await for (final chunk in resp.stream) {
-        if (_cancelFlags[profile.id] == true) {
-          await sink.close();
-          if (await tempArchive.exists()) await tempArchive.delete();
-          throw StateError('Download cancelled by user');
+      try {
+        await for (final chunk in resp.stream) {
+          if (token.isCancelled) {
+            throw const CancelledException('Download cancelled by user');
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          final frac = totalBytes > 0
+              ? (received / totalBytes * 0.82).clamp(0.02, 0.82)
+              : 0.4;
+          final mb = (received / (1024 * 1024)).toStringAsFixed(1);
+          final totalMb = totalBytes > 0
+              ? ' / ${(totalBytes / (1024 * 1024)).toStringAsFixed(0)} MB'
+              : '';
+          onProgress?.call(
+            ModelDownloadProgress(
+              voiceId: profile.id,
+              fraction: frac,
+              stage: 'Downloading ($mb MB$totalMb)...',
+            ),
+          );
         }
-        sink.add(chunk);
-        received += chunk.length;
-        final frac = totalBytes > 0
-            ? (received / totalBytes).clamp(0.0, 0.85)
-            : 0.4;
-        final mb = (received / (1024 * 1024)).toStringAsFixed(1);
-        onProgress?.call(
-          ModelDownloadProgress(
-            voiceId: profile.id,
-            fraction: frac,
-            stage: 'Downloading ($mb MB)...',
-          ),
-        );
+      } finally {
+        await sink.flush();
+        await sink.close();
       }
-      await sink.flush();
-      await sink.close();
+
+      token.throwIfCancelled();
 
       onProgress?.call(
         ModelDownloadProgress(
           voiceId: profile.id,
-          fraction: 0.90,
-          stage: 'Extracting offline neural model...',
+          fraction: 0.88,
+          stage: 'Extracting offline neural voice bundle in background...',
         ),
       );
 
-      final bytes = await tempArchive.readAsBytes();
-      final tarBytes = BZip2Decoder().decodeBytes(bytes);
-      final archive = TarDecoder().decodeBytes(tarBytes);
-
-      for (final entry in archive) {
-        final targetPath = p.normalize(p.join(root.path, entry.name));
-        // Prevent zip/tar slip path traversal
-        if (!p.isWithin(root.path, targetPath) && targetPath != root.path) {
-          continue;
-        }
-        if (entry.isFile) {
-          final outFile = File(targetPath);
-          await outFile.parent.create(recursive: true);
-          await outFile.writeAsBytes(entry.content as List<int>);
-        } else {
-          await Directory(targetPath).create(recursive: true);
-        }
-      }
+      // Extract archive on a background isolate so the UI stays 60fps smooth
+      final archivePath = tempArchive.path;
+      final rootPath = root.path;
+      await Isolate.run(
+        () => _extractTarBz2InBackground(archivePath, rootPath),
+      );
 
       if (await tempArchive.exists()) {
         await tempArchive.delete();
@@ -167,7 +191,7 @@ class VoiceModelManager {
       final verifiedDir = await getInstalledModelDirectory(profile);
       if (verifiedDir == null) {
         throw StateError(
-          'Extracted archive is missing expected ONNX model files.',
+          'Extracted archive is missing expected Kokoro/Piper ONNX model files.',
         );
       }
 
@@ -179,9 +203,37 @@ class VoiceModelManager {
         ),
       );
       return verifiedDir;
+    } catch (_) {
+      if (await tempArchive.exists()) {
+        try {
+          await tempArchive.delete();
+        } catch (_) {}
+      }
+      rethrow;
     } finally {
       client.close();
-      _cancelFlags.remove(profile.id);
+      _activeTokens.remove(profile.id);
+    }
+  }
+
+  static void _extractTarBz2InBackground(String archivePath, String rootPath) {
+    final bytes = File(archivePath).readAsBytesSync();
+    final tarBytes = BZip2Decoder().decodeBytes(bytes);
+    final archive = TarDecoder().decodeBytes(tarBytes);
+
+    for (final entry in archive) {
+      final targetPath = p.normalize(p.join(rootPath, entry.name));
+      // Prevent zip/tar slip path traversal
+      if (!p.isWithin(rootPath, targetPath) && targetPath != rootPath) {
+        continue;
+      }
+      if (entry.isFile) {
+        final outFile = File(targetPath);
+        outFile.parent.createSync(recursive: true);
+        outFile.writeAsBytesSync(entry.content as List<int>);
+      } else {
+        Directory(targetPath).createSync(recursive: true);
+      }
     }
   }
 

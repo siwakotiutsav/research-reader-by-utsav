@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:research_reader/app.dart';
 import 'package:research_reader/design_system/responsive_breakpoints.dart';
+import 'package:research_reader/speech_engine/widgets/kokoro_setup_dialog.dart';
 import 'package:research_reader/storage/database_helper.dart';
 
 void main() {
@@ -40,7 +41,11 @@ void main() {
       });
 
       await tester.pumpWidget(
-        ResearchReaderApp(databaseHelper: db, enablePlatformAudio: false),
+        ResearchReaderApp(
+          databaseHelper: db,
+          enablePlatformAudio: false,
+          enableStartupChecks: false,
+        ),
       );
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 400)),
@@ -79,7 +84,11 @@ void main() {
     });
 
     await tester.pumpWidget(
-      ResearchReaderApp(databaseHelper: db, enablePlatformAudio: false),
+      ResearchReaderApp(
+        databaseHelper: db,
+        enablePlatformAudio: false,
+        enableStartupChecks: false,
+      ),
     );
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 400)),
@@ -117,7 +126,11 @@ void main() {
       });
 
       await tester.pumpWidget(
-        ResearchReaderApp(databaseHelper: db, enablePlatformAudio: false),
+        ResearchReaderApp(
+          databaseHelper: db,
+          enablePlatformAudio: false,
+          enableStartupChecks: false,
+        ),
       );
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 400)),
@@ -144,4 +157,18 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets('renders Kokoro af_heart first-run setup wizard cleanly', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: KokoroSetupDialog())),
+    );
+    await tester.pump();
+
+    expect(find.text('Install Kokoro Voice Engine'), findsOneWidget);
+    expect(find.text('Install Voice Engine'), findsOneWidget);
+    expect(find.text('Skip for now'), findsOneWidget);
+    expect(find.textContaining('af_heart'), findsWidgets);
+  });
 }

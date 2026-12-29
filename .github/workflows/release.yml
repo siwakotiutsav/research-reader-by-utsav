@@ -1,4 +1,4 @@
-name: Build & Publish Prerelease
+name: Build & Publish Release
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0-beta.1)'
+        description: 'Release tag (e.g. v0.2.0)'
         required: true
-        default: 'v0.1.0-beta.1'
+        default: 'v0.2.0'
 
 permissions:
   contents: read
@@ -28,6 +28,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
       - run: flutter test --reporter expanded --timeout 60s
 
@@ -137,7 +138,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -164,7 +165,7 @@ jobs:
           path: dist/*
 
   publish-release:
-    name: Publish GitHub Prerelease
+    name: Publish GitHub Release
     needs: [verify, build-windows-x64, build-macos-arm64, build-linux-x64, build-linux-arm64, build-android]
     if: always() && needs.verify.result == 'success'
     runs-on: ubuntu-latest
@@ -192,18 +193,30 @@ jobs:
           sha256sum "${files[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Create or update GitHub Prerelease
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          IS_PRE=false
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRE=true
+          fi
+
           NOTES_FILE="release_notes.md"
           cat > "$NOTES_FILE" << 'EOF'
-          # Research Reader by Utsav — Prerelease
+          # Research Reader by Utsav
 
           **Read research. Naturally.**
 
-          Offline-first, cross-platform academic paper reader featuring natural scientific narration, intelligent PDF understanding (two-column & nested sections), citation/equation filtering, Sherpa-ONNX offline neural speech (Kokoro-82M & Piper VITS), and Zotero-inspired research library management.
+          ### What's New in v0.2.0
+          - **Non-Blocking Background Engine:** Moved PDF parsing, archive extraction, local Ollama AI summarization, and Sherpa-ONNX TTS synthesis off the UI thread onto background worker isolates with cooperative cancellation tokens.
+          - **Zero-Reload Voice Switching:** Singleton in-memory Kokoro TTS worker switches voices instantaneously, flushing stale buffers and resuming from the exact current sentence without freezing the UI.
+          - **Kokoro-ONNX (`af_heart`) Default + First-Run Setup Wizard:** Kokoro v1.0 (`af_heart`, Apache 2.0) is now the default voice with an automatic first-launch setup wizard featuring live progress, retry, and skip support.
+          - **Smart Research Paper Mode & Sentence Fluency:** Automatically reads **Title → `<First Author> et al.` → Abstract (or First Section)** with abbreviation-safe sentence splitting (`Fig.`, `Eq.`, `et al.`, `vs.`, `e.g.`, `i.e.`).
+          - **Upgraded Multi-Column Layout & Tap-to-Read:** Dynamic X-gutter column clustering preserves true two-column order across column and page boundaries, skips headers/footers/watermarks/footnotes/raw table cells, and supports column-accurate PDF click-to-jump.
+          - **Two-Stage Free Local AI Reading (Stage A + Optional Ollama Stage B):** Always-on deterministic Stage A filter plus optional free local Ollama (`qwen2.5:14b`, `llama3.1:8b`, `phi-4`) for figure/table bounding-box highlighting and spoken summaries.
+          - **Built-In GitHub Auto-Updater:** Startup and manual update checks against GitHub Releases with SemVer comparison, SHA-256 checksum verification, and OS installer launch.
 
           ## Attached Verified Installers & Packages
 
@@ -222,21 +235,20 @@ jobs:
           - **Windows x64:** Run `ResearchReader-*-Windows-x64-Setup.exe` (includes Start Menu entry & uninstaller).
           - **macOS Apple Silicon (arm64):** Open `ResearchReader-*-macOS-AppleSilicon.dmg` and drag `Research Reader.app` into `Applications`.
           - **Ubuntu / Debian (x64 or ARM64):** `sudo apt install ./ResearchReader-*-Ubuntu-*.deb`
-          - **Android:** Install the matching APK (`arm64` for modern phones/tablets, `armeabi-v7a` for older 32-bit ARM, `x64` for x86_64 emulators/Chromebooks). The `.aab` bundle is ready for future Google Play distribution.
-
-          ## Known Beta Issues & Limitations
-
-          - Beta installers and APKs are unsigned/debug-signed (see `docs/SIGNING_AND_RELEASES.md`).
-          - Native Windows ARM64 builds are deferred pending upstream ARM64 `sherpa_onnx_windows` DLLs; Windows ARM64 users can run the x64 build under Windows 11 emulation.
-          - Scanned image-only PDFs without a text layer require optional local Tesseract OCR on desktop.
+          - **Android:** Install the matching APK (`arm64` for modern phones/tablets, `armeabi-v7a` for 32-bit ARM, `x64` for x86_64). The `.aab` bundle is ready for future Google Play distribution.
           EOF
+
+          PRE_FLAG=""
+          if [ "$IS_PRE" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release_assets/* --clobber
-            gh release edit "$TAG" --notes-file "$NOTES_FILE" --prerelease
+            gh release edit "$TAG" --notes-file "$NOTES_FILE" $PRE_FLAG
           else
             gh release create "$TAG" release_assets/* \
               --title "Research Reader by Utsav $TAG" \
               --notes-file "$NOTES_FILE" \
-              --prerelease
+              $PRE_FLAG
           fi

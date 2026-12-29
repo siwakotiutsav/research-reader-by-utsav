@@ -247,7 +247,7 @@ class DocumentImportService {
           passwordProvider: passwordProvider,
           isCancelled: () => _cancelRequested,
         );
-        parsed = parser.parse(
+        parsed = await parser.parseInBackground(
           paperId: paperId,
           layout: layout,
           fallbackTitle: fallbackTitle,

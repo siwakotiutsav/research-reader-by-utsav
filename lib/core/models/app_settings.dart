@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../constants/app_constants.dart';
+
 enum EquationReadingMode { skip, announce, readSimple }
 
 enum ReadingMode {
@@ -12,28 +14,46 @@ enum ReadingMode {
 
 class NarrationSettings {
   const NarrationSettings({
+    this.researchPaperMode = true,
     this.skipCitations = true,
     this.skipReferencesSection = true,
     this.skipFigureCaptions = true,
     this.skipTables = true,
     this.skipFootnotes = true,
     this.skipHeadersFooters = true,
+    this.summarizeFiguresAndTables = true,
+    this.enableAiSmartReading = false,
+    this.ollamaBaseUrl = AppConstants.defaultOllamaBaseUrl,
+    this.ollamaModel = 'llama3.1:8b',
     this.equationMode = EquationReadingMode.skip,
-    this.sentencePauseMs = 280,
-    this.paragraphPauseMs = 620,
-    this.sectionPauseMs = 950,
-    this.selectedVoiceId = 'system-default',
+    this.sentencePauseMs = 240,
+    this.paragraphPauseMs = 560,
+    this.sectionPauseMs = 880,
+    this.selectedVoiceId = 'kokoro-af-heart',
     this.playbackSpeed = 1.0,
     this.volume = 1.0,
     this.customPronunciations = const {},
   });
 
+  /// Dedicated Research Paper Mode: Title -> "`<First Author>` et al." ->
+  /// Abstract (or first body section), skipping affiliations/emails/ORCIDs.
+  final bool researchPaperMode;
   final bool skipCitations;
   final bool skipReferencesSection;
   final bool skipFigureCaptions;
   final bool skipTables;
   final bool skipFootnotes;
   final bool skipHeadersFooters;
+
+  /// When enabled, detects figures/tables, highlights their bounding boxes,
+  /// skips raw table cells, and speaks a concise caption or Ollama summary.
+  final bool summarizeFiguresAndTables;
+
+  /// Optional Stage B free local AI via Ollama (never uses paid APIs).
+  final bool enableAiSmartReading;
+  final String ollamaBaseUrl;
+  final String ollamaModel;
+
   final EquationReadingMode equationMode;
   final int sentencePauseMs;
   final int paragraphPauseMs;
@@ -44,12 +64,17 @@ class NarrationSettings {
   final Map<String, String> customPronunciations;
 
   NarrationSettings copyWith({
+    bool? researchPaperMode,
     bool? skipCitations,
     bool? skipReferencesSection,
     bool? skipFigureCaptions,
     bool? skipTables,
     bool? skipFootnotes,
     bool? skipHeadersFooters,
+    bool? summarizeFiguresAndTables,
+    bool? enableAiSmartReading,
+    String? ollamaBaseUrl,
+    String? ollamaModel,
     EquationReadingMode? equationMode,
     int? sentencePauseMs,
     int? paragraphPauseMs,
@@ -60,6 +85,7 @@ class NarrationSettings {
     Map<String, String>? customPronunciations,
   }) {
     return NarrationSettings(
+      researchPaperMode: researchPaperMode ?? this.researchPaperMode,
       skipCitations: skipCitations ?? this.skipCitations,
       skipReferencesSection:
           skipReferencesSection ?? this.skipReferencesSection,
@@ -67,6 +93,11 @@ class NarrationSettings {
       skipTables: skipTables ?? this.skipTables,
       skipFootnotes: skipFootnotes ?? this.skipFootnotes,
       skipHeadersFooters: skipHeadersFooters ?? this.skipHeadersFooters,
+      summarizeFiguresAndTables:
+          summarizeFiguresAndTables ?? this.summarizeFiguresAndTables,
+      enableAiSmartReading: enableAiSmartReading ?? this.enableAiSmartReading,
+      ollamaBaseUrl: ollamaBaseUrl ?? this.ollamaBaseUrl,
+      ollamaModel: ollamaModel ?? this.ollamaModel,
       equationMode: equationMode ?? this.equationMode,
       sentencePauseMs: sentencePauseMs ?? this.sentencePauseMs,
       paragraphPauseMs: paragraphPauseMs ?? this.paragraphPauseMs,
@@ -79,12 +110,17 @@ class NarrationSettings {
   }
 
   Map<String, dynamic> toJson() => {
+    'researchPaperMode': researchPaperMode,
     'skipCitations': skipCitations,
     'skipReferencesSection': skipReferencesSection,
     'skipFigureCaptions': skipFigureCaptions,
     'skipTables': skipTables,
     'skipFootnotes': skipFootnotes,
     'skipHeadersFooters': skipHeadersFooters,
+    'summarizeFiguresAndTables': summarizeFiguresAndTables,
+    'enableAiSmartReading': enableAiSmartReading,
+    'ollamaBaseUrl': ollamaBaseUrl,
+    'ollamaModel': ollamaModel,
     'equationMode': equationMode.name,
     'sentencePauseMs': sentencePauseMs,
     'paragraphPauseMs': paragraphPauseMs,
@@ -103,21 +139,34 @@ class NarrationSettings {
         prons[k.toString()] = v.toString();
       });
     }
+    var voiceId = json['selectedVoiceId'] as String? ?? 'kokoro-af-heart';
+    // Migrate v0.1 voice IDs cleanly
+    if (voiceId == 'kokoro-en-heart') voiceId = 'kokoro-af-heart';
+    if (voiceId == 'kokoro-en-michael') voiceId = 'kokoro-am-michael';
+    if (voiceId == 'kokoro-en-emma') voiceId = 'kokoro-bf-emma';
+
     return NarrationSettings(
+      researchPaperMode: json['researchPaperMode'] as bool? ?? true,
       skipCitations: json['skipCitations'] as bool? ?? true,
       skipReferencesSection: json['skipReferencesSection'] as bool? ?? true,
       skipFigureCaptions: json['skipFigureCaptions'] as bool? ?? true,
       skipTables: json['skipTables'] as bool? ?? true,
       skipFootnotes: json['skipFootnotes'] as bool? ?? true,
       skipHeadersFooters: json['skipHeadersFooters'] as bool? ?? true,
+      summarizeFiguresAndTables:
+          json['summarizeFiguresAndTables'] as bool? ?? true,
+      enableAiSmartReading: json['enableAiSmartReading'] as bool? ?? false,
+      ollamaBaseUrl:
+          json['ollamaBaseUrl'] as String? ?? AppConstants.defaultOllamaBaseUrl,
+      ollamaModel: json['ollamaModel'] as String? ?? 'llama3.1:8b',
       equationMode: EquationReadingMode.values.firstWhere(
         (m) => m.name == (json['equationMode'] as String? ?? 'skip'),
         orElse: () => EquationReadingMode.skip,
       ),
-      sentencePauseMs: json['sentencePauseMs'] as int? ?? 280,
-      paragraphPauseMs: json['paragraphPauseMs'] as int? ?? 620,
-      sectionPauseMs: json['sectionPauseMs'] as int? ?? 950,
-      selectedVoiceId: json['selectedVoiceId'] as String? ?? 'system-default',
+      sentencePauseMs: json['sentencePauseMs'] as int? ?? 240,
+      paragraphPauseMs: json['paragraphPauseMs'] as int? ?? 560,
+      sectionPauseMs: json['sectionPauseMs'] as int? ?? 880,
+      selectedVoiceId: voiceId,
       playbackSpeed: (json['playbackSpeed'] as num? ?? 1.0).toDouble(),
       volume: (json['volume'] as num? ?? 1.0).toDouble(),
       customPronunciations: prons,
@@ -132,6 +181,8 @@ class AppSettings {
     this.reduceMotion = false,
     this.fontScale = 1.0,
     this.cleanViewFontSize = 17.0,
+    this.autoCheckUpdates = true,
+    this.kokoroSetupDismissed = false,
     this.narration = const NarrationSettings(),
     this.lastOpenedPaperId,
   });
@@ -141,6 +192,8 @@ class AppSettings {
   final bool reduceMotion;
   final double fontScale;
   final double cleanViewFontSize;
+  final bool autoCheckUpdates;
+  final bool kokoroSetupDismissed;
   final NarrationSettings narration;
   final String? lastOpenedPaperId;
 
@@ -150,6 +203,8 @@ class AppSettings {
     bool? reduceMotion,
     double? fontScale,
     double? cleanViewFontSize,
+    bool? autoCheckUpdates,
+    bool? kokoroSetupDismissed,
     NarrationSettings? narration,
     String? lastOpenedPaperId,
   }) {
@@ -159,6 +214,8 @@ class AppSettings {
       reduceMotion: reduceMotion ?? this.reduceMotion,
       fontScale: fontScale ?? this.fontScale,
       cleanViewFontSize: cleanViewFontSize ?? this.cleanViewFontSize,
+      autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
+      kokoroSetupDismissed: kokoroSetupDismissed ?? this.kokoroSetupDismissed,
       narration: narration ?? this.narration,
       lastOpenedPaperId: lastOpenedPaperId ?? this.lastOpenedPaperId,
     );
@@ -170,6 +227,8 @@ class AppSettings {
     'reduceMotion': reduceMotion,
     'fontScale': fontScale,
     'cleanViewFontSize': cleanViewFontSize,
+    'autoCheckUpdates': autoCheckUpdates,
+    'kokoroSetupDismissed': kokoroSetupDismissed,
     'narration': narration.toJson(),
     'lastOpenedPaperId': lastOpenedPaperId,
   };
@@ -184,6 +243,8 @@ class AppSettings {
       reduceMotion: json['reduceMotion'] as bool? ?? false,
       fontScale: (json['fontScale'] as num? ?? 1.0).toDouble(),
       cleanViewFontSize: (json['cleanViewFontSize'] as num? ?? 17.0).toDouble(),
+      autoCheckUpdates: json['autoCheckUpdates'] as bool? ?? true,
+      kokoroSetupDismissed: json['kokoroSetupDismissed'] as bool? ?? false,
       narration: json['narration'] is Map<String, dynamic>
           ? NarrationSettings.fromJson(
               json['narration'] as Map<String, dynamic>,
@@ -205,6 +266,7 @@ class VoiceProfile {
     required this.language,
     required this.license,
     required this.downloadSizeMb,
+    this.voiceCode = '',
     this.speakerId = 0,
     this.downloadUrl,
     this.archiveFolderName,
@@ -222,6 +284,7 @@ class VoiceProfile {
   final String language;
   final String license;
   final double downloadSizeMb;
+  final String voiceCode;
   final int speakerId;
   final String? downloadUrl;
   final String? archiveFolderName;
@@ -240,6 +303,7 @@ class VoiceProfile {
       language: language,
       license: license,
       downloadSizeMb: downloadSizeMb,
+      voiceCode: voiceCode,
       speakerId: speakerId,
       downloadUrl: downloadUrl,
       archiveFolderName: archiveFolderName,

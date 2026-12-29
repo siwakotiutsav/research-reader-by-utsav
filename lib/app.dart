@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'ai_engine/ollama_service.dart';
 import 'audio_player/audio_cache_manager.dart';
 import 'audio_player/narration_controller.dart';
 import 'backup/backup_service.dart';
@@ -12,6 +15,7 @@ import 'library/widgets/library_shell.dart';
 import 'speech_engine/model_download_manager.dart';
 import 'storage/database_helper.dart';
 import 'storage/repositories/research_repository.dart';
+import 'updater/github_updater.dart';
 
 class ResearchReaderApp extends StatefulWidget {
   const ResearchReaderApp({
@@ -19,11 +23,13 @@ class ResearchReaderApp extends StatefulWidget {
     this.initialFilePaths = const [],
     this.databaseHelper,
     this.enablePlatformAudio = true,
+    this.enableStartupChecks = true,
   });
 
   final List<String> initialFilePaths;
   final DatabaseHelper? databaseHelper;
   final bool enablePlatformAudio;
+  final bool enableStartupChecks;
 
   @override
   State<ResearchReaderApp> createState() => _ResearchReaderAppState();
@@ -36,6 +42,8 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
   late final VoiceModelManager _voiceModelManager;
   late final AudioCacheManager _audioCacheManager;
   late final BackupService _backupService;
+  late final OllamaAiService _ollamaService;
+  late final GitHubUpdater _updater;
   late final LibraryController _libraryController;
   late final NarrationController _narrationController;
 
@@ -48,6 +56,8 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
     _voiceModelManager = VoiceModelManager();
     _audioCacheManager = AudioCacheManager(_repository);
     _backupService = BackupService(_repository);
+    _ollamaService = OllamaAiService();
+    _updater = GitHubUpdater();
     _libraryController = LibraryController(
       repository: _repository,
       importService: _importService,
@@ -56,6 +66,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
       repository: _repository,
       audioCache: _audioCacheManager,
       voiceModelManager: _voiceModelManager,
+      ollamaService: _ollamaService,
       enablePlatformAudio: widget.enablePlatformAudio,
     );
 
@@ -66,7 +77,12 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
     await _libraryController.initialize();
     _narrationController.updateSettings(_libraryController.settings.narration);
 
-    // Handle PDFs opened from OS file manager arguments
+    // Pre-warm singleton Kokoro TTS model on the background worker isolate
+    // once at startup so first playback starts immediately without UI jank
+    if (widget.enableStartupChecks) {
+      unawaited(_narrationController.prewarmActiveVoice());
+    }
+
     final pdfArgs = widget.initialFilePaths
         .where((p) => p.toLowerCase().endsWith('.pdf'))
         .toList();
@@ -91,6 +107,8 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
         Provider<VoiceModelManager>.value(value: _voiceModelManager),
         Provider<AudioCacheManager>.value(value: _audioCacheManager),
         Provider<BackupService>.value(value: _backupService),
+        Provider<OllamaAiService>.value(value: _ollamaService),
+        Provider<GitHubUpdater>.value(value: _updater),
         ChangeNotifierProvider<LibraryController>.value(
           value: _libraryController,
         ),
@@ -120,7 +138,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
                 child: child ?? const SizedBox.shrink(),
               );
             },
-            home: const LibraryShell(),
+            home: LibraryShell(enableStartupChecks: widget.enableStartupChecks),
           );
         },
       ),

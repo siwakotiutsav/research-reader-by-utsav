@@ -7,13 +7,12 @@ void main() {
   const parser = ScientificDocumentParser();
 
   group('ScientificDocumentParser', () {
-    test('extracts title, abstract, nested sections, discussion, conclusion, and stops at references', () {
+    test('extracts title, first author, abstract, nested sections, discussion, conclusion, and stops at references', () {
       final page1 = ExtractedPageLayout(
         pageNumber: 1,
         pageWidth: 612,
         pageHeight: 792,
         spans: const [
-          // Running header
           ExtractedTextSpan(
             text: 'Journal of Computational Neuroscience · Vol. 18',
             left: 72,
@@ -22,7 +21,6 @@ void main() {
             bottom: 34,
             fontSize: 8.5,
           ),
-          // Actual Title (largest font)
           ExtractedTextSpan(
             text: 'Self-Supervised Sleep Staging Using Multi-Channel EEG',
             left: 72,
@@ -31,12 +29,11 @@ void main() {
             bottom: 92,
             fontSize: 18,
           ),
-          // Authors & Affiliation
           ExtractedTextSpan(
-            text: 'Utsav Siwakoti, Jane Doe',
+            text: 'Utsav Siwakoti1*, Jane Doe2, Alex Chen2',
             left: 72,
             top: 106,
-            right: 320,
+            right: 390,
             bottom: 118,
             fontSize: 11,
           ),
@@ -48,7 +45,6 @@ void main() {
             bottom: 132,
             fontSize: 9.5,
           ),
-          // Abstract
           ExtractedTextSpan(
             text: 'Abstract',
             left: 72,
@@ -65,7 +61,6 @@ void main() {
             bottom: 184,
             fontSize: 10.5,
           ),
-          // 1. Introduction
           ExtractedTextSpan(
             text: '1. Introduction',
             left: 72,
@@ -82,7 +77,6 @@ void main() {
             bottom: 244,
             fontSize: 10.5,
           ),
-          // 2. Methods & Subsection 2.1
           ExtractedTextSpan(
             text: '2. Methods',
             left: 72,
@@ -107,7 +101,6 @@ void main() {
             bottom: 326,
             fontSize: 10.5,
           ),
-          // Standalone Equation
           ExtractedTextSpan(
             text: r'L(\theta) = \sum_{i=1}^{N} y_i \log \hat{y}_i (1)',
             left: 160,
@@ -116,7 +109,6 @@ void main() {
             bottom: 358,
             fontSize: 10.5,
           ),
-          // Page number footer
           ExtractedTextSpan(
             text: '1',
             left: 300,
@@ -133,7 +125,6 @@ void main() {
         pageWidth: 612,
         pageHeight: 792,
         spans: const [
-          // Repeated running header
           ExtractedTextSpan(
             text: 'Journal of Computational Neuroscience · Vol. 18',
             left: 72,
@@ -210,6 +201,7 @@ void main() {
         doc.detectedTitle,
         'Self-Supervised Sleep Staging Using Multi-Channel EEG',
       );
+      expect(doc.detectedAuthors, ['Utsav Siwakoti', 'Jane Doe', 'Alex Chen']);
       expect(doc.detectedDoi, '10.1234/sleep.2025.001');
       expect(doc.detectedAbstract, contains('94.5% accuracy'));
       expect(
@@ -238,13 +230,20 @@ void main() {
       );
     });
 
-    test('preserves true two-column reading order without mixing columns', () {
-      final twoColPage = ExtractedPageLayout(
+    test('preserves true two-column reading order across pages and strips watermarks/headers/raw table cells', () {
+      final page1 = ExtractedPageLayout(
         pageNumber: 1,
         pageWidth: 612,
         pageHeight: 792,
         spans: const [
-          // Full-width title
+          ExtractedTextSpan(
+            text: 'PREPRINT',
+            left: 260,
+            top: 18,
+            right: 340,
+            bottom: 28,
+            fontSize: 9,
+          ),
           ExtractedTextSpan(
             text: 'Quantum Error Correction in Superconducting Qubits',
             left: 60,
@@ -253,7 +252,6 @@ void main() {
             bottom: 76,
             fontSize: 17,
           ),
-          // Left column (x: 54..292) — interleaved vertically with right column spans!
           ExtractedTextSpan(
             text: '1. Introduction',
             left: 54,
@@ -295,7 +293,7 @@ void main() {
             fontSize: 10,
           ),
           ExtractedTextSpan(
-            text: 'Right column sentence two reports microwave readout.',
+            text: 'Right column continues smoothly across the page',
             left: 320,
             top: 162,
             right: 556,
@@ -310,20 +308,53 @@ void main() {
             bottom: 191,
             fontSize: 10,
           ),
+          // Raw table numeric row inside column 2
           ExtractedTextSpan(
-            text: 'Right column sentence three concludes the page.',
+            text: '92.4 94.1 95.8 0.91 0.89',
             left: 320,
-            top: 180,
-            right: 556,
-            bottom: 191,
+            top: 210,
+            right: 540,
+            bottom: 221,
+            fontSize: 9.5,
+          ),
+          ExtractedTextSpan(
+            text: '1',
+            left: 300,
+            top: 760,
+            right: 312,
+            bottom: 772,
+            fontSize: 9,
+          ),
+        ],
+      );
+
+      final page2 = ExtractedPageLayout(
+        pageNumber: 2,
+        pageWidth: 612,
+        pageHeight: 792,
+        spans: const [
+          ExtractedTextSpan(
+            text: 'boundary onto page two column one without interruption.',
+            left: 54,
+            top: 90,
+            right: 290,
+            bottom: 101,
             fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: '2',
+            left: 300,
+            top: 760,
+            right: 312,
+            bottom: 772,
+            fontSize: 9,
           ),
         ],
       );
 
       final doc = parser.parse(
         paperId: 'p2col',
-        layout: ExtractedDocumentLayout(pages: [twoColPage]),
+        layout: ExtractedDocumentLayout(pages: [page1, page2]),
       );
 
       expect(doc.isTwoColumn, isTrue);
@@ -334,11 +365,25 @@ void main() {
       final rightIdx = texts.indexWhere(
         (t) => t.contains('Right column sentence one'),
       );
+      final page2Idx = texts.indexWhere(
+        (t) => t.contains('page two column one'),
+      );
       expect(leftIdx, greaterThan(-1));
       expect(rightIdx, greaterThan(leftIdx));
-      // Ensure left and right columns were NOT concatenated into a single line
+      expect(page2Idx, greaterThan(rightIdx));
       expect(texts[leftIdx], isNot(contains('Right column')));
       expect(texts[rightIdx], isNot(contains('Left column')));
+
+      // Raw numeric table cells classified as table (not spoken prose)
+      final rawTable = doc.blocks.where((b) => b.rawText.contains('92.4 94.1'));
+      expect(rawTable.isNotEmpty, isTrue);
+      expect(rawTable.first.type, DocumentBlockType.table);
+      expect(rawTable.first.includeInDefaultNarration, isFalse);
+
+      // Watermark excluded from narration
+      final watermark = doc.blocks.where((b) => b.rawText == 'PREPRINT');
+      expect(watermark.isNotEmpty, isTrue);
+      expect(watermark.first.includeInDefaultNarration, isFalse);
     });
   });
 }

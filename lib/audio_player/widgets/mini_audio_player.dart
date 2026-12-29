@@ -12,13 +12,18 @@ class MiniAudioPlayer extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<NarrationController>(
       builder: (context, narration, _) {
-        if (!narration.hasActivePaper) return const SizedBox.shrink();
+        if (!narration.hasActivePaper &&
+            narration.status != PlaybackStatus.loadingPdf &&
+            narration.status != PlaybackStatus.downloadingVoice) {
+          return const SizedBox.shrink();
+        }
         final theme = Theme.of(context);
-        final paper = narration.activePaper!;
+        final paper = narration.activePaper;
         final seg = narration.currentSegment;
 
         return Semantics(
-          label: 'Audio narration player for ${paper.title}',
+          label:
+              'Audio narration player for ${paper?.title ?? 'Research Reader'}',
           child: Material(
             color: theme.colorScheme.surface,
             elevation: 0,
@@ -39,7 +44,11 @@ class MiniAudioPlayer extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     LinearProgressIndicator(
-                      value: narration.isSynthesizing
+                      value:
+                          (narration.isSynthesizing ||
+                              narration.status == PlaybackStatus.loadingPdf ||
+                              narration.status ==
+                                  PlaybackStatus.downloadingVoice)
                           ? null
                           : narration.overallProgress,
                       minHeight: 2.5,
@@ -77,20 +86,53 @@ class MiniAudioPlayer extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  paper.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontSize: 13.5,
-                                  ),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        paper?.title ?? narration.statusLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(fontSize: 13.5),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: theme
+                                            .colorScheme
+                                            .primaryContainer
+                                            .withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        seg?.isFigureOrTableHighlight == true
+                                            ? (seg!.isAiSummarized
+                                                  ? 'AI Summary'
+                                                  : 'Figure/Table')
+                                            : narration.statusLabel,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: theme.colorScheme.primary,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  narration.isSynthesizing
-                                      ? 'Generating offline audio...'
-                                      : (seg?.sectionTitle ??
-                                            'Paragraph ${narration.currentIndex + 1} of ${narration.queue.length}'),
+                                  narration.statusMessage ??
+                                      (narration.isSynthesizing
+                                          ? 'Synthesizing offline audio in background...'
+                                          : (seg?.sectionTitle ??
+                                                'Sentence ${narration.currentIndex + 1} of ${narration.queue.length}')),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall?.copyWith(

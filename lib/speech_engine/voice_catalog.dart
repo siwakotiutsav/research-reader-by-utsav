@@ -1,28 +1,120 @@
 import '../core/models/app_settings.dart';
 
 /// Curated catalog of verified open-license offline speech models compatible
-/// with Sherpa-ONNX (Kokoro & Piper VITS) plus the zero-download OS native voice.
+/// with Sherpa-ONNX (Kokoro v1.0 & Piper VITS) plus OS native fallback.
+///
+/// Kokoro-ONNX (`af_heart`, speakerId 3 in `kokoro-int8-multi-lang-v1_0`) is
+/// the default and preferred voice engine. All Kokoro v1.0 voices share a
+/// single downloaded bundle and singleton in-memory ONNX session, making
+/// voice switching instantaneous without reloading the model.
 class VoiceCatalog {
   VoiceCatalog._();
 
+  static const String defaultVoiceId = 'kokoro-af-heart';
   static const String systemDefaultId = 'system-default';
 
+  static const String _kokoroV1Url =
+      'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2';
+  static const String _kokoroV1Folder = 'kokoro-int8-multi-lang-v1_0';
+  static const String _kokoroV1Model = 'model.int8.onnx';
+  static const String _kokoroV1Voices = 'voices.bin';
+  static const String _kokoroV1Tokens = 'tokens.txt';
+  static const String _kokoroV1Lexicon = 'lexicon-us-en.txt';
+
   static const List<VoiceProfile> profiles = [
+    // Default preferred voice: Kokoro-ONNX v1.0 af_heart (Apache 2.0)
     VoiceProfile(
-      id: systemDefaultId,
-      displayName: 'System Offline Voice',
-      subtitle: 'Built-in OS speech synthesizer (instant, zero download)',
-      engineType: VoiceEngineType.systemNative,
-      language: 'English',
-      license: 'Operating System Built-in',
-      downloadSizeMb: 0,
-      isInstalled: true,
+      id: defaultVoiceId,
+      voiceCode: 'af_heart',
+      displayName: 'Heart · af_heart (Kokoro v1.0 · Default)',
+      subtitle:
+          'Preferred studio-grade academic narrator · Warm, fluent prosody',
+      engineType: VoiceEngineType.sherpaKokoro,
+      language: 'en-US',
+      license: 'Apache 2.0 (Kokoro-82M v1.0)',
+      downloadSizeMb: 114.0,
+      speakerId: 3,
+      downloadUrl: _kokoroV1Url,
+      archiveFolderName: _kokoroV1Folder,
+      modelFileName: _kokoroV1Model,
+      voicesFileName: _kokoroV1Voices,
+      tokensFileName: _kokoroV1Tokens,
+      lexiconFileName: _kokoroV1Lexicon,
     ),
-    // Piper VITS — Fast, lightweight, natural CPU voices (MIT / CC0)
+    VoiceProfile(
+      id: 'kokoro-af-bella',
+      voiceCode: 'af_bella',
+      displayName: 'Bella · af_bella (Kokoro v1.0 · US Female)',
+      subtitle: 'Crisp, articulate research narrator (shared Kokoro v1.0 pack)',
+      engineType: VoiceEngineType.sherpaKokoro,
+      language: 'en-US',
+      license: 'Apache 2.0 (Kokoro-82M v1.0)',
+      downloadSizeMb: 114.0,
+      speakerId: 2,
+      downloadUrl: _kokoroV1Url,
+      archiveFolderName: _kokoroV1Folder,
+      modelFileName: _kokoroV1Model,
+      voicesFileName: _kokoroV1Voices,
+      tokensFileName: _kokoroV1Tokens,
+      lexiconFileName: _kokoroV1Lexicon,
+    ),
+    VoiceProfile(
+      id: 'kokoro-am-michael',
+      voiceCode: 'am_michael',
+      displayName: 'Michael · am_michael (Kokoro v1.0 · US Male)',
+      subtitle: 'Calm, authoritative male narrator (shared Kokoro v1.0 pack)',
+      engineType: VoiceEngineType.sherpaKokoro,
+      language: 'en-US',
+      license: 'Apache 2.0 (Kokoro-82M v1.0)',
+      downloadSizeMb: 114.0,
+      speakerId: 16,
+      downloadUrl: _kokoroV1Url,
+      archiveFolderName: _kokoroV1Folder,
+      modelFileName: _kokoroV1Model,
+      voicesFileName: _kokoroV1Voices,
+      tokensFileName: _kokoroV1Tokens,
+      lexiconFileName: _kokoroV1Lexicon,
+    ),
+    VoiceProfile(
+      id: 'kokoro-bf-emma',
+      voiceCode: 'bf_emma',
+      displayName: 'Emma · bf_emma (Kokoro v1.0 · UK Female)',
+      subtitle: 'Expressive British academic voice (shared Kokoro v1.0 pack)',
+      engineType: VoiceEngineType.sherpaKokoro,
+      language: 'en-GB',
+      license: 'Apache 2.0 (Kokoro-82M v1.0)',
+      downloadSizeMb: 114.0,
+      speakerId: 21,
+      downloadUrl: _kokoroV1Url,
+      archiveFolderName: _kokoroV1Folder,
+      modelFileName: _kokoroV1Model,
+      voicesFileName: _kokoroV1Voices,
+      tokensFileName: _kokoroV1Tokens,
+      lexiconFileName: _kokoroV1Lexicon,
+    ),
+    VoiceProfile(
+      id: 'kokoro-bm-george',
+      voiceCode: 'bm_george',
+      displayName: 'George · bm_george (Kokoro v1.0 · UK Male)',
+      subtitle: 'Classic scholarly British baritone (shared Kokoro v1.0 pack)',
+      engineType: VoiceEngineType.sherpaKokoro,
+      language: 'en-GB',
+      license: 'Apache 2.0 (Kokoro-82M v1.0)',
+      downloadSizeMb: 114.0,
+      speakerId: 26,
+      downloadUrl: _kokoroV1Url,
+      archiveFolderName: _kokoroV1Folder,
+      modelFileName: _kokoroV1Model,
+      voicesFileName: _kokoroV1Voices,
+      tokensFileName: _kokoroV1Tokens,
+      lexiconFileName: _kokoroV1Lexicon,
+    ),
+    // Piper VITS — Lightweight CPU alternative (MIT)
     VoiceProfile(
       id: 'piper-en-us-lessac-medium',
+      voiceCode: 'lessac',
       displayName: 'Lessac (Piper Neural · US)',
-      subtitle: 'Crisp, balanced American academic narrator · Fast on CPU',
+      subtitle: 'Lightweight, fast American CPU narrator',
       engineType: VoiceEngineType.sherpaPiper,
       language: 'en-US',
       license: 'MIT (Piper / Rhasspy)',
@@ -35,8 +127,9 @@ class VoiceCatalog {
     ),
     VoiceProfile(
       id: 'piper-en-us-ryan-medium',
+      voiceCode: 'ryan',
       displayName: 'Ryan (Piper Neural · US Male)',
-      subtitle: 'Warm, authoritative baritone for long technical papers',
+      subtitle: 'Warm baritone for low-RAM devices',
       engineType: VoiceEngineType.sherpaPiper,
       language: 'en-US',
       license: 'MIT (Piper / Rhasspy)',
@@ -47,68 +140,21 @@ class VoiceCatalog {
       modelFileName: 'en_US-ryan-medium.onnx',
       tokensFileName: 'tokens.txt',
     ),
+    // OS Native instant fallback
     VoiceProfile(
-      id: 'piper-en-gb-alba-medium',
-      displayName: 'Alba (Piper Neural · UK)',
-      subtitle: 'Clear British English voice · Low memory footprint',
-      engineType: VoiceEngineType.sherpaPiper,
-      language: 'en-GB',
-      license: 'MIT (Piper / Rhasspy)',
-      downloadSizeMb: 64.0,
-      speakerId: 0,
-      downloadUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alba-medium.tar.bz2',
-      archiveFolderName: 'vits-piper-en_GB-alba-medium',
-      modelFileName: 'en_GB-alba-medium.onnx',
-      tokensFileName: 'tokens.txt',
-    ),
-    // Kokoro-82M — Expressive studio-grade audiobook neural TTS (Apache 2.0)
-    VoiceProfile(
-      id: 'kokoro-en-heart',
-      displayName: 'Heart (Kokoro-82M · US Female)',
-      subtitle: 'Studio-quality audiobook narration · Natural prosody',
-      engineType: VoiceEngineType.sherpaKokoro,
-      language: 'en-US',
-      license: 'Apache 2.0 (Kokoro-82M)',
-      downloadSizeMb: 120.0,
-      speakerId: 0,
-      downloadUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2',
-      archiveFolderName: 'kokoro-en-v0_19',
-      modelFileName: 'model.onnx',
-      voicesFileName: 'voices.bin',
-      tokensFileName: 'tokens.txt',
-    ),
-    VoiceProfile(
-      id: 'kokoro-en-michael',
-      displayName: 'Michael (Kokoro-82M · US Male)',
-      subtitle:
-          'Rich, natural male academic audiobook voice (shared Kokoro pack)',
-      engineType: VoiceEngineType.sherpaKokoro,
-      language: 'en-US',
-      license: 'Apache 2.0 (Kokoro-82M)',
-      downloadSizeMb: 120.0,
-      speakerId: 6,
-      downloadUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2',
-      archiveFolderName: 'kokoro-en-v0_19',
-      modelFileName: 'model.onnx',
-      voicesFileName: 'voices.bin',
-      tokensFileName: 'tokens.txt',
-    ),
-    VoiceProfile(
-      id: 'kokoro-en-emma',
-      displayName: 'Emma (Kokoro-82M · UK Female)',
-      subtitle: 'Expressive British studio narrator (shared Kokoro pack)',
-      engineType: VoiceEngineType.sherpaKokoro,
-      language: 'en-GB',
-      license: 'Apache 2.0 (Kokoro-82M)',
-      downloadSizeMb: 120.0,
-      speakerId: 8,
-      downloadUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2',
-      archiveFolderName: 'kokoro-en-v0_19',
-      modelFileName: 'model.onnx',
-      voicesFileName: 'voices.bin',
-      tokensFileName: 'tokens.txt',
+      id: systemDefaultId,
+      voiceCode: 'system',
+      displayName: 'System Offline Voice (Fallback)',
+      subtitle: 'Built-in OS speech synthesizer (instant, zero download)',
+      engineType: VoiceEngineType.systemNative,
+      language: 'English',
+      license: 'Operating System Built-in',
+      downloadSizeMb: 0,
+      isInstalled: true,
     ),
   ];
+
+  static VoiceProfile get defaultKokoroProfile => profiles.first;
 
   static VoiceProfile findById(String id) {
     return profiles.firstWhere((p) => p.id == id, orElse: () => profiles.first);

@@ -1,9 +1,9 @@
-/// Speech-friendly scientific number and measurement normalizer.
+/// Speech-friendly scientific number, unit, and math notation normalizer.
 ///
 /// Strictly preserves EVERY meaningful scientific number (percentages,
 /// decimals, sample sizes, statistical values, experimental quantities,
-/// scientific notation, ranges, and units) while converting them into
-/// clear, natural spoken English for offline neural TTS engines.
+/// scientific notation, ranges, Greek letters, and units) while converting
+/// them into natural spoken English for offline neural TTS engines.
 /// Never alters the original PDF text.
 class ScientificNumberNormalizer {
   const ScientificNumberNormalizer();
@@ -60,11 +60,28 @@ class ScientificNumberNormalizer {
 
   static final RegExp _integerRegex = RegExp(r'\b(\d{1,6})\b');
 
+  static const Map<String, String> _greekAndMathSymbols = {
+    'α': ' alpha ',
+    'β': ' beta ',
+    'γ': ' gamma ',
+    'δ': ' delta ',
+    'ε': ' epsilon ',
+    'θ': ' theta ',
+    'λ': ' lambda ',
+    'σ': ' sigma ',
+    'τ': ' tau ',
+    'ω': ' omega ',
+    'π': ' pi ',
+    'Δ': ' delta ',
+    'Σ': ' sigma ',
+    'Ω': ' omega ',
+    '∞': ' infinity ',
+    '→': ' to ',
+    '↔': ' corresponds to ',
+  };
+
   static final Map<RegExp, String> _unitExpansions = {
     RegExp(r'\b(\d+(?:\.\d+)?)\s*ms\b'): r'$1 milliseconds',
-    RegExp(
-      r'\b(\d+(?:\.\d+)?)\s*μV\b|\b(\d+(?:\.\d+)?)\s*µV\b|\b(\d+(?:\.\d+)?)\s*uV\b',
-    ): '__MICROVOLTS__',
     RegExp(r'\b(\d+(?:\.\d+)?)\s*kHz\b'): r'$1 kilohertz',
     RegExp(r'\b(\d+(?:\.\d+)?)\s*MHz\b'): r'$1 megahertz',
     RegExp(r'\b(\d+(?:\.\d+)?)\s*GHz\b'): r'$1 gigahertz',
@@ -79,12 +96,27 @@ class ScientificNumberNormalizer {
     RegExp(r'\b(\d+(?:\.\d+)?)\s*°F\b'): r'$1 degrees Fahrenheit',
   };
 
-  /// Converts numeric values and scientific comparisons into natural spoken prose.
+  /// Converts numeric values, scientific units, and math notation into natural
+  /// spoken prose.
   String normalizeForSpeech(String input) {
     if (input.trim().isEmpty) return input;
     var text = input;
 
-    // 1. Expand comparison & uncertainty operators cleanly
+    // 1. Expand units containing micro symbol BEFORE Greek μ replacement
+    text = text.replaceAllMapped(
+      RegExp(r'\b(\d+(?:\.\d+)?)\s*(?:μV|µV|uV)\b'),
+      (m) => '${m.group(1)} microvolts',
+    );
+    text = text.replaceAllMapped(
+      RegExp(r'\b(\d+(?:\.\d+)?)\s*(?:μm|µm|um)\b'),
+      (m) => '${m.group(1)} micrometers',
+    );
+    text = text.replaceAllMapped(
+      RegExp(r'\b(\d+(?:\.\d+)?)\s*(?:μs|µs|us)\b'),
+      (m) => '${m.group(1)} microseconds',
+    );
+
+    // 2. Expand comparison, uncertainty & Greek/math symbols cleanly
     text = text
         .replaceAll('±', ' plus or minus ')
         .replaceAll('≤', ' less than or equal to ')
@@ -96,7 +128,14 @@ class ScientificNumberNormalizer {
         .replaceAll(RegExp(r'\bp\s*=\s*'), 'p equals ')
         .replaceAll(RegExp(r'\bn\s*=\s*'), 'n equals ');
 
-    // 2. Scientific notation: "1.5 × 10^-3" or "2.4e-5"
+    _greekAndMathSymbols.forEach((sym, spoken) {
+      if (text.contains(sym)) {
+        text = text.replaceAll(sym, spoken);
+      }
+    });
+    text = text.replaceAll('μ', ' mu ').replaceAll('µ', ' mu ');
+
+    // 3. Scientific notation: "1.5 × 10^-3" or "2.4e-5"
     text = text.replaceAllMapped(_sciNotationRegex, (m) {
       final coeff = m.group(1) ?? m.group(3) ?? '';
       final expRaw = (m.group(2) ?? m.group(4) ?? '')
@@ -110,27 +149,21 @@ class ScientificNumberNormalizer {
       return '$spokenCoeff times ten to the ${isNeg ? 'minus ' : ''}$spokenExp';
     });
 
-    // 3. Units attached to numbers (expand unit first, then number gets spoken below)
-    text = text.replaceAllMapped(
-      RegExp(r'\b(\d+(?:\.\d+)?)\s*(?:μV|µV|uV)\b'),
-      (m) => '${m.group(1)} microvolts',
-    );
+    // 4. Units attached to numbers
     _unitExpansions.forEach((regex, replacement) {
-      if (replacement != '__MICROVOLTS__') {
-        text = text.replaceAllMapped(regex, (m) {
-          final numPart = m.group(1) ?? '';
-          return replacement.replaceFirst(r'$1', numPart);
-        });
-      }
+      text = text.replaceAllMapped(regex, (m) {
+        final numPart = m.group(1) ?? '';
+        return replacement.replaceFirst(r'$1', numPart);
+      });
     });
 
-    // 4. Percentages: "94.5%" -> "ninety-four point five percent"
+    // 5. Percentages: "94.5%" -> "ninety-four point five percent"
     text = text.replaceAllMapped(_percentRegex, (m) {
       final raw = m.group(1) ?? '';
       return '${_speakNumberString(raw)} percent';
     });
 
-    // 5. Comma-formatted numbers: "5,000" -> "five thousand"
+    // 6. Comma-formatted numbers: "5,000" -> "five thousand"
     text = text.replaceAllMapped(_commaNumberRegex, (m) {
       final intPart = (m.group(1) ?? '').replaceAll(',', '');
       final decPart = m.group(2);
@@ -138,19 +171,18 @@ class ScientificNumberNormalizer {
       return _speakNumberString(combined);
     });
 
-    // 6. Decimals: "0.001" -> "zero point zero zero one"
+    // 7. Decimals: "0.001" -> "zero point zero zero one"
     text = text.replaceAllMapped(_decimalNumberRegex, (m) {
       final intPart = m.group(1) ?? '0';
       final decPart = m.group(2) ?? '0';
       return _speakNumberString('$intPart.$decPart');
     });
 
-    // 7. Standalone integers up to 6 digits (keep 4-digit years spoken naturally)
+    // 8. Standalone integers up to 6 digits (keep 4-digit years spoken naturally)
     text = text.replaceAllMapped(_integerRegex, (m) {
       final raw = m.group(1) ?? '';
       final value = int.tryParse(raw);
       if (value == null) return raw;
-      // Years like 1995 or 2024 read better when kept natural
       if (value >= 1900 && value <= 2099) {
         return _yearToWords(value);
       }

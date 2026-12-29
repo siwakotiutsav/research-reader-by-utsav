@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../ai_engine/ollama_service.dart';
 import '../audio_player/audio_cache_manager.dart';
 import '../audio_player/narration_controller.dart';
 import '../backup/backup_service.dart';
@@ -11,6 +12,9 @@ import '../design_system/widgets/brand_logo.dart';
 import '../library/library_controller.dart';
 import '../reading_engine/pronunciation_dictionary.dart';
 import '../speech_engine/model_download_manager.dart';
+import '../speech_engine/widgets/kokoro_setup_dialog.dart';
+import '../updater/github_updater.dart';
+import '../updater/update_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.embeddedInTab = false});
@@ -25,6 +29,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<VoiceProfile> _voices = const [];
   final Map<String, ModelDownloadProgress> _downloads = {};
   int _cacheBytes = 0;
+
+  OllamaStatus? _ollamaStatus;
+  bool _checkingOllama = false;
+  bool _checkingUpdate = false;
+  String? _updateStatusMessage;
 
   @override
   void initState() {
@@ -47,8 +56,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {}
   }
 
+  Future<void> _detectOllama() async {
+    final ollama = context.read<OllamaAiService>();
+    final library = context.read<LibraryController>();
+    final narration = context.read<NarrationController>();
+    setState(() => _checkingOllama = true);
+    final status = await ollama.detectLocalOllama(
+      baseUrl: library.settings.narration.ollamaBaseUrl,
+    );
+    if (!mounted) return;
+    setState(() {
+      _checkingOllama = false;
+      _ollamaStatus = status;
+    });
+    if (status.isAvailable && status.recommendedInstalledModel != null) {
+      final updatedNarration = library.settings.narration.copyWith(
+        ollamaModel: status.recommendedInstalledModel!,
+      );
+      await library.updateSettings(
+        library.settings.copyWith(narration: updatedNarration),
+      );
+      narration.updateSettings(updatedNarration);
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    final updater = context.read<GitHubUpdater>();
+    setState(() {
+      _checkingUpdate = true;
+      _updateStatusMessage = null;
+    });
+    final result = await updater.checkForUpdates();
+    if (!mounted) return;
+    setState(() => _checkingUpdate = false);
+
+    if (result.error != null) {
+      setState(() => _updateStatusMessage = result.error);
+      return;
+    }
+    if (result.isUpdateAvailable) {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => UpdateAvailableDialog(result: result, updater: updater),
+      );
+    } else {
+      setState(() {
+        _updateStatusMessage =
+            'You are up to date (v${result.currentVersion}).';
+      });
+    }
+  }
+
   Future<void> _downloadVoice(VoiceProfile voice) async {
     final manager = context.read<VoiceModelManager>();
+    final narration = context.read<NarrationController>();
+    narration.setDownloadingVoiceState(true);
     try {
       await manager.downloadAndInstall(
         voice,
@@ -58,9 +120,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           }
         },
       );
+      narration.setDownloadingVoiceState(false);
       if (mounted) {
         setState(() => _downloads.remove(voice.id));
         await _refreshVoiceAndCacheState();
+        await narration.prewarmActiveVoice();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -70,6 +134,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         }
       }
     } catch (e) {
+      narration.setDownloadingVoiceState(false);
       if (mounted) {
         setState(() => _downloads.remove(voice.id));
         ScaffoldMessenger.of(context)
@@ -200,10 +265,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       narration.updateSettings(updated);
     }
 
+    final ollamaModels = <String>{
+      ...AppConstants.recommendedOllamaModels,
+      ...?_ollamaStatus?.installedModels,
+      nSet.ollamaModel,
+    }.toList();
+
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.embeddedInTab,
-        title: const Text('Settings & Offline Voices'),
+        title: const Text('Settings, Voices & Updates'),
       ),
       body: Center(
         child: ConstrainedBox(
@@ -306,9 +377,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
 
               const SizedBox(height: 22),
-              // 2. SCIENTIFIC NARRATION & FILTERING
+              // 2. SCIENTIFIC NARRATION & RESEARCH PAPER MODE
               Text(
-                'Scientific Narration & Filtering',
+                'Scientific Narration & Research Paper Mode',
                 style: theme.textTheme.titleMedium,
               ),
               const SizedBox(height: 10),
@@ -316,9 +387,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   children: [
                     SwitchListTile(
+                      title: const Text('Research Paper Mode (Default)'),
+                      subtitle: const Text(
+                        'Reads Paper Title → "<First Author> et al." → Abstract (or First Section), skipping affiliations, emails & ORCIDs',
+                      ),
+                      value: nSet.researchPaperMode,
+                      onChanged: (v) =>
+                          saveNarration(nSet.copyWith(researchPaperMode: v)),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Figure & Table Spoken Summaries'),
+                      subtitle: const Text(
+                        'Skips raw table cells, highlights figure/table bounding boxes in the PDF, and speaks concise caption/AI summaries',
+                      ),
+                      value: nSet.summarizeFiguresAndTables,
+                      onChanged: (v) => saveNarration(
+                        nSet.copyWith(summarizeFiguresAndTables: v),
+                      ),
+                    ),
+                    SwitchListTile(
                       title: const Text('Filter Bibliographic Citations'),
                       subtitle: const Text(
-                        'Removes [12], [12, 15, 18], and (Author, 2021) interruptions while keeping numbers & grammar intact',
+                        'Removes [12], [12, 15, 18], and (Author, 2021) interruptions while preserving numbers & grammar',
                       ),
                       value: nSet.skipCitations,
                       onChanged: (v) =>
@@ -328,29 +418,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       title: const Text(
                         'Stop Before References / Bibliography',
                       ),
-                      subtitle: const Text(
-                        'Reads Title, Abstract, Introduction, Methods, Results, Discussion, Conclusion and stops cleanly before References',
-                      ),
                       value: nSet.skipReferencesSection,
                       onChanged: (v) => saveNarration(
                         nSet.copyWith(skipReferencesSection: v),
                       ),
                     ),
                     SwitchListTile(
-                      title: const Text('Skip Figure Captions'),
-                      value: nSet.skipFigureCaptions,
-                      onChanged: (v) =>
-                          saveNarration(nSet.copyWith(skipFigureCaptions: v)),
-                    ),
-                    SwitchListTile(
-                      title: const Text('Skip Tables'),
-                      value: nSet.skipTables,
-                      onChanged: (v) =>
-                          saveNarration(nSet.copyWith(skipTables: v)),
-                    ),
-                    SwitchListTile(
                       title: const Text(
-                        'Skip Running Headers, Footers & Page Numbers',
+                        'Skip Running Headers, Footers, Watermarks & Page Numbers',
                       ),
                       value: nSet.skipHeadersFooters,
                       onChanged: (v) =>
@@ -366,7 +441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           segments: const [
                             ButtonSegment(
                               value: EquationReadingMode.skip,
-                              label: Text('Skip (Default)'),
+                              label: Text('Skip'),
                             ),
                             ButtonSegment(
                               value: EquationReadingMode.announce,
@@ -398,16 +473,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ),
-                    ListTile(
-                      title: Text('Section Pause (${nSet.sectionPauseMs} ms)'),
-                      subtitle: Slider(
-                        value: nSet.sectionPauseMs.toDouble(),
-                        min: 400,
-                        max: 1800,
-                        divisions: 14,
-                        onChanged: (v) => saveNarration(
-                          nSet.copyWith(sectionPauseMs: v.round()),
-                        ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 22),
+              // 3. FREE LOCAL AI (STAGE B — OLLAMA)
+              Text(
+                'Local AI Smart Reading (Free · Ollama)',
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Optional Stage B preprocessing powered by local Ollama (no paid APIs). Summarizes figures & tables from context and gracefully falls back to Stage A when Ollama is offline.',
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Card(
+                child: Column(
+                  children: [
+                    SwitchListTile(
+                      title: const Text('Enable Local AI Smart Reading'),
+                      subtitle: Text(
+                        _ollamaStatus == null
+                            ? 'Tap "Detect Local Ollama" to check installed models'
+                            : (_ollamaStatus!.isAvailable
+                                  ? 'Ollama connected · ${_ollamaStatus!.installedModels.length} local models found'
+                                  : (_ollamaStatus!.error ??
+                                        'Ollama offline — using Stage A fallback')),
+                      ),
+                      value: nSet.enableAiSmartReading,
+                      onChanged: (v) =>
+                          saveNarration(nSet.copyWith(enableAiSmartReading: v)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: nSet.ollamaModel,
+                              decoration: const InputDecoration(
+                                labelText: 'Local Ollama Model',
+                              ),
+                              items: ollamaModels
+                                  .map(
+                                    (m) => DropdownMenuItem(
+                                      value: m,
+                                      child: Text(m),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (m) {
+                                if (m != null) {
+                                  saveNarration(nSet.copyWith(ollamaModel: m));
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          OutlinedButton.icon(
+                            onPressed: _checkingOllama ? null : _detectOllama,
+                            icon: _checkingOllama
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.radar_rounded, size: 18),
+                            label: const Text('Detect Ollama'),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -415,14 +553,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
 
               const SizedBox(height: 22),
-              // 3. OFFLINE VOICE MODELS (SHERPA-ONNX KOKORO & PIPER + SYSTEM)
-              Text(
-                'Offline Text-to-Speech Voices',
-                style: theme.textTheme.titleMedium,
+              // 4. OFFLINE VOICE MODELS (KOKORO af_heart DEFAULT)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Offline Text-to-Speech Voices',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      await showDialog<bool>(
+                        context: context,
+                        builder: (_) => const KokoroSetupDialog(),
+                      );
+                      await _refreshVoiceAndCacheState();
+                    },
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+                    label: const Text('Kokoro Setup Wizard'),
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
               Text(
-                'All narration runs locally on your device. Download optional open-license Kokoro-82M or Piper neural voices for audiobook-grade offline speech.',
+                'Kokoro-ONNX (af_heart) is the default preferred voice. All Kokoro v1.0 voices share one singleton in-memory model for instant non-blocking voice switching.',
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 10),
@@ -495,10 +650,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                       onTap: voice.isInstalled
-                          ? () {
-                              saveNarration(
-                                nSet.copyWith(selectedVoiceId: voice.id),
+                          ? () async {
+                              final updated = nSet.copyWith(
+                                selectedVoiceId: voice.id,
                               );
+                              await library.updateSettings(
+                                settings.copyWith(narration: updated),
+                              );
+                              await narration.setVoice(voice.id);
                             }
                           : null,
                     );
@@ -507,7 +666,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
 
               const SizedBox(height: 22),
-              // 4. SCIENTIFIC PRONUNCIATION DICTIONARY
+              // 5. SCIENTIFIC PRONUNCIATION DICTIONARY
               Row(
                 children: [
                   Expanded(
@@ -562,7 +721,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
 
               const SizedBox(height: 22),
-              // 5. LOCAL STORAGE, BACKUP & PRIVACY
+              // 6. SOFTWARE UPDATES (GITHUB AUTO-UPDATER)
+              Text('Software Updates', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 10),
+              Card(
+                child: Column(
+                  children: [
+                    SwitchListTile(
+                      title: const Text('Check for Updates on Startup'),
+                      subtitle: const Text(
+                        'Checks GitHub Releases (siwakotiutsav/research-reader-by-utsav) for new versions',
+                      ),
+                      value: settings.autoCheckUpdates,
+                      onChanged: (v) => library.updateSettings(
+                        settings.copyWith(autoCheckUpdates: v),
+                      ),
+                    ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.system_update_alt_rounded),
+                      title: const Text(
+                        'Current Version: v${AppConstants.version}',
+                      ),
+                      subtitle: Text(
+                        _updateStatusMessage ?? 'Verify checksums and install new releases directly',
+                      ),
+                      trailing: FilledButton.tonal(
+                        onPressed: _checkingUpdate ? null : _checkForUpdates,
+                        child: _checkingUpdate
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Check for Updates'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 22),
+              // 7. LOCAL STORAGE, BACKUP & PRIVACY
               Text(
                 'Backup, Cache & Privacy',
                 style: theme.textTheme.titleMedium,
@@ -611,7 +813,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       leading: Icon(Icons.lock_outline_rounded),
                       title: Text('Local-First Privacy'),
                       subtitle: Text(
-                        'Zero telemetry, zero mandatory cloud accounts, and your research PDFs never leave your device.',
+                        'Zero telemetry, zero paid APIs, and your research PDFs never leave your device.',
                       ),
                     ),
                   ],
