@@ -258,13 +258,16 @@ class MlKitGenAiBridge(private val context: Context) : MethodChannel.MethodCallH
     private fun formatGenAiError(t: Throwable): Map<String, Any?> {
         if (t is GenAiException) {
             val code = t.errorCode
+            val msg = t.localizedMessage ?: "GenAiException($code)"
             val busy = code == GenAiException.ErrorCode.BUSY ||
-                code == GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED
+                msg.contains("BUSY", ignoreCase = true) ||
+                msg.contains("QUOTA", ignoreCase = true) ||
+                msg.contains("BACKGROUND", ignoreCase = true)
             return mapOf(
                 "ok" to false,
                 "busy" to busy,
                 "errorCode" to code,
-                "error" to (t.localizedMessage ?: "GenAiException($code)"),
+                "error" to msg,
             )
         }
         return mapOf(
