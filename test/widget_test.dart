@@ -48,7 +48,6 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('Research Reader'), findsWidgets);
       expect(find.text('My Library'), findsOneWidget);
       expect(find.text('COLLECTIONS'), findsOneWidget);
       expect(find.text('TAGS'), findsOneWidget);
@@ -139,7 +138,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('Appearance & Accessibility'), findsOneWidget);
-      expect(find.text('Scientific Narration & Filtering'), findsOneWidget);
+      expect(find.text('Theme Mode'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

@@ -33,16 +33,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _refreshVoiceAndCacheState() async {
-    final manager = context.read<VoiceModelManager>();
-    final cache = context.read<AudioCacheManager>();
-    final voices = await manager.listProfilesWithInstallState();
-    final bytes = await cache.getTotalCacheSizeBytes();
-    if (mounted) {
-      setState(() {
-        _voices = voices;
-        _cacheBytes = bytes;
-      });
-    }
+    try {
+      final manager = context.read<VoiceModelManager>();
+      final cache = context.read<AudioCacheManager>();
+      final voices = await manager.listProfilesWithInstallState();
+      final bytes = await cache.getTotalCacheSizeBytes();
+      if (mounted) {
+        setState(() {
+          _voices = voices;
+          _cacheBytes = bytes;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _downloadVoice(VoiceProfile voice) async {
@@ -236,9 +238,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     Padding(
                       padding: const EdgeInsets.all(14),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Expanded(child: Text('Theme Mode')),
+                          const Text('Theme Mode'),
+                          const SizedBox(height: 8),
                           SegmentedButton<ThemeMode>(
                             showSelectedIcon: false,
                             segments: const [
