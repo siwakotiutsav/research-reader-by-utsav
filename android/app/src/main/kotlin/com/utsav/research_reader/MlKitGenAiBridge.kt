@@ -85,8 +85,8 @@ class MlKitGenAiBridge(private val context: Context) : MethodChannel.MethodCallH
             Futures.addCallback(
                 client.checkFeatureStatus(),
                 object : FutureCallback<Int> {
-                    override fun onSuccess(status: Int?) {
-                        val mapped = mapStatusCode(status ?: FeatureStatus.UNAVAILABLE)
+                    override fun onSuccess(status: Int) {
+                        val mapped = mapStatusCode(status)
                         postSuccess(result, mapOf("status" to mapped))
                     }
 
@@ -120,12 +120,12 @@ class MlKitGenAiBridge(private val context: Context) : MethodChannel.MethodCallH
             Futures.addCallback(
                 sumClient.checkFeatureStatus(),
                 object : FutureCallback<Int> {
-                    override fun onSuccess(status: Int?) {
+                    override fun onSuccess(status: Int) {
                         postSuccess(
                             result,
                             mapOf(
                                 "ok" to (status == FeatureStatus.AVAILABLE),
-                                "status" to mapStatusCode(status ?: FeatureStatus.UNAVAILABLE),
+                                "status" to mapStatusCode(status),
                             ),
                         )
                     }
@@ -204,8 +204,8 @@ class MlKitGenAiBridge(private val context: Context) : MethodChannel.MethodCallH
             Futures.addCallback(
                 getOrCreateSummarizer().runInference(request),
                 object : FutureCallback<SummarizationResult> {
-                    override fun onSuccess(res: SummarizationResult?) {
-                        val summary = res?.summary?.trim().orEmpty()
+                    override fun onSuccess(res: SummarizationResult) {
+                        val summary = res.summary?.trim().orEmpty()
                         if (summary.isNotEmpty()) {
                             postSuccess(result, mapOf("ok" to true, "text" to summary))
                         } else {
@@ -235,8 +235,8 @@ class MlKitGenAiBridge(private val context: Context) : MethodChannel.MethodCallH
             Futures.addCallback(
                 getOrCreateRewriter().runInference(request),
                 object : FutureCallback<RewritingResult> {
-                    override fun onSuccess(res: RewritingResult?) {
-                        val text = res?.results?.firstOrNull()?.text?.trim().orEmpty()
+                    override fun onSuccess(res: RewritingResult) {
+                        val text = res.results?.firstOrNull()?.text?.trim().orEmpty()
                         if (text.isNotEmpty()) {
                             postSuccess(result, mapOf("ok" to true, "text" to text))
                         } else {
