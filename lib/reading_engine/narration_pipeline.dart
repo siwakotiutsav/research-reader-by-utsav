@@ -544,12 +544,14 @@ class NarrationPipeline {
     final cleanLen = math.max(1, cleanFullText.length);
 
     // 1. Try direct word-anchor matching in block.cleanText for exact alignment
+    //    (strip leading/trailing punctuation so stripped citations like "staging [12]." still match "staging")
     int mappedStart = ((cleanStart / cleanLen) * rawLen).floor();
     int mappedEnd = ((cleanEnd / cleanLen) * rawLen).ceil();
 
     final words = sentence
         .split(RegExp(r'\s+'))
-        .where((w) => w.length >= 3)
+        .map((w) => w.replaceAll(RegExp(r'^[^A-Za-z0-9]+|[^A-Za-z0-9]+$'), ''))
+        .where((w) => w.length >= 2)
         .toList();
     if (words.isNotEmpty && block.cleanText.isNotEmpty) {
       final anchorStart = words.take(3).join(' ');
