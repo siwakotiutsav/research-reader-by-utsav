@@ -467,8 +467,14 @@ class NarrationPipeline {
       final label = match
           .group(0)!
           .replaceAll(RegExp(r'[:.\-—–\s]+$'), '')
-          .replaceFirst(RegExp(r'^Fig\.?', caseSensitive: false), 'Figure')
-          .replaceFirst(RegExp(r'^Tab\.?', caseSensitive: false), 'Table');
+          .replaceFirst(
+            RegExp(r'^Fig\.?(?=\s)', caseSensitive: false),
+            'Figure',
+          )
+          .replaceFirst(
+            RegExp(r'^Tab\.?(?=\s)', caseSensitive: false),
+            'Table',
+          );
       final body = caption.substring(match.end).trim();
       final verb = isTable ? 'summarizes' : 'illustrates';
       return body.isEmpty ? '$label is shown here.' : '$label $verb: $body';
