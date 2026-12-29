@@ -172,6 +172,12 @@ class NarrationController extends ChangeNotifier {
   final Set<int> _prebakedIndices = <int>{};
   CancellationToken? _prebakeCancelToken;
   bool _isPrebaking = false;
+  bool _isDisposed = false;
+
+  void _notifySafe() {
+    if (!_isDisposed) notifyListeners();
+  }
+
   AiEngineDiagnostic _aiDiagnostic = const AiEngineDiagnostic(
     activeEngineName: 'Deterministic Sanitizer',
     isAiActive: false,
@@ -409,7 +415,7 @@ class NarrationController extends ChangeNotifier {
     final paperId = _activePaper!.id;
     final sessionToken = _playbackSessionToken;
     _isPrebaking = true;
-    notifyListeners();
+    _notifySafe();
 
     unawaited(() async {
       try {
@@ -418,9 +424,10 @@ class NarrationController extends ChangeNotifier {
         );
         if (modelDir == null ||
             token.isCancelled ||
+            _isDisposed ||
             _activePaper?.id != paperId) {
           _isPrebaking = false;
-          notifyListeners();
+          _notifySafe();
           return;
         }
 
@@ -434,6 +441,7 @@ class NarrationController extends ChangeNotifier {
 
         for (final i in order) {
           if (token.isCancelled ||
+              _isDisposed ||
               _activePaper?.id != paperId ||
               i >= _queue.length) {
             break;
@@ -448,7 +456,11 @@ class NarrationController extends ChangeNotifier {
                 provider: _activeSmartNarrationProvider,
                 cancelToken: token,
               );
-              if (token.isCancelled || _activePaper?.id != paperId) break;
+              if (token.isCancelled ||
+                  _isDisposed ||
+                  _activePaper?.id != paperId) {
+                break;
+              }
               if (enriched.isAiSummarized && i < _queue.length) {
                 _queue = List<NarrationSegment>.from(_queue)..[i] = enriched;
                 seg = enriched;
@@ -462,6 +474,7 @@ class NarrationController extends ChangeNotifier {
             );
             if (wav != null &&
                 !token.isCancelled &&
+                !_isDisposed &&
                 _activePaper?.id == paperId) {
               _prebakedIndices.add(i);
               if (sessionToken == _playbackSessionToken &&
@@ -469,7 +482,7 @@ class NarrationController extends ChangeNotifier {
                   i <= _currentIndex + prefetchWindowSize) {
                 _prefetchRingBuffer[i] = wav;
               }
-              notifyListeners();
+              _notifySafe();
             }
           } catch (_) {
             // Skip failed chunk safely without stalling pre-bake
@@ -478,7 +491,7 @@ class NarrationController extends ChangeNotifier {
       } finally {
         if (_prebakeCancelToken == token) {
           _isPrebaking = false;
-          notifyListeners();
+          _notifySafe();
         }
       }
     }());
@@ -1330,6 +1343,7 @@ class NarrationController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _cancelActiveWorkAndFlush();
     _sleepTimer?.cancel();
     _playerCompleteSub?.cancel();

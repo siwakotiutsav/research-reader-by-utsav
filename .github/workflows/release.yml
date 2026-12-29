@@ -237,7 +237,7 @@ jobs:
             - **Android Non-AICore (Samsung Galaxy Tab S10 FE & others):** Google AI Edge **LiteRT-LM** (`Gemma3-1B-IT` quantized `.litertlm`, ~555 MB) downloaded on-demand into `context.filesDir` with GPU / XNNPACK CPU auto-detection + optional Wi-Fi LAN Ollama URL.
             - Always displays an explicit **AI Status badge** in Settings (never fails silently) and falls back cleanly to the deterministic academic sanitizer.
           - **100% Client-Side `/web` PWA Companion (GitHub Pages):**
-            - Try instantly in any browser at **https://siwakotiutsav.github.io/research-reader-by-utsav/** — `PDF.js` column-aware extraction + `Kokoro-82M-v1.0-ONNX` (WebGPU with WASM fallback) running strictly in-browser with Ephemeral clear-on-close mode and manual Clear Local Cache.
+            - Try instantly in any browser at **https://siwakotiutsav.com.np/research-reader-by-utsav/** — `PDF.js` column-aware extraction + `Kokoro-82M-v1.0-ONNX` (WebGPU with WASM fallback) running strictly in-browser with Ephemeral clear-on-close mode and manual Clear Local Cache.
           - **Fixed GitHub Auto-Updater & Android FileProvider APK Installer:**
             - Dynamic OS/extension asset matching (`.exe`/`.msi`, `.dmg`/`.pkg`, `.AppImage`/`.deb`, `.apk`), explicit HTTP & matching diagnostics, SHA-256 checksum verification, and Android `REQUEST_INSTALL_PACKAGES` + `FileProvider` APK self-installation.
 

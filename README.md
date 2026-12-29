@@ -4,7 +4,7 @@
 
 **Research Reader by Utsav** is an offline-first, cross-platform academic paper reader and research library featuring native Desktop & Android apps (Flutter + PDFium + SQLite FTS5 + Sherpa-ONNX **Kokoro v1.0 `af_heart`**) AND a **100% client-side PWA Web Companion** (`/web`, deployable to GitHub Pages).
 
-> **Current Version:** `2.0.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.github.io/research-reader-by-utsav/)
+> **Current Version:** `2.0.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
 ---
 
@@ -35,7 +35,7 @@
 ## Installation & Setup
 
 ### 1. Web Companion (Zero Install — Any Browser)
-Open **[https://siwakotiutsav.github.io/research-reader-by-utsav/](https://siwakotiutsav.github.io/research-reader-by-utsav/)** (installable as a PWA on Desktop, iPad, Android, or Chromebook).
+Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakotiutsav.com.np/research-reader-by-utsav/)** (installable as a PWA on Desktop, iPad, Android, or Chromebook).
 
 ### 2. Native Desktop & Android Installers
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
