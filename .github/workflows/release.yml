@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.1.0)'
+        description: 'Release tag (e.g. v2.0.0)'
         required: true
-        default: 'v1.1.0'
+        default: 'v2.0.0'
 
 permissions:
   contents: read
@@ -147,8 +147,24 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Configure Android Release Signing (if GitHub Secrets provided)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
       - run: flutter build apk --release --split-per-abi
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - run: flutter build appbundle --release
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - name: Collect named Android artifacts
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
@@ -209,19 +225,21 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v1.1.0 (Final Production Release)
-          - **Curated 10-Palette Theme System from `siwakotiutsav.com.np` (Prism Default):**
-            - **Prism** (`#1A73E8`, `#1E8E3E`, `#F9AB00`, `#D93025`) is now the default theme across the shell, toolbar, PDF viewer chrome, setup wizard, settings, and active PDF sentence highlight overlay.
-            - Includes all **10 selectable palettes** (**Prism**, **Classic**, **Imperial**, **Nebula**, **Forest**, **Ember**, **Arctic**, **Amber**, **Aurora**, **Sakura**) in both Light and high-contrast Dark modes with a top-bar quick switcher + Settings palette picker, persisted across restarts.
-          - **Visual PDF Auto-Open & Per-Sentence Synchronized Highlighting:**
-            - Importing a PDF immediately renders Page 1 in the visual PDF viewer and begins offline **Kokoro (`af_heart`)** narration for Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 while background workers finish parsing and prefetch Chunks `N+1..N+3`.
-            - Single Source of Truth preserves exact `(pageNumber, x0, y0, x1, y1)` line bounding boxes through hyphen rejoining, citation cleanup, and sentence splitting—highlighting each active sentence (or full Figure/Table bounding box) with the active palette's translucent accent tint and smoothly auto-scrolling across columns and pages.
-            - Clicking or tapping any sentence on the PDF immediately cancels active audio, jumps straight to that sentence, updates the highlight, and resumes seamlessly.
-          - **Platform-Aware Setup Wizard & On-Device AI:**
-            - **Kokoro-ONNX (`af_heart`)** default offline voice (Android INT8 + XNNPACK on performance cores; opt-in NNAPI default OFF).
-            - **Desktop:** Auto-detects Ollama (`http://localhost:11434`) for `qwen3:8b` / `qwen3:4b`.
-            - **Android:** Uses **Google ML Kit GenAI (System AICore / Gemini Nano)** with zero bundled LLM weights + optional Wi-Fi LAN Ollama URL, with always-on deterministic academic sanitizer fallback.
-          - **Built-In GitHub Auto-Updater:** Startup and manual checks with SemVer comparison, SHA-256 verification, and OS installer launch.
+          ### What's New in v2.0.0 (Final Production Release + Web Companion)
+          - **Pure White (`#FFFFFF`) Default + True Black AMOLED (`#000000`) + 10 Palettes from `siwakotiutsav.com.np`:**
+            - Maximum reading clarity in Pure White (`#FFFFFF`) light mode, True Black AMOLED (`#000000`) dark mode for OLED displays, and all 10 palettes (**Prism** [default], **Classic**, **Imperial**, **Nebula**, **Forest**, **Ember**, **Arctic**, **Amber**, **Aurora**, **Sakura**) shared across native apps and the `/web` companion.
+          - **Background "Pre-Bake" Caching & Instant Listen on Import:**
+            - Immediately opens the visual PDF viewer on import and launches non-blocking background pre-phrasing and **Kokoro (`af_heart`)** pre-synthesis into local cache (`"Ready to listen · 42% cached"` → `"Listen Ready"`), so clicking **Listen** plays with zero wait.
+            - Preserves exact per-sentence & full figure/table bounding boxes with live palette-tinted highlighting, smooth auto-scroll, and instant click/tap-to-read.
+          - **Cross-Platform Smart Narration AI + Explicit AI Status Badge:**
+            - **Desktop:** Auto-detects Ollama (`http://localhost:11434`) with `qwen3:8b` / `qwen3:4b`.
+            - **Android Flagship (Pixel 10 Pro):** Google ML Kit GenAI (`Summarization` / `Rewriting`) backed by system **AICore / Gemini Nano**.
+            - **Android Non-AICore (Samsung Galaxy Tab S10 FE & others):** Google AI Edge **LiteRT-LM** (`Gemma3-1B-IT` quantized `.litertlm`, ~555 MB) downloaded on-demand into `context.filesDir` with GPU / XNNPACK CPU auto-detection + optional Wi-Fi LAN Ollama URL.
+            - Always displays an explicit **AI Status badge** in Settings (never fails silently) and falls back cleanly to the deterministic academic sanitizer.
+          - **100% Client-Side `/web` PWA Companion (GitHub Pages):**
+            - Try instantly in any browser at **https://siwakotiutsav.github.io/research-reader-by-utsav/** — `PDF.js` column-aware extraction + `Kokoro-82M-v1.0-ONNX` (WebGPU with WASM fallback) running strictly in-browser with Ephemeral clear-on-close mode and manual Clear Local Cache.
+          - **Fixed GitHub Auto-Updater & Android FileProvider APK Installer:**
+            - Dynamic OS/extension asset matching (`.exe`/`.msi`, `.dmg`/`.pkg`, `.AppImage`/`.deb`, `.apk`), explicit HTTP & matching diagnostics, SHA-256 checksum verification, and Android `REQUEST_INSTALL_PACKAGES` + `FileProvider` APK self-installation.
 
           ## Attached Verified Installers & Packages
 

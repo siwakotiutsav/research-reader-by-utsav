@@ -662,31 +662,43 @@ void main() {
       expect(fallback.isAiSummarized, isFalse);
       expect(fallback.displayText, figSeg.displayText);
 
-      // 3. Android cascade: AICore throws BUSY -> falls back to LAN Ollama -> if also unavailable, Deterministic Sanitizer
+      // 3. Android cascade: AICore throws BUSY -> LiteRT-LM (Gemma 3 1B) succeeds;
+      //    if LiteRT-LM also unavailable -> LAN Ollama -> Deterministic Sanitizer,
+      //    plus explicit AI diagnostic status reporting!
       final busyAiCore = _StubSmartProvider(
         providerName: 'Android AICore (Gemini Nano)',
         throwBusy: true,
       );
-      final lanOllama = _StubSmartProvider(
-        providerName: 'LAN Ollama',
+      final liteRtGemma3 = _StubSmartProvider(
+        providerName: 'LiteRT-LM Gemma 3 1B (XNNPACK CPU)',
         summaryResult:
-            'Figure 1 highlights macro-F1 sleep staging across five cohorts.',
+            'Figure 1 shows Gemma 3 LiteRT-LM summary for Tab S10 FE.',
       );
-      final androidCascadeWithLan = CascadingSmartNarrationProvider(
-        providers: [busyAiCore, lanOllama],
+      final androidCascadeWithLiteRt = CascadingSmartNarrationProvider(
+        providers: [busyAiCore, liteRtGemma3],
       );
-      final lanResult = await androidCascadeWithLan.summarizeFigureOrTable(
-        isTable: false,
-        sanitizedCaption: figSeg.rawCaptionForAi!,
-        surroundingContext: '',
-      );
-      expect(lanResult.wasAiEnhanced, isTrue);
-      expect(lanResult.providerUsed, 'LAN Ollama');
+      final diagReady = await androidCascadeWithLiteRt.diagnose();
+      expect(diagReady.isAiActive, isTrue);
+      expect(diagReady.statusLabel, contains('LiteRT-LM Gemma 3 1B'));
 
-      // Both AICore and LAN unavailable -> deterministic sanitizer never blocks
+      final liteRtResult = await androidCascadeWithLiteRt
+          .summarizeFigureOrTable(
+            isTable: false,
+            sanitizedCaption: figSeg.rawCaptionForAi!,
+            surroundingContext: '',
+          );
+      expect(liteRtResult.wasAiEnhanced, isTrue);
+      expect(liteRtResult.providerUsed, contains('LiteRT-LM Gemma 3 1B'));
+
+      // Both AICore and LiteRT-LM unavailable -> deterministic sanitizer never blocks & diagnostic is explicit
       final androidDeterministicFallback = CascadingSmartNarrationProvider(
         providers: [busyAiCore],
       );
+      final diagFallback = await androidDeterministicFallback.diagnose();
+      expect(diagFallback.isAiActive, isFalse);
+      expect(diagFallback.statusLabel, contains('Deterministic Sanitizer'));
+      expect(diagFallback.details, contains('Android AICore'));
+
       final detResult = await androidDeterministicFallback
           .summarizeFigureOrTable(
             isTable: false,

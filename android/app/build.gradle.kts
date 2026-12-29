@@ -56,6 +56,8 @@ dependencies {
     // Google ML Kit GenAI APIs backed by system AICore / Gemini Nano (no LLM weights bundled in APK)
     implementation("com.google.mlkit:genai-summarization:1.0.0-beta1")
     implementation("com.google.mlkit:genai-rewriting:1.0.0-beta1")
+    // Google AI Edge LiteRT-LM for on-demand Gemma 3 1B on non-AICore devices (e.g. Galaxy Tab S10 FE)
+    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
     implementation("com.google.guava:guava:33.3.1-android")
 }
 

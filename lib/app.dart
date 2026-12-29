@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'ai_engine/android_litert_lm_service.dart';
 import 'ai_engine/android_mlkit_genai_service.dart';
 import 'ai_engine/ollama_service.dart';
 import 'audio_player/audio_cache_manager.dart';
@@ -45,6 +46,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
   late final BackupService _backupService;
   late final OllamaAiService _ollamaService;
   late final AndroidMlKitGenAiService _mlKitGenAiService;
+  late final AndroidLiteRtLmService _liteRtLmService;
   late final GitHubUpdater _updater;
   late final LibraryController _libraryController;
   late final NarrationController _narrationController;
@@ -60,6 +62,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
     _backupService = BackupService(_repository);
     _ollamaService = OllamaAiService();
     _mlKitGenAiService = AndroidMlKitGenAiService();
+    _liteRtLmService = AndroidLiteRtLmService();
     _updater = GitHubUpdater();
     _libraryController = LibraryController(
       repository: _repository,
@@ -71,6 +74,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
       voiceModelManager: _voiceModelManager,
       ollamaService: _ollamaService,
       mlKitGenAiService: _mlKitGenAiService,
+      liteRtLmService: _liteRtLmService,
       enablePlatformAudio: widget.enablePlatformAudio,
     );
 
@@ -114,6 +118,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
         Provider<BackupService>.value(value: _backupService),
         Provider<OllamaAiService>.value(value: _ollamaService),
         Provider<AndroidMlKitGenAiService>.value(value: _mlKitGenAiService),
+        Provider<AndroidLiteRtLmService>.value(value: _liteRtLmService),
         Provider<GitHubUpdater>.value(value: _updater),
         ChangeNotifierProvider<LibraryController>.value(
           value: _libraryController,

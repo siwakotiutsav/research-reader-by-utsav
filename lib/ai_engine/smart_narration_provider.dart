@@ -4,8 +4,23 @@ import 'package:flutter/foundation.dart';
 
 import '../core/models/app_settings.dart';
 import '../core/utils/cancellation_token.dart';
+import 'android_litert_lm_service.dart';
 import 'android_mlkit_genai_service.dart';
 import 'ollama_service.dart';
+
+class AiEngineDiagnostic {
+  const AiEngineDiagnostic({
+    required this.activeEngineName,
+    required this.isAiActive,
+    required this.statusLabel,
+    required this.details,
+  });
+
+  final String activeEngineName;
+  final bool isAiActive;
+  final String statusLabel;
+  final String details;
+}
 
 class SmartNarrationOutput {
   const SmartNarrationOutput({
@@ -225,9 +240,85 @@ class AndroidMlKitSmartNarrationProvider implements SmartNarrationProvider {
   }
 }
 
+/// Android on-device Google AI Edge LiteRT-LM provider (`Gemma3-1B-IT`
+/// quantized `.litertlm`) for non-AICore Android devices (e.g. Samsung Galaxy
+/// Tab S10 FE). Runs off the main UI thread with GPU / XNNPACK auto-detection.
+class AndroidLiteRtLmSmartNarrationProvider implements SmartNarrationProvider {
+  AndroidLiteRtLmSmartNarrationProvider(this.liteRtService);
+
+  final AndroidLiteRtLmService liteRtService;
+  String _lastBackend = 'XNNPACK CPU';
+
+  @override
+  String get providerName => 'LiteRT-LM Gemma 3 1B ($_lastBackend)';
+
+  @override
+  Future<bool> isReady() async {
+    final status = await liteRtService.getStatus();
+    if (status.backend != 'uninitialized') {
+      _lastBackend = status.backend;
+    }
+    return status.installed;
+  }
+
+  @override
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  }) async {
+    final rewritten = await liteRtService.rewriteChunk(
+      sanitizedChunk,
+      cancelToken: cancelToken,
+    );
+    if (rewritten != null && rewritten.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: rewritten,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedChunk,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+
+  @override
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  }) async {
+    final kind = isTable ? 'Table' : 'Figure';
+    final briefContext = surroundingContext.length > 600
+        ? surroundingContext.substring(0, 600)
+        : surroundingContext;
+    final input = '$kind caption: $sanitizedCaption. Context: $briefContext';
+    final summary = await liteRtService.summarizeChunk(
+      input,
+      cancelToken: cancelToken,
+    );
+    if (summary != null && summary.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: summary,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedCaption,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+}
+
 /// Platform-aware cascading SmartNarrationProvider enforcing exact priority:
 /// - Desktop: Ollama (`qwen3:8b` / `qwen3:4b`) -> Deterministic Sanitizer
-/// - Android: ML Kit GenAI (AICore / Gemini Nano) -> Optional LAN Ollama -> Deterministic Sanitizer
+/// - Android: ML Kit GenAI (AICore / Gemini Nano) -> LiteRT-LM (`Gemma 3 1B`)
+///            -> Optional LAN Ollama -> Deterministic Sanitizer
 class CascadingSmartNarrationProvider implements SmartNarrationProvider {
   CascadingSmartNarrationProvider({
     required this.providers,
@@ -241,6 +332,7 @@ class CascadingSmartNarrationProvider implements SmartNarrationProvider {
     required NarrationSettings settings,
     required OllamaAiService ollamaService,
     required AndroidMlKitGenAiService mlKitService,
+    AndroidLiteRtLmService? liteRtService,
     bool? isAndroidOverride,
   }) {
     if (!settings.enableAiSmartReading) {
@@ -252,6 +344,11 @@ class CascadingSmartNarrationProvider implements SmartNarrationProvider {
 
     if (isAndroid) {
       chain.add(AndroidMlKitSmartNarrationProvider(mlKitService));
+      chain.add(
+        AndroidLiteRtLmSmartNarrationProvider(
+          liteRtService ?? AndroidLiteRtLmService(),
+        ),
+      );
       if (settings.androidLanOllamaUrl.trim().isNotEmpty) {
         chain.add(
           OllamaSmartNarrationProvider(
@@ -272,6 +369,44 @@ class CascadingSmartNarrationProvider implements SmartNarrationProvider {
     }
 
     return CascadingSmartNarrationProvider(providers: chain);
+  }
+
+  /// Returns an explicit diagnostic describing which engine is active (never
+  /// fails silently) so Settings can show a crisp AI Status badge.
+  Future<AiEngineDiagnostic> diagnose() async {
+    if (providers.isEmpty) {
+      return const AiEngineDiagnostic(
+        activeEngineName: 'Deterministic Sanitizer',
+        isAiActive: false,
+        statusLabel: 'Deterministic Sanitizer (AI Off)',
+        details: 'Always-on academic sanitizer is active. Enable Smart Narration AI in Settings for local LLM summaries.',
+      );
+    }
+    final checkedNotes = <String>[];
+    for (final provider in providers) {
+      try {
+        if (await provider.isReady()) {
+          return AiEngineDiagnostic(
+            activeEngineName: provider.providerName,
+            isAiActive: true,
+            statusLabel: 'AI Ready · ${provider.providerName}',
+            details:
+                'Active Smart Narration backend: ${provider.providerName}. Falls back automatically to Deterministic Sanitizer if busy.',
+          );
+        }
+        checkedNotes.add('${provider.providerName}: unavailable');
+      } catch (e) {
+        checkedNotes.add('${provider.providerName}: error ($e)');
+      }
+    }
+    return AiEngineDiagnostic(
+      activeEngineName: fallback.providerName,
+      isAiActive: false,
+      statusLabel: 'Fallback · Deterministic Sanitizer',
+      details: checkedNotes.isEmpty
+          ? 'No local AI backend detected; using Deterministic Sanitizer.'
+          : '${checkedNotes.join(' · ')}. Using Deterministic Sanitizer.',
+    );
   }
 
   @override

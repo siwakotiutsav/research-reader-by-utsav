@@ -98,7 +98,35 @@ class MiniAudioPlayer extends StatelessWidget {
                                       ),
                                     ),
                                     const SizedBox(width: 6),
-                                    if (narration.isAiReady) ...[
+                                    if (narration.prebakeStatusLabel != null &&
+                                        !narration.isPlaying) ...[
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: theme
+                                              .colorScheme
+                                              .secondaryContainer
+                                              .withValues(alpha: 0.8),
+                                          borderRadius: BorderRadius.circular(
+                                            5,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          narration.prebakeStatusLabel!,
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                                color:
+                                                    theme.colorScheme.secondary,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ] else if (narration.isAiReady) ...[
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 6,

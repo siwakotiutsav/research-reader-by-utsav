@@ -30,7 +30,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
     if (asset == null) {
       setState(() {
         _error =
-            'No matching automatic installer found for your platform. Download directly from GitHub Releases: ${widget.result.htmlUrl}';
+            'No matching automatic installer found for your platform (${widget.result.totalAssetsFound} release assets checked). Download directly from: ${widget.result.htmlUrl}';
       });
       return;
     }
@@ -58,13 +58,16 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
         },
       );
 
-      final launched = await widget.updater.launchInstaller(downloaded.file);
+      final launchRes = await widget.updater.launchInstallerDetailed(
+        downloaded.file,
+      );
       if (mounted) {
         setState(() {
           _isDownloading = false;
-          _launched = launched;
-          if (!launched) {
-            _stage = 'Saved to: ${downloaded.file.path}';
+          _launched = launchRes.launched;
+          _stage = launchRes.message;
+          if (!launchRes.launched && !launchRes.needsPermission) {
+            _error = launchRes.message;
           }
         });
       }
@@ -112,7 +115,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
         ],
       ),
       content: SizedBox(
-        width: 480,
+        width: 500,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -124,13 +127,41 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                   color: theme.colorScheme.secondary,
                 ),
               ),
-              if (res.matchingAsset != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  'Installer: ${res.matchingAsset!.name} (${(res.matchingAsset!.sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB)',
-                  style: theme.textTheme.bodySmall,
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.45,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
                 ),
-              ],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      res.diagnosticSummary,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                    if (res.matchingAsset != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Size: ${(res.matchingAsset!.sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB · ${res.matchingAsset!.downloadUrl}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
               if ((res.releaseNotes ?? '').isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text('Release Notes', style: theme.textTheme.titleSmall),
@@ -162,7 +193,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
               if (_launched) ...[
                 const SizedBox(height: 10),
                 Text(
-                  'Installer launched! You may close Research Reader to finish updating.',
+                  'Installer launched! Follow the system prompt to complete the update.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.primary,
                     fontWeight: FontWeight.w600,

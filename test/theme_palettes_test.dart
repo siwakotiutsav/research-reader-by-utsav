@@ -11,8 +11,9 @@ import 'package:research_reader/storage/repositories/research_repository.dart';
 
 void main() {
   group('Theme & 10-Palette System (siwakotiutsav.com.np)', () {
-    test('loads Prism as default theme and includes all 10 site palettes', () {
+    test('loads Pure White default + Prism palette + AMOLED #000000 dark mode across all 10 site palettes', () {
       const defaults = AppSettings();
+      expect(defaults.themeMode, ThemeMode.light);
       expect(defaults.colorPaletteId, 'prism');
       expect(SiteColorPalettes.defaultPaletteId, 'prism');
 
@@ -38,9 +39,14 @@ void main() {
       expect(prism.label, 'Prism');
       expect(prism.light.primary, const Color(0xFF1A73E8));
       expect(prism.light.secondary, const Color(0xFF1E8E3E));
-      expect(prism.light.background, const Color(0xFFF6F8FB));
-      expect(prism.dark.background, const Color(0xFF0E1117));
+      expect(prism.light.background, const Color(0xFFFFFFFF));
+      expect(prism.dark.background, const Color(0xFF000000));
       expect(prism.accentStripeColors.length, 4);
+
+      for (final palette in SiteColorPalettes.all) {
+        expect(palette.light.background, const Color(0xFFFFFFFF));
+        expect(palette.dark.background, const Color(0xFF000000));
+      }
     });
 
     test('every palette builds valid Light and Dark themes with translucent PDF highlight extension', () {

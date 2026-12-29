@@ -2,6 +2,21 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [2.0.0] - 2026-12-29
+
+### Added & Upgraded
+- **Pure White (`#FFFFFF`) Default + True Black AMOLED (`#000000`) + 10 Palettes from `siwakotiutsav.com.np`:**
+  - Set Pure White (`#FFFFFF`) as the default background mode, True Black AMOLED (`#000000`) for OLED dark mode, and shared all 10 palettes (**Prism** default + 9 alternates) between the native apps and `/web` companion.
+- **Background Pre-Bake Caching & Instant Listen on Import:**
+  - Automatically starts non-blocking background pre-phrasing and Kokoro (`af_heart`) pre-synthesis into local cache immediately upon PDF import (showing `"Ready to listen · XX% cached"` → `"Listen Ready"`), enabling zero-wait playback when pressing **Listen**.
+- **Cross-Platform Smart Narration AI (`AICore` + `LiteRT-LM Gemma 3 1B` + `Ollama Qwen3`) & AI Status Badge:**
+  - Added native Android **Google AI Edge LiteRT-LM** bridge (`LiteRtLmBridge.kt` + `AndroidLiteRtLmService`) for on-demand `Gemma3-1B-IT` (`.litertlm`, GPU/XNNPACK auto-detection) on non-AICore Android devices such as Samsung Galaxy Tab S10 FE.
+  - Added explicit `AiEngineDiagnostic` status badge in Settings showing the exact active engine or fallback reason.
+- **100% Client-Side `/web` PWA Companion (GitHub Pages):**
+  - Added `/web` PWA using `PDF.js` column-aware bounding-box extraction, shared `siwakotiutsav.com.np` palettes, `Kokoro-82M-v1.0-ONNX` WebGPU/WASM Web Worker, background pre-baking, Ephemeral clear-on-close mode (default ON), and automated GitHub Pages deployment (`.github/workflows/pages.yml`).
+- **Fixed GitHub Auto-Updater & Android FileProvider APK Installer:**
+  - Dynamic OS/extension asset matching (`.exe`/`.msi`, `.dmg`/`.pkg`, `.AppImage`/`.deb`, `.apk`), explicit HTTP & matching diagnostics, Android `REQUEST_INSTALL_PACKAGES` + `FileProvider` self-installer (`ApkInstallerBridge.kt`), and CI release keystore support.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added & Upgraded

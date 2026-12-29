@@ -1,0 +1,16 @@
+{
+  "name": "Research Reader by Utsav — Web Companion",
+  "short_name": "Research Reader",
+  "description": "100% client-side academic paper reader with visual PDF highlighting and offline Kokoro neural narration.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#1A73E8",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

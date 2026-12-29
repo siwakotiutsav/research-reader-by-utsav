@@ -122,9 +122,68 @@ void main() {
 
         final res = await updater.checkForUpdates(currentVersion: '0.2.0');
         expect(res.isUpdateAvailable, isFalse);
+        expect(res.httpStatusCode, 404);
         expect(res.error, contains('404'));
+        expect(res.diagnosticSummary, contains('HTTP 404'));
       },
     );
+
+    test('matches dynamic OS/extension release assets (.msi, .AppImage, .apk) without fragile hardcoded filenames', () {
+      final updater = GitHubUpdater();
+      const dynamicAssets = [
+        ReleaseAssetInfo(
+          name: 'AppSetup-v2.0.0-x64.msi',
+          downloadUrl: 'https://example.com/app.msi',
+          sizeBytes: 20000000,
+        ),
+        ReleaseAssetInfo(
+          name: 'ResearchReader-2.0.0-x86_64.AppImage',
+          downloadUrl: 'https://example.com/app.AppImage',
+          sizeBytes: 25000000,
+        ),
+        ReleaseAssetInfo(
+          name: 'release-arm64-v8a.apk',
+          downloadUrl: 'https://example.com/arm64.apk',
+          sizeBytes: 58000000,
+        ),
+        ReleaseAssetInfo(
+          name: 'release-armeabi-v7a.apk',
+          downloadUrl: 'https://example.com/armv7.apk',
+          sizeBytes: 46000000,
+        ),
+      ];
+
+      expect(
+        updater
+            .selectAssetForPlatform(
+              dynamicAssets,
+              platformOverride: 'windows',
+              archOverride: 'x64',
+            )
+            ?.name,
+        'AppSetup-v2.0.0-x64.msi',
+      );
+      expect(
+        updater
+            .selectAssetForPlatform(
+              dynamicAssets,
+              platformOverride: 'linux',
+              archOverride: 'x64',
+            )
+            ?.name,
+        'ResearchReader-2.0.0-x86_64.AppImage',
+      );
+      expect(
+        updater
+            .selectAssetForPlatform(
+              dynamicAssets,
+              platformOverride: 'android',
+              archOverride: 'arm64',
+            )
+            ?.name,
+        'release-arm64-v8a.apk',
+      );
+    });
 
     test('verifies SHA-256 checksum on download and rejects tampered files', () async {
       final tempDir = await Directory.systemTemp.createTemp('rr_upd_');

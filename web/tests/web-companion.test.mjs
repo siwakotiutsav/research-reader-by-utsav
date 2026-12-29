@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { WebAudioCache } from '../src/cache.js';
+import {
+  DEFAULT_PALETTE_ID,
+  DEFAULT_THEME_MODE,
+  getPaletteById,
+  SITE_PALETTES,
+} from '../src/palettes.js';
+import {
+  buildSanitizedChunksFromPages,
+  cleanAcademicText,
+  formatMandatoryChunkZero,
+  prepareSpokenText,
+} from '../src/sanitizer.js';
+
+test('Web Companion shares Pure White #FFFFFF default, True AMOLED #000000 dark mode, and all 10 siwakotiutsav.com.np palettes', () => {
+  assert.equal(DEFAULT_PALETTE_ID, 'prism');
+  assert.equal(DEFAULT_THEME_MODE, 'light');
+  assert.equal(SITE_PALETTES.length, 10);
+
+  for (const palette of SITE_PALETTES) {
+    assert.equal(palette.light.bg, '#FFFFFF');
+    assert.equal(palette.dark.bg, '#000000');
+    assert.ok(palette.light.highlightFill.startsWith('rgba('));
+    assert.ok(palette.dark.highlightFill.startsWith('rgba('));
+  }
+
+  const prism = getPaletteById('prism');
+  assert.equal(prism.label, 'Prism');
+  assert.deepEqual(prism.stripe, ['#1A73E8', '#1E8E3E', '#F9AB00', '#D93025']);
+});
+
+test('Web Academic Sanitizer enforces Chunk 0 rule, strips citations/hyphens/tables/references, preserves two-column order and exact bounding boxes', () => {
+  assert.equal(
+    formatMandatoryChunkZero('Deep Sleep Models', ['Utsav Siwakoti¹*', 'Jane Doe²']),
+    'Deep Sleep Models. By Utsav Siwakoti et al.'
+  );
+  assert.equal(
+    formatMandatoryChunkZero('Single Author Note', ['Marie Curie¹']),
+    'Single Author Note. By Marie Curie.'
+  );
+
+  assert.equal(
+    cleanAcademicText('The trans-\nformer achieved 94.5% [12, 14] in trials¹² (Smith et al., 2020).'),
+    'The transformer achieved 94.5% in trials.'
+  );
+  assert.equal(
+    prepareSpokenText('See Fig. 2, Eq. 3, and Sec. 4 vs. baseline.'),
+    'See Figure 2, Equation 3, and Section 4 versus baseline.'
+  );
+
+  const mockPages = [
+    {
+      pageNumber: 1,
+      lines: [
+        { text: 'Multi-Column Sleep Foundation Models', left: 0.1, top: 0.06, right: 0.9, bottom: 0.1, fontSize: 18 },
+        { text: 'Utsav Siwakoti, Jane Doe, Alex Chen', left: 0.15, top: 0.12, right: 0.85, bottom: 0.14, fontSize: 11 },
+        { text: 'University of Kansas · utsav@example.edu · ORCID 0000-0001-2345-6789', left: 0.15, top: 0.15, right: 0.85, bottom: 0.17, fontSize: 9 },
+        // Left column (col 1)
+        { text: 'Abstract', left: 0.08, top: 0.22, right: 0.46, bottom: 0.24, fontSize: 12 },
+        { text: 'Left column sentence one [12].', left: 0.08, top: 0.26, right: 0.46, bottom: 0.28, fontSize: 10 },
+        { text: 'Left column sentence two.', left: 0.08, top: 0.30, right: 0.46, bottom: 0.32, fontSize: 10 },
+        { text: '1. Introduction', left: 0.08, top: 0.36, right: 0.46, bottom: 0.38, fontSize: 12 },
+        // Right column (col 2)
+        { text: 'Right column body prose (Jones & Lee, 2019).', left: 0.54, top: 0.22, right: 0.92, bottom: 0.24, fontSize: 10 },
+        { text: 'Table 1: Benchmark F1 scores across cohorts.', left: 0.54, top: 0.30, right: 0.92, bottom: 0.32, fontSize: 10 },
+        { text: '92.4 94.1 95.8 0.91 0.89', left: 0.54, top: 0.34, right: 0.92, bottom: 0.36, fontSize: 9 },
+        { text: 'References', left: 0.54, top: 0.50, right: 0.92, bottom: 0.52, fontSize: 12 },
+        { text: '[12] Doe et al., Sleep Journal 2024.', left: 0.54, top: 0.54, right: 0.92, bottom: 0.56, fontSize: 9 },
+      ],
+    },
+  ];
+
+  const parsed = buildSanitizedChunksFromPages(mockPages);
+  assert.equal(parsed.chunks[0].displayText, 'Multi-Column Sleep Foundation Models. By Utsav Siwakoti et al.');
+
+  const allText = parsed.chunks.map((c) => c.displayText).join('\n');
+  assert.ok(!allText.includes('Jane Doe'));
+  assert.ok(!allText.includes('utsav@example.edu'));
+  assert.ok(!allText.includes('ORCID'));
+  assert.ok(!allText.includes('92.4 94.1'));
+  assert.ok(!allText.includes('Sleep Journal'));
+
+  // Left column precedes Right column
+  const leftIdx = parsed.chunks.findIndex((c) => c.displayText.includes('Left column sentence one'));
+  const rightIdx = parsed.chunks.findIndex((c) => c.displayText.includes('Right column body prose'));
+  assert.ok(leftIdx > 0 && rightIdx > leftIdx);
+
+  // Table summary highlights full table bounding box (including absorbed raw row bottom 0.36)
+  const tblChunk = parsed.chunks.find((c) => c.kind === 'table');
+  assert.ok(tblChunk);
+  assert.equal(tblChunk.isFigureOrTable, true);
+  assert.ok(Math.abs(tblChunk.rects[0].bottom - 0.36) < 0.001);
+});
+
+test('WebAudioCache defaults to Ephemeral Mode (clear on close) and clears local cache cleanly', async () => {
+  const fakeStorage = new Map();
+  const storageShim = {
+    getItem: (k) => (fakeStorage.has(k) ? fakeStorage.get(k) : null),
+    setItem: (k, v) => fakeStorage.set(k, String(v)),
+  };
+  const cache = new WebAudioCache({ storage: storageShim, useIndexedDb: false });
+
+  assert.equal(cache.ephemeralMode, true);
+  const key = cache.makeKey('abc123', 'af_heart', 1.0, 0);
+  const wav = new Uint8Array([82, 73, 70, 70]).buffer;
+  await cache.put(key, wav);
+  assert.ok(await cache.get(key));
+
+  await cache.clearPdfAndAudioOnly();
+  assert.equal(await cache.get(key), null);
+});

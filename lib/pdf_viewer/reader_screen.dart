@@ -508,7 +508,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     style: theme.textTheme.titleSmall?.copyWith(fontSize: 14.5),
                   ),
                   Text(
-                    'Page $_currentPage${widget.paper.pageCount > 0 ? ' of ${widget.paper.pageCount}' : ''}',
+                    [
+                      'Page $_currentPage${widget.paper.pageCount > 0 ? ' of ${widget.paper.pageCount}' : ''}',
+                      if (narration.activePaper?.id == widget.paper.id &&
+                          narration.prebakeStatusLabel != null)
+                        narration.prebakeStatusLabel!,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
                   ),
                 ],

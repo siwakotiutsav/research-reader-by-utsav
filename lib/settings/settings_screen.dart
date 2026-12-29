@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../ai_engine/android_litert_lm_service.dart';
 import '../ai_engine/android_mlkit_genai_service.dart';
 import '../ai_engine/ollama_service.dart';
 import '../audio_player/audio_cache_manager.dart';
@@ -42,7 +43,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   double _ollamaPullFraction = 0.0;
   String _ollamaPullStage = '';
   AiCoreStatusResult? _aiCoreStatus;
+  LiteRtModelStatus? _liteRtStatus;
   bool _checkingAiCore = false;
+  bool _downloadingLiteRt = false;
+  double _liteRtProgress = 0.0;
+  String _liteRtStage = '';
   bool _checkingUpdate = false;
   String? _updateStatusMessage;
   late final TextEditingController _lanOllamaController;
@@ -163,24 +168,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _checkAiCore({bool triggerDownload = false}) async {
     final mlKit = context.read<AndroidMlKitGenAiService>();
+    final liteRt = context.read<AndroidLiteRtLmService>();
     final narration = context.read<NarrationController>();
     setState(() => _checkingAiCore = true);
     try {
       final result = triggerDownload
           ? await mlKit.downloadFeature()
           : await mlKit.checkStatus();
+      final rtStatus = await liteRt.getStatus();
       if (result.isReady) {
         await mlKit.warmup();
-        await narration.warmupPlatformAi();
+      } else if (rtStatus.installed && !rtStatus.initialized) {
+        await liteRt.initialize();
       }
+      await narration.warmupPlatformAi();
       if (mounted) {
         setState(() {
           _aiCoreStatus = result;
+          _liteRtStatus = rtStatus;
           _checkingAiCore = false;
         });
       }
     } catch (_) {
       if (mounted) setState(() => _checkingAiCore = false);
+    }
+  }
+
+  Future<void> _downloadGemma3LiteRt() async {
+    final liteRt = context.read<AndroidLiteRtLmService>();
+    final narration = context.read<NarrationController>();
+    setState(() {
+      _downloadingLiteRt = true;
+      _liteRtProgress = 0.02;
+      _liteRtStage = 'Downloading Gemma 3 1B (LiteRT-LM)...';
+    });
+    try {
+      final st = await liteRt.downloadModel(
+        onProgress: (p) {
+          if (mounted) {
+            setState(() {
+              _liteRtProgress = p.fraction;
+              _liteRtStage = p.stage;
+            });
+          }
+        },
+      );
+      await narration.warmupPlatformAi();
+      if (mounted) {
+        setState(() {
+          _liteRtStatus = st;
+          _downloadingLiteRt = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _downloadingLiteRt = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('LiteRT-LM Gemma 3 1B download: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _importLocalLiteRtModel() async {
+    final liteRt = context.read<AndroidLiteRtLmService>();
+    final narration = context.read<NarrationController>();
+    final picked = await FilePicker.platform.pickFiles(type: FileType.any);
+    final path = picked?.files.single.path;
+    if (path == null || path.isEmpty) return;
+    setState(() {
+      _downloadingLiteRt = true;
+      _liteRtProgress = 0.5;
+      _liteRtStage = 'Importing local .litertlm model...';
+    });
+    try {
+      final st = await liteRt.importLocalModelFile(path);
+      await narration.warmupPlatformAi();
+      if (mounted) {
+        setState(() {
+          _liteRtStatus = st;
+          _downloadingLiteRt = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _downloadingLiteRt = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Import failed: $e')));
+      }
     }
   }
 
@@ -195,7 +270,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _checkingUpdate = false);
 
     if (result.error != null) {
-      setState(() => _updateStatusMessage = result.error);
+      setState(
+        () => _updateStatusMessage =
+            '${result.error} (${result.diagnosticSummary})',
+      );
       return;
     }
     if (result.isUpdateAvailable) {
@@ -205,8 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } else {
       setState(() {
-        _updateStatusMessage =
-            'You are up to date (v${result.currentVersion}).';
+        _updateStatusMessage = 'Up to date · ${result.diagnosticSummary}';
       });
     }
   }
@@ -422,16 +499,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             showSelectedIcon: false,
                             segments: const [
                               ButtonSegment(
-                                value: ThemeMode.system,
-                                label: Text('System'),
-                              ),
-                              ButtonSegment(
                                 value: ThemeMode.light,
-                                label: Text('Light'),
+                                label: Text('Pure White'),
                               ),
                               ButtonSegment(
                                 value: ThemeMode.dark,
-                                label: Text('Dark'),
+                                label: Text('AMOLED Black'),
+                              ),
+                              ButtonSegment(
+                                value: ThemeMode.system,
+                                label: Text('System'),
                               ),
                             ],
                             selected: {settings.themeMode},
@@ -685,18 +762,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
 
               const SizedBox(height: 22),
-              // 3. PLATFORM-AWARE SMART NARRATION AI
-              Text(
-                _isAndroid
-                    ? 'Smart Narration AI (Android · ML Kit GenAI / AICore)'
-                    : 'Smart Narration AI (Desktop · Local Ollama Qwen3)',
-                style: theme.textTheme.titleMedium,
+              // 3. PLATFORM-AWARE SMART NARRATION AI + EXPLICIT AI STATUS BADGE
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _isAndroid
+                          ? 'Smart Narration AI (Android · AICore & LiteRT-LM)'
+                          : 'Smart Narration AI (Desktop · Local Ollama Qwen3)',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  Chip(
+                    avatar: Icon(
+                      narration.aiDiagnostic.isAiActive
+                          ? Icons.check_circle_rounded
+                          : Icons.info_outline_rounded,
+                      size: 16,
+                      color: narration.aiDiagnostic.isAiActive
+                          ? theme.colorScheme.secondary
+                          : theme.colorScheme.primary,
+                    ),
+                    label: Text(narration.aiDiagnostic.statusLabel),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
               Text(
-                _isAndroid
-                    ? 'Uses system AICore / Gemini Nano on supported Android devices (zero LLM weights in APK), with optional Wi-Fi LAN Ollama fallback and always-on Deterministic Sanitizer.'
-                    : 'Optional free local AI via Ollama (qwen3:8b recommended or qwen3:4b lightweight). Processes one chunk at a time and falls back cleanly to the Deterministic Sanitizer.',
+                narration.aiDiagnostic.details,
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 10),
@@ -707,9 +801,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       title: const Text('Enable Per-Chunk Smart Narration AI'),
                       subtitle: Text(
                         _isAndroid
-                            ? (_aiCoreStatus == null
-                                  ? 'Checking Android AICore (Gemini Nano) status...'
-                                  : 'AICore status: ${_aiCoreStatus!.status.name}${narration.isAiReady ? ' · AI Ready' : ''}')
+                            ? 'Priority: AICore (Pixel 10 Pro) → LiteRT-LM Gemma 3 1B (Tab S10 FE) → Optional LAN Ollama → Deterministic Sanitizer'
                             : (_ollamaStatus == null
                                   ? 'Tap "Detect Ollama" to check local Qwen3 models'
                                   : (_ollamaStatus!.isAvailable
@@ -718,34 +810,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                               'Ollama offline — using Deterministic Sanitizer'))),
                       ),
                       value: nSet.enableAiSmartReading,
-                      onChanged: (v) =>
-                          saveNarration(nSet.copyWith(enableAiSmartReading: v)),
+                      onChanged: (v) async {
+                        saveNarration(nSet.copyWith(enableAiSmartReading: v));
+                        await narration.warmupPlatformAi();
+                      },
                     ),
                     if (_isAndroid) ...[
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                        child: Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            OutlinedButton.icon(
-                              onPressed: _checkingAiCore
-                                  ? null
-                                  : () => _checkAiCore(triggerDownload: false),
-                              icon: const Icon(Icons.memory_rounded, size: 17),
-                              label: const Text('Check AICore Status'),
+                            Text(
+                              'AICore: ${_aiCoreStatus?.status.name ?? 'checking...'} · LiteRT-LM Gemma 3 1B: ${_liteRtStatus?.installed == true ? 'Installed (${_liteRtStatus!.backend})' : 'Not downloaded'}',
+                              style: theme.textTheme.bodySmall,
                             ),
-                            if (_aiCoreStatus?.status ==
-                                AiCoreFeatureStatus.downloadable)
-                              FilledButton.tonalIcon(
-                                onPressed: _checkingAiCore
-                                    ? null
-                                    : () => _checkAiCore(triggerDownload: true),
-                                icon: const Icon(
-                                  Icons.download_for_offline_outlined,
-                                  size: 17,
-                                ),
-                                label: const Text('Download AICore Adapter'),
+                            const SizedBox(height: 8),
+                            if (_downloadingLiteRt) ...[
+                              LinearProgressIndicator(value: _liteRtProgress),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${(_liteRtProgress * 100).round()}% · $_liteRtStage',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ] else
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: _checkingAiCore
+                                        ? null
+                                        : () => _checkAiCore(
+                                            triggerDownload: false,
+                                          ),
+                                    icon: const Icon(
+                                      Icons.memory_rounded,
+                                      size: 17,
+                                    ),
+                                    label: const Text('Check AI Status'),
+                                  ),
+                                  if (_aiCoreStatus?.status ==
+                                      AiCoreFeatureStatus.downloadable)
+                                    FilledButton.tonalIcon(
+                                      onPressed: _checkingAiCore
+                                          ? null
+                                          : () => _checkAiCore(
+                                              triggerDownload: true,
+                                            ),
+                                      icon: const Icon(
+                                        Icons.download_for_offline_outlined,
+                                        size: 17,
+                                      ),
+                                      label: const Text(
+                                        'Download AICore Adapter',
+                                      ),
+                                    ),
+                                  if (_liteRtStatus?.installed != true) ...[
+                                    FilledButton.tonalIcon(
+                                      onPressed: _downloadGemma3LiteRt,
+                                      icon: const Icon(
+                                        Icons.download_rounded,
+                                        size: 17,
+                                      ),
+                                      label: const Text(
+                                        'Download Gemma 3 1B (~555 MB)',
+                                      ),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: _importLocalLiteRtModel,
+                                      icon: const Icon(
+                                        Icons.folder_open_rounded,
+                                        size: 17,
+                                      ),
+                                      label: const Text('Import .litertlm'),
+                                    ),
+                                  ] else
+                                    OutlinedButton.icon(
+                                      onPressed: () async {
+                                        await context
+                                            .read<AndroidLiteRtLmService>()
+                                            .deleteModel();
+                                        await _checkAiCore();
+                                      },
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 17,
+                                      ),
+                                      label: const Text('Remove Gemma 3 1B'),
+                                    ),
+                                ],
                               ),
                           ],
                         ),

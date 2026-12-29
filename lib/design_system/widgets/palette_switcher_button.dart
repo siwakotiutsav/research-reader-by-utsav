@@ -65,7 +65,7 @@ class PaletteSwatchDot extends StatelessWidget {
   }
 }
 
-/// Top-bar quick Color Palette & Light/Dark Theme Switcher.
+/// Top-bar quick Color Palette & Pure White (#FFFFFF) / AMOLED Black (#000000) Switcher.
 class PaletteSwitcherButton extends StatelessWidget {
   const PaletteSwitcherButton({super.key, this.compact = false});
 
@@ -77,80 +77,109 @@ class PaletteSwitcherButton extends StatelessWidget {
     final settings = library.settings;
     final active = SiteColorPalettes.byId(settings.colorPaletteId);
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
-    return PopupMenuButton<String>(
-      tooltip: 'Color Palette: ${active.label} (from siwakotiutsav.com.np)',
-      onSelected: (paletteId) {
-        library.updateSettings(settings.copyWith(colorPaletteId: paletteId));
-      },
-      itemBuilder: (_) => SiteColorPalettes.all.map((palette) {
-        final selected = palette.id == active.id;
-        return PopupMenuItem<String>(
-          value: palette.id,
-          child: Row(
-            children: [
-              PaletteSwatchDot(palette: palette, size: 16),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      palette.label,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PopupMenuButton<String>(
+          tooltip: 'Color Palette: ${active.label} (from siwakotiutsav.com.np)',
+          onSelected: (paletteId) {
+            library.updateSettings(
+              settings.copyWith(colorPaletteId: paletteId),
+            );
+          },
+          itemBuilder: (_) => SiteColorPalettes.all.map((palette) {
+            final selected = palette.id == active.id;
+            return PopupMenuItem<String>(
+              value: palette.id,
+              child: Row(
+                children: [
+                  PaletteSwatchDot(palette: palette, size: 16),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          palette.label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                        Text(
+                          palette.subtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      palette.subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                  ),
+                  if (selected)
+                    Icon(
+                      Icons.check_rounded,
+                      size: 16,
+                      color: theme.colorScheme.primary,
                     ),
-                  ],
-                ),
+                ],
               ),
-              if (selected)
-                Icon(
-                  Icons.check_rounded,
-                  size: 16,
-                  color: theme.colorScheme.primary,
-                ),
-            ],
-          ),
-        );
-      }).toList(),
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 8 : 10,
-          vertical: 5,
-        ),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: theme.colorScheme.primary.withValues(alpha: 0.45),
-          ),
-          color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PaletteSwatchDot(palette: active, size: 13),
-            if (!compact) ...[
-              const SizedBox(width: 7),
-              Text(
-                active.label,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
+            );
+          }).toList(),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 8 : 10,
+              vertical: 5,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: theme.colorScheme.primary.withValues(alpha: 0.45),
               ),
-            ],
-          ],
+              color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PaletteSwatchDot(palette: active, size: 13),
+                if (!compact) ...[
+                  const SizedBox(width: 7),
+                  Text(
+                    active.label,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
-      ),
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: isDark
+              ? 'Switch to Pure White (#FFFFFF)'
+              : 'Switch to True Black AMOLED (#000000)',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+            isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+            size: 18,
+            color: theme.colorScheme.primary,
+          ),
+          onPressed: () {
+            library.updateSettings(
+              settings.copyWith(
+                themeMode: isDark ? ThemeMode.light : ThemeMode.dark,
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 }

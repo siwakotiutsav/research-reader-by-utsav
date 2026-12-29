@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../ai_engine/android_litert_lm_service.dart';
 import '../../ai_engine/android_mlkit_genai_service.dart';
 import '../../ai_engine/ollama_service.dart';
 import '../../audio_player/narration_controller.dart';
@@ -60,10 +62,16 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
   String? _qwenError;
   CancellationToken? _qwenCancelToken;
 
-  // Android ML Kit GenAI (AICore / Gemini Nano) state
+  // Android ML Kit GenAI (AICore / Gemini Nano) & LiteRT-LM (Gemma 3 1B) state
   AiCoreStatusResult? _aiCoreStatus;
+  LiteRtModelStatus? _liteRtStatus;
   bool _isDownloadingAiCore = false;
+  bool _isDownloadingLiteRt = false;
+  double _liteRtProgress = 0.0;
+  String _liteRtStage = '';
   String? _aiCoreError;
+  CancellationToken? _liteRtCancelToken;
+  final _hfTokenCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -74,11 +82,13 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
   Future<void> _runPreflightChecks() async {
     VoiceModelManager? voiceManager;
     AndroidMlKitGenAiService? mlKit;
+    AndroidLiteRtLmService? liteRt;
     OllamaAiService? ollama;
     var ollamaBaseUrl = AppConstants.defaultOllamaBaseUrl;
     try {
       voiceManager = context.read<VoiceModelManager>();
       mlKit = context.read<AndroidMlKitGenAiService>();
+      liteRt = context.read<AndroidLiteRtLmService>();
       ollama = context.read<OllamaAiService>();
       ollamaBaseUrl = context
           .read<LibraryController>()
@@ -98,13 +108,17 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
 
       if (_isAndroid) {
         final aiStatus = await mlKit.checkStatus();
+        final rtStatus = await liteRt.getStatus();
         if (aiStatus.isReady) {
           unawaited(mlKit.warmup());
+        } else if (rtStatus.installed && !rtStatus.initialized) {
+          unawaited(liteRt.initialize());
         }
         if (mounted) {
           setState(() {
             _kokoroInstalled = hasKokoro;
             _aiCoreStatus = aiStatus;
+            _liteRtStatus = rtStatus;
             _checkingPreflight = false;
           });
         }
@@ -311,6 +325,103 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
     }
   }
 
+  Future<void> _downloadGemma3LiteRt() async {
+    final liteRt = context.read<AndroidLiteRtLmService>();
+    final library = context.read<LibraryController>();
+    final narration = context.read<NarrationController>();
+
+    _liteRtCancelToken = CancellationToken();
+    setState(() {
+      _isDownloadingLiteRt = true;
+      _liteRtProgress = 0.02;
+      _liteRtStage = 'Starting Gemma 3 1B (LiteRT-LM) download...';
+      _aiCoreError = null;
+    });
+
+    try {
+      final status = await liteRt.downloadModel(
+        huggingFaceToken: _hfTokenCtrl.text.trim(),
+        cancelToken: _liteRtCancelToken,
+        onProgress: (p) {
+          if (mounted) {
+            setState(() {
+              _liteRtProgress = p.fraction;
+              _liteRtStage = p.stage;
+            });
+          }
+        },
+      );
+      final updatedNarration = library.settings.narration.copyWith(
+        enableAiSmartReading: true,
+      );
+      await library.updateSettings(
+        library.settings.copyWith(narration: updatedNarration),
+      );
+      narration.updateSettings(updatedNarration);
+      unawaited(narration.warmupPlatformAi());
+      if (mounted) {
+        setState(() {
+          _isDownloadingLiteRt = false;
+          _liteRtStatus = status;
+        });
+      }
+    } on CancelledException {
+      if (mounted) {
+        setState(() {
+          _isDownloadingLiteRt = false;
+          _aiCoreError = 'Gemma 3 1B download cancelled.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isDownloadingLiteRt = false;
+          _aiCoreError = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _importLocalLiteRtModel() async {
+    final liteRt = context.read<AndroidLiteRtLmService>();
+    final library = context.read<LibraryController>();
+    final narration = context.read<NarrationController>();
+    final picked = await FilePicker.platform.pickFiles(type: FileType.any);
+    final path = picked?.files.single.path;
+    if (path == null || path.isEmpty) return;
+
+    setState(() {
+      _isDownloadingLiteRt = true;
+      _liteRtProgress = 0.6;
+      _liteRtStage = 'Importing local .litertlm model...';
+      _aiCoreError = null;
+    });
+    try {
+      final status = await liteRt.importLocalModelFile(path);
+      final updatedNarration = library.settings.narration.copyWith(
+        enableAiSmartReading: true,
+      );
+      await library.updateSettings(
+        library.settings.copyWith(narration: updatedNarration),
+      );
+      narration.updateSettings(updatedNarration);
+      unawaited(narration.warmupPlatformAi());
+      if (mounted) {
+        setState(() {
+          _isDownloadingLiteRt = false;
+          _liteRtStatus = status;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isDownloadingLiteRt = false;
+          _aiCoreError = 'Could not import model: $e';
+        });
+      }
+    }
+  }
+
   Future<void> _openOllamaInstallGuide() async {
     const url = 'https://ollama.com/download';
     await Clipboard.setData(const ClipboardData(text: url));
@@ -350,13 +461,19 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
   void dispose() {
     _kokoroCancelToken?.cancel();
     _qwenCancelToken?.cancel();
+    _liteRtCancelToken?.cancel();
+    _hfTokenCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final busy = _isInstallingKokoro || _isPullingQwen || _isDownloadingAiCore;
+    final busy =
+        _isInstallingKokoro ||
+        _isPullingQwen ||
+        _isDownloadingAiCore ||
+        _isDownloadingLiteRt;
 
     return PopScope(
       canPop: !busy,
@@ -422,6 +539,7 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
               onPressed: () {
                 _kokoroCancelToken?.cancel();
                 _qwenCancelToken?.cancel();
+                _liteRtCancelToken?.cancel();
               },
               child: const Text('Cancel Active Download'),
             )
@@ -655,7 +773,9 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
   Widget _buildAndroidAiCoreSection(ThemeData theme) {
     final status = _aiCoreStatus;
     final state = status?.status ?? AiCoreFeatureStatus.unavailable;
-    final isReady = state == AiCoreFeatureStatus.available;
+    final aiCoreReady = state == AiCoreFeatureStatus.available;
+    final liteRtReady = _liteRtStatus?.installed == true;
+    final anyReady = aiCoreReady || liteRtReady;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -665,7 +785,7 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
         ),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isReady
+          color: anyReady
               ? theme.colorScheme.primary.withValues(alpha: 0.5)
               : theme.colorScheme.outlineVariant,
         ),
@@ -676,33 +796,43 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
           Row(
             children: [
               Icon(
-                isReady ? Icons.check_circle_rounded : Icons.memory_rounded,
+                anyReady ? Icons.check_circle_rounded : Icons.memory_rounded,
                 size: 20,
-                color: isReady
+                color: anyReady
                     ? theme.colorScheme.primary
                     : theme.colorScheme.secondary,
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '2. On-Device AI — Google ML Kit GenAI (AICore)',
+                  aiCoreReady
+                      ? '2. On-Device AI — Google ML Kit GenAI (AICore)'
+                      : '2. On-Device AI — ML Kit GenAI (AICore) & LiteRT-LM',
                   style: theme.textTheme.titleSmall,
                 ),
               ),
-              if (isReady)
-                const Chip(
-                  label: Text('AI Ready'),
+              if (anyReady)
+                Chip(
+                  label: Text(
+                    aiCoreReady ? 'AICore Ready' : 'Gemma 3 1B Ready',
+                  ),
                   visualDensity: VisualDensity.compact,
                 ),
             ],
           ),
           const SizedBox(height: 6),
-          Text(switch (state) {
-            AiCoreFeatureStatus.available => 'System AICore (Gemini Nano) is ready on this device. Zero LLM weights are bundled in the app.',
-            AiCoreFeatureStatus.downloadable => 'System AICore (Gemini Nano) is supported on this Android device. Tap below to request the lightweight on-device adapter via Android AICore.',
-            AiCoreFeatureStatus.downloading => 'Android AICore is currently downloading the Gemini Nano adapter in the background.',
-            AiCoreFeatureStatus.unavailable => 'Android AICore (Gemini Nano) is unavailable on this device. Narration uses the always-on deterministic sanitizer (or optional Wi-Fi LAN Ollama in Settings).',
-          }, style: theme.textTheme.bodySmall),
+          Text(
+            aiCoreReady
+                ? 'System AICore (Gemini Nano) is ready on this device. Zero LLM weights are bundled in the app.'
+                : liteRtReady
+                ? 'Google AI Edge LiteRT-LM (Gemma 3 1B · ${_liteRtStatus!.backend}) is installed in app storage and ready for Smart Narration.'
+                : switch (state) {
+                    AiCoreFeatureStatus.downloadable => 'System AICore (Gemini Nano) is supported on this Android device. Tap below to request the lightweight on-device adapter.',
+                    AiCoreFeatureStatus.downloading => 'Android AICore is currently downloading the Gemini Nano adapter in the background.',
+                    _ => 'System AICore is not present on this device (e.g. Samsung Galaxy Tab S10 FE). Install Google AI Edge LiteRT-LM (Gemma 3 1B, ~555 MB) on-demand below, or skip to use the always-on Deterministic Sanitizer.',
+                  },
+            style: theme.textTheme.bodySmall,
+          ),
           if (_isDownloadingAiCore ||
               state == AiCoreFeatureStatus.downloading) ...[
             const SizedBox(height: 10),
@@ -719,6 +849,46 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
               icon: const Icon(Icons.download_for_offline_outlined, size: 18),
               label: const Text('Enable On-Device AICore'),
             ),
+          ] else if (!aiCoreReady && !liteRtReady) ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: _hfTokenCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                isDense: true,
+                labelText: 'Optional Hugging Face Token (for Gemma 3 license)',
+                hintText: 'hf_...',
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (_isDownloadingLiteRt) ...[
+              LinearProgressIndicator(value: _liteRtProgress),
+              const SizedBox(height: 6),
+              Text(
+                '${(_liteRtProgress * 100).round()}% · $_liteRtStage',
+                style: theme.textTheme.bodySmall,
+              ),
+            ] else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _isInstallingKokoro
+                        ? null
+                        : _downloadGemma3LiteRt,
+                    icon: const Icon(Icons.download_rounded, size: 17),
+                    label: const Text('Download Gemma 3 1B (~555 MB)'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _isInstallingKokoro
+                        ? null
+                        : _importLocalLiteRtModel,
+                    icon: const Icon(Icons.folder_open_rounded, size: 17),
+                    label: const Text('Import .litertlm File'),
+                  ),
+                ],
+              ),
           ],
           if (_aiCoreError != null) ...[
             const SizedBox(height: 8),

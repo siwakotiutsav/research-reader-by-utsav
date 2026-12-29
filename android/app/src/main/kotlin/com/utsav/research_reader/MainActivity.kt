@@ -6,20 +6,33 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
     private var mlKitGenAiBridge: MlKitGenAiBridge? = null
+    private var liteRtLmBridge: LiteRtLmBridge? = null
+    private var apkInstallerBridge: ApkInstallerBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val bridge = MlKitGenAiBridge(applicationContext)
-        mlKitGenAiBridge = bridge
-        MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            "com.utsav.research_reader/mlkit_genai",
-        ).setMethodCallHandler(bridge)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+
+        mlKitGenAiBridge = MlKitGenAiBridge(applicationContext).also { bridge ->
+            MethodChannel(messenger, "com.utsav.research_reader/mlkit_genai")
+                .setMethodCallHandler(bridge)
+        }
+        liteRtLmBridge = LiteRtLmBridge(applicationContext).also { bridge ->
+            MethodChannel(messenger, "com.utsav.research_reader/litert_lm")
+                .setMethodCallHandler(bridge)
+        }
+        apkInstallerBridge = ApkInstallerBridge(applicationContext).also { bridge ->
+            MethodChannel(messenger, "com.utsav.research_reader/apk_installer")
+                .setMethodCallHandler(bridge)
+        }
     }
 
     override fun onDestroy() {
         mlKitGenAiBridge?.dispose()
         mlKitGenAiBridge = null
+        liteRtLmBridge?.dispose()
+        liteRtLmBridge = null
+        apkInstallerBridge = null
         super.onDestroy()
     }
 }

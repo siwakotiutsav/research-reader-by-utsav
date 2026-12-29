@@ -210,7 +210,7 @@ class NarrationSettings {
 
 class AppSettings {
   const AppSettings({
-    this.themeMode = ThemeMode.system,
+    this.themeMode = ThemeMode.light,
     this.colorPaletteId = SiteColorPalettes.defaultPaletteId,
     this.highContrast = false,
     this.reduceMotion = false,
@@ -275,8 +275,8 @@ class AppSettings {
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     return AppSettings(
       themeMode: ThemeMode.values.firstWhere(
-        (m) => m.name == (json['themeMode'] as String? ?? 'system'),
-        orElse: () => ThemeMode.system,
+        (m) => m.name == (json['themeMode'] as String? ?? 'light'),
+        orElse: () => ThemeMode.light,
       ),
       colorPaletteId:
           json['colorPaletteId'] as String? ??

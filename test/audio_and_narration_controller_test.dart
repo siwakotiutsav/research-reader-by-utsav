@@ -542,4 +542,72 @@ void main() {
     expect(controller.currentSegment?.displayText, s2);
     expect(controller.currentSegment?.bounds?.top, closeTo(0.27, 0.001));
   });
+
+  test('background pre-bake on import caches chunks before Listen is pressed for zero-wait playback', () async {
+    final paper = Paper(
+      id: 'p_prebake',
+      title: 'Pre-Bake Instant Listen Paper',
+      fileName: 'prebake.pdf',
+      filePath: '/tmp/prebake.pdf',
+      fileHash: 'hash_prebake_001',
+      importedAt: DateTime.now(),
+    );
+    await repo.upsertPaper(paper);
+
+    final doc = ParsedDocument(
+      paperId: paper.id,
+      detectedTitle: paper.title,
+      detectedAuthors: const ['Utsav Siwakoti', 'Ada Lovelace'],
+      sections: const [],
+      blocks: const [
+        DocumentBlock(
+          id: 'pb0',
+          index: 0,
+          type: DocumentBlockType.title,
+          rawText: 'Pre-Bake Instant Listen Paper',
+          cleanText: 'Pre-Bake Instant Listen Paper',
+          pageNumber: 1,
+        ),
+        DocumentBlock(
+          id: 'pb1',
+          index: 1,
+          type: DocumentBlockType.abstractHeading,
+          rawText: 'Abstract',
+          cleanText: 'Abstract',
+          pageNumber: 1,
+        ),
+        DocumentBlock(
+          id: 'pb2',
+          index: 2,
+          type: DocumentBlockType.abstractBody,
+          rawText: 'Pre-baked chunks play immediately without waiting.',
+          cleanText: 'Pre-baked chunks play immediately without waiting.',
+          pageNumber: 1,
+        ),
+      ],
+      parsedAt: DateTime.now(),
+    );
+
+    // Simulate import opening visual PDF BEFORE clicking Listen (autoPlay: false)
+    await controller.startStreamingFromPageOne(
+      quickPaper: paper,
+      pageOneDocument: doc,
+      autoPlay: false,
+    );
+    expect(controller.isPlaying, isFalse);
+
+    // Wait for background pre-bake to cache all 3 chunks
+    for (var i = 0; i < 40; i++) {
+      if (controller.prebakeStatusLabel == 'Listen Ready') break;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(controller.prebakedChunkCount, 3);
+    expect(controller.prebakeStatusLabel, 'Listen Ready');
+
+    // Pressing Listen plays directly from cache with 0 additional TTS calls!
+    final synthCallsBeforeListen = fakeBackend.synthesizedTexts.length;
+    await controller.resume();
+    expect(controller.isPlaying, isTrue);
+    expect(fakeBackend.synthesizedTexts.length, synthCallsBeforeListen);
+  });
 }

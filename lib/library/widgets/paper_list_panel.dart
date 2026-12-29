@@ -86,12 +86,12 @@ class _PaperListPanelState extends State<PaperListPanel> {
         if (!mounted || readerAutoOpened) return;
         readerAutoOpened = true;
         streamedPaper = quickPaper;
-        // 1. Immediately start offline Kokoro (af_heart) audio for Chunk 0
-        //    (`<Title>. By <First Author> et al.`) & Chunk 1 (Abstract / Intro)
+        // 1. Immediately launch background pre-baking (Chunk 0 + Chunk 1 +
+        //    subsequent chunks into local Kokoro cache) even before Listen is tapped!
         narration.startStreamingFromPageOne(
           quickPaper: quickPaper,
           pageOneDocument: pageOneDoc,
-          autoPlay: true,
+          autoPlay: false,
         );
         // 2. Immediately open the visual PDF viewer (never dump into plain text)
         (widget.onStreamOpenImportedPaper ?? widget.onOpenPaper)(quickPaper);
@@ -112,12 +112,12 @@ class _PaperListPanelState extends State<PaperListPanel> {
           fullDocument: fullDoc,
         );
       } else if (!readerAutoOpened && mounted) {
-        // Single-page or already-cached fallback: still auto-open visual PDF
+        // Single-page or already-cached fallback: open visual PDF & pre-bake audio
         if (fullDoc != null) {
           await narration.loadPaper(
             paper: firstImported,
             document: fullDoc,
-            autoPlay: true,
+            autoPlay: false,
           );
         }
         if (mounted) {
