@@ -23,7 +23,7 @@ class CitationFilter {
   // Unicode superscript citations directly following a word or punctuation:
   // e.g. "accuracy¹²." or "studies¹,²⁻⁴"
   static final RegExp _unicodeSuperscriptCitation = RegExp(
-    r'(?<=[A-Za-z.,;:!?])(?:[¹²³⁴⁵⁶⁷⁸⁹⁰]+(?:[,–—\-][¹²³⁴⁵⁶⁷⁸⁹⁰]+)*)',
+    r'(?<=[A-Za-z.,;:!?])(?:[¹²³⁴⁵⁶⁷⁸⁹⁰]+(?:[,–—\-⁻][¹²³⁴⁵⁶⁷⁸⁹⁰]+)*)',
   );
 
   static final RegExp _intervalContextBefore = RegExp(

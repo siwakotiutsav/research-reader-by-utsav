@@ -72,14 +72,25 @@ class _KokoroSetupDialogState extends State<KokoroSetupDialog> {
   }
 
   Future<void> _runPreflightChecks() async {
-    final voiceManager = context.read<VoiceModelManager>();
-    final mlKit = context.read<AndroidMlKitGenAiService>();
-    final ollama = context.read<OllamaAiService>();
-    final ollamaBaseUrl = context
-        .read<LibraryController>()
-        .settings
-        .narration
-        .ollamaBaseUrl;
+    VoiceModelManager? voiceManager;
+    AndroidMlKitGenAiService? mlKit;
+    OllamaAiService? ollama;
+    var ollamaBaseUrl = AppConstants.defaultOllamaBaseUrl;
+    try {
+      voiceManager = context.read<VoiceModelManager>();
+      mlKit = context.read<AndroidMlKitGenAiService>();
+      ollama = context.read<OllamaAiService>();
+      ollamaBaseUrl = context
+          .read<LibraryController>()
+          .settings
+          .narration
+          .ollamaBaseUrl;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _checkingPreflight = false);
+      }
+      return;
+    }
 
     setState(() => _checkingPreflight = true);
     try {

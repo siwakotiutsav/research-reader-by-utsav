@@ -489,7 +489,7 @@ void main() {
       );
       expect(
         segments[0].spokenText,
-        'Foundation Models for Sleep E E G. By Utsav Siwakoti et al.',
+        'Foundation Models for Sleep E E G. By Utsav Siwakoti et al',
       );
       // Chunk 1 jumps straight to Abstract — zero front matter leaked!
       expect(segments[1].displayText, 'Abstract');

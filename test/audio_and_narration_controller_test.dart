@@ -396,8 +396,13 @@ void main() {
     expect(controller.isPlaying, isTrue);
     expect(controller.queue.length, 5);
 
-    // Wait briefly for background prefetch ring buffer (N+1, N+2, N+3)
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    // Wait for async background prefetch ring buffer (N+1, N+2, N+3)
+    for (var i = 0; i < 30; i++) {
+      if (controller.prefetchedSegmentIndices.containsAll(const [1, 2, 3])) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     expect(controller.prefetchedSegmentIndices, containsAll([1, 2, 3]));
 
     // Advance to body sentence
