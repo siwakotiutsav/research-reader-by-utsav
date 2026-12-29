@@ -3,15 +3,69 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:research_reader/ai_engine/android_mlkit_genai_service.dart';
 import 'package:research_reader/ai_engine/ollama_service.dart';
+import 'package:research_reader/ai_engine/smart_narration_provider.dart';
 import 'package:research_reader/core/models/app_settings.dart';
 import 'package:research_reader/core/models/parsed_document.dart';
+import 'package:research_reader/core/utils/cancellation_token.dart';
 import 'package:research_reader/reading_engine/citation_filter.dart';
 import 'package:research_reader/reading_engine/equation_detector.dart';
 import 'package:research_reader/reading_engine/narration_pipeline.dart';
 import 'package:research_reader/reading_engine/pronunciation_dictionary.dart';
 import 'package:research_reader/reading_engine/scientific_number_normalizer.dart';
 import 'package:research_reader/reading_engine/sentence_splitter.dart';
+
+class _StubSmartProvider implements SmartNarrationProvider {
+  _StubSmartProvider({
+    required this.providerName,
+    this.summaryResult,
+    this.throwBusy = false,
+  });
+
+  @override
+  final String providerName;
+  final String? summaryResult;
+  final bool throwBusy;
+
+  @override
+  Future<bool> isReady() async => !throwBusy;
+
+  @override
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  }) async {
+    if (throwBusy) throw StateError('BUSY');
+    return SmartNarrationOutput(
+      text: sanitizedChunk,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+
+  @override
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  }) async {
+    if (throwBusy) throw StateError('BUSY');
+    if (summaryResult != null) {
+      return SmartNarrationOutput(
+        text: summaryResult!,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedCaption,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+}
 
 void main() {
   const citationFilter = CitationFilter();
@@ -36,8 +90,8 @@ void main() {
     });
   });
 
-  group('CitationFilter', () {
-    test('removes single and grouped numeric bracket citations cleanly', () {
+  group('CitationFilter & Always-On Sanitizer', () {
+    test('removes bracketed numeric, range, and Unicode superscript citations cleanly', () {
       expect(
         citationFilter.filter('The model achieved 94.5% accuracy [12].'),
         'The model achieved 94.5% accuracy.',
@@ -47,8 +101,26 @@ void main() {
         'Previous research supports this.',
       );
       expect(
-        citationFilter.filter('Multiple studies [1-4, 9] confirm the trend.'),
+        citationFilter.filter('Multiple studies [3–7] confirm the trend.'),
         'Multiple studies confirm the trend.',
+      );
+      expect(
+        citationFilter.filter(
+          'Recent clinical trials¹² and meta-analyses¹,²⁻⁴ report gains.',
+        ),
+        'Recent clinical trials and meta-analyses report gains.',
+      );
+      // Preserve scientific units with superscript exponents
+      expect(
+        citationFilter.filter('Flux density reached 10 m² per cm³.'),
+        contains('m²'),
+      );
+    });
+
+    test('rejoins hyphenated line breaks cleanly', () {
+      expect(
+        citationFilter.filter('The algo-\nrithm converges rapidly.'),
+        'The algorithm converges rapidly.',
       );
     });
 
@@ -140,29 +212,34 @@ void main() {
   });
 
   group('PronunciationDictionary', () {
-    test('expands scientific acronyms and respects custom overrides', () {
-      final spoken = pronunciation.apply(
-        'EEG and MRI data were analyzed with a CNN on a GPU.',
-      );
-      expect(spoken, contains('E E G'));
-      expect(spoken, contains('M R I'));
-      expect(spoken, contains('C N N'));
-      expect(spoken, contains('G P U'));
+    test(
+      'expands scientific acronyms, Fig./Eq., and respects custom overrides',
+      () {
+        final spoken = pronunciation.apply(
+          'EEG and MRI data in Fig. 2 and Eq. 3 were analyzed with a CNN on a GPU.',
+        );
+        expect(spoken, contains('E E G'));
+        expect(spoken, contains('M R I'));
+        expect(spoken, contains('Figure 2'));
+        expect(spoken, contains('Equation 3'));
+        expect(spoken, contains('C N N'));
+        expect(spoken, contains('G P U'));
 
-      final custom = pronunciation.apply(
-        'We trained LoRA adapters for EEG.',
-        customOverrides: {'LoRA': 'low rah'},
-      );
-      expect(custom, contains('low rah'));
-      expect(custom, contains('E E G'));
-    });
+        final custom = pronunciation.apply(
+          'We trained LoRA adapters for EEG.',
+          customOverrides: {'LoRA': 'low rah'},
+        );
+        expect(custom, contains('low rah'));
+        expect(custom, contains('E E G'));
+      },
+    );
   });
 
-  group('NarrationPipeline (Research Paper Mode + Figure/Table Stage A/B)', () {
+  group('NarrationPipeline (Mandatory Chunk 0, Sanitizer, & Trailing Sections)', () {
     final sampleDoc = ParsedDocument(
       paperId: 'doc1',
       detectedTitle: 'Foundation Models for Sleep EEG',
-      detectedAuthors: const ['Utsav Siwakoti', 'Jane Doe', 'Alex Chen'],
+      detectedAuthors: const ['Utsav Siwakoti¹*', 'Jane Doe²', 'Alex Chen³'],
       detectedAbstract:
           'We evaluated 128 participants and achieved 94.5% accuracy [12].',
       sections: const [
@@ -170,40 +247,48 @@ void main() {
           id: 's_abs',
           title: 'Abstract',
           level: 1,
-          startBlockIndex: 2,
-          endBlockIndex: 3,
+          startBlockIndex: 3,
+          endBlockIndex: 4,
           pageNumber: 1,
         ),
         DocumentSection(
           id: 's_intro',
           title: '1. Introduction',
           level: 1,
-          startBlockIndex: 4,
-          endBlockIndex: 6,
+          startBlockIndex: 5,
+          endBlockIndex: 9,
           pageNumber: 1,
         ),
         DocumentSection(
           id: 's_disc',
           title: '4. Discussion',
           level: 1,
-          startBlockIndex: 9,
-          endBlockIndex: 10,
+          startBlockIndex: 10,
+          endBlockIndex: 11,
           pageNumber: 2,
         ),
         DocumentSection(
           id: 's_conc',
           title: '5. Conclusion',
           level: 1,
-          startBlockIndex: 11,
-          endBlockIndex: 12,
+          startBlockIndex: 12,
+          endBlockIndex: 13,
+          pageNumber: 2,
+        ),
+        DocumentSection(
+          id: 's_ack',
+          title: 'Acknowledgments',
+          level: 1,
+          startBlockIndex: 14,
+          endBlockIndex: 15,
           pageNumber: 2,
         ),
         DocumentSection(
           id: 's_ref',
           title: 'References',
           level: 1,
-          startBlockIndex: 13,
-          endBlockIndex: 14,
+          startBlockIndex: 16,
+          endBlockIndex: 17,
           pageNumber: 3,
           isReferences: true,
         ),
@@ -221,13 +306,21 @@ void main() {
           id: 'b1_affil',
           index: 1,
           type: DocumentBlockType.authorsMetadata,
-          rawText: 'Utsav Siwakoti, Jane Doe, Alex Chen · Department of Neuroscience · utsav@example.edu · ORCID 0000-0001-2345-6789',
+          rawText: 'Utsav Siwakoti¹*, Jane Doe², Alex Chen³ · Department of Neuroscience · utsav@example.edu · ORCID 0000-0001-2345-6789',
           cleanText: 'Utsav Siwakoti, Jane Doe, Alex Chen · Department of Neuroscience · utsav@example.edu',
           pageNumber: 1,
         ),
         DocumentBlock(
-          id: 'b2',
+          id: 'b2_stamp',
           index: 2,
+          type: DocumentBlockType.bodyParagraph,
+          rawText: 'arXiv:2601.12345v1 · Received 12 Jan 2026 · DOI: 10.1000/xyz · Keywords: EEG, Sleep',
+          cleanText: 'arXiv:2601.12345v1 · Received 12 Jan 2026 · DOI: 10.1000/xyz · Keywords: EEG, Sleep',
+          pageNumber: 1,
+        ),
+        DocumentBlock(
+          id: 'b3',
+          index: 3,
           type: DocumentBlockType.abstractHeading,
           rawText: 'Abstract',
           cleanText: 'Abstract',
@@ -236,8 +329,8 @@ void main() {
           sectionTitle: 'Abstract',
         ),
         DocumentBlock(
-          id: 'b3',
-          index: 3,
+          id: 'b4',
+          index: 4,
           type: DocumentBlockType.abstractBody,
           rawText:
               'We evaluated 128 participants and achieved 94.5% accuracy [12].',
@@ -248,8 +341,8 @@ void main() {
           sectionTitle: 'Abstract',
         ),
         DocumentBlock(
-          id: 'b4',
-          index: 4,
+          id: 'b5',
+          index: 5,
           type: DocumentBlockType.sectionHeading,
           rawText: '1. Introduction',
           cleanText: '1. Introduction',
@@ -258,8 +351,8 @@ void main() {
           sectionTitle: '1. Introduction',
         ),
         DocumentBlock(
-          id: 'b5',
-          index: 5,
+          id: 'b6',
+          index: 6,
           type: DocumentBlockType.bodyParagraph,
           rawText: 'Previous research [12, 15, 18] supports self-supervised learning. Results in Fig. 1 confirm stability.',
           cleanText: 'Previous research [12, 15, 18] supports self-supervised learning. Results in Fig. 1 confirm stability.',
@@ -268,8 +361,8 @@ void main() {
           sectionTitle: '1. Introduction',
         ),
         DocumentBlock(
-          id: 'b6_fig',
-          index: 6,
+          id: 'b7_fig',
+          index: 7,
           type: DocumentBlockType.figureCaption,
           rawText: 'Fig. 1: Macro-F1 sleep staging accuracy across 5 clinical cohorts.',
           cleanText: 'Fig. 1: Macro-F1 sleep staging accuracy across 5 clinical cohorts.',
@@ -279,8 +372,8 @@ void main() {
           bounds: NormalizedRect(left: 0.1, top: 0.4, right: 0.9, bottom: 0.65),
         ),
         DocumentBlock(
-          id: 'b7_tbl_cap',
-          index: 7,
+          id: 'b8_tbl_cap',
+          index: 8,
           type: DocumentBlockType.table,
           rawText: 'Table 1: Benchmark F1 scores across sleep datasets.',
           cleanText: 'Table 1: Benchmark F1 scores across sleep datasets.',
@@ -290,8 +383,8 @@ void main() {
           bounds: NormalizedRect(left: 0.1, top: 0.1, right: 0.9, bottom: 0.25),
         ),
         DocumentBlock(
-          id: 'b8_tbl_cells',
-          index: 8,
+          id: 'b9_tbl_cells',
+          index: 9,
           type: DocumentBlockType.table,
           rawText: '92.4 94.1 95.8 0.91 0.89',
           cleanText: '92.4 94.1 95.8 0.91 0.89',
@@ -300,8 +393,8 @@ void main() {
           sectionTitle: '1. Introduction',
         ),
         DocumentBlock(
-          id: 'b9',
-          index: 9,
+          id: 'b10',
+          index: 10,
           type: DocumentBlockType.sectionHeading,
           rawText: '4. Discussion',
           cleanText: '4. Discussion',
@@ -310,8 +403,8 @@ void main() {
           sectionTitle: '4. Discussion',
         ),
         DocumentBlock(
-          id: 'b10',
-          index: 10,
+          id: 'b11',
+          index: 11,
           type: DocumentBlockType.bodyParagraph,
           rawText: 'Discussion interprets the significance of p < 0.001.',
           cleanText: 'Discussion interprets the significance of p < 0.001.',
@@ -320,8 +413,8 @@ void main() {
           sectionTitle: '4. Discussion',
         ),
         DocumentBlock(
-          id: 'b11',
-          index: 11,
+          id: 'b12',
+          index: 12,
           type: DocumentBlockType.sectionHeading,
           rawText: '5. Conclusion',
           cleanText: '5. Conclusion',
@@ -330,8 +423,8 @@ void main() {
           sectionTitle: '5. Conclusion',
         ),
         DocumentBlock(
-          id: 'b12',
-          index: 12,
+          id: 'b13',
+          index: 13,
           type: DocumentBlockType.bodyParagraph,
           rawText: 'Conclusion summarizes the impact across 5,000 samples.',
           cleanText: 'Conclusion summarizes the impact across 5,000 samples.',
@@ -340,8 +433,28 @@ void main() {
           sectionTitle: '5. Conclusion',
         ),
         DocumentBlock(
-          id: 'b13',
-          index: 13,
+          id: 'b14_ack_h',
+          index: 14,
+          type: DocumentBlockType.sectionHeading,
+          rawText: 'Acknowledgments',
+          cleanText: 'Acknowledgments',
+          pageNumber: 2,
+          sectionId: 's_ack',
+          sectionTitle: 'Acknowledgments',
+        ),
+        DocumentBlock(
+          id: 'b15_ack_b',
+          index: 15,
+          type: DocumentBlockType.bodyParagraph,
+          rawText: 'This grant was funded by NIH award R01-12345.',
+          cleanText: 'This grant was funded by NIH award R01-12345.',
+          pageNumber: 2,
+          sectionId: 's_ack',
+          sectionTitle: 'Acknowledgments',
+        ),
+        DocumentBlock(
+          id: 'b16',
+          index: 16,
           type: DocumentBlockType.referencesHeading,
           rawText: 'References',
           cleanText: 'References',
@@ -350,8 +463,8 @@ void main() {
           sectionTitle: 'References',
         ),
         DocumentBlock(
-          id: 'b14',
-          index: 14,
+          id: 'b17',
+          index: 17,
           type: DocumentBlockType.referenceEntry,
           rawText: '[12] Doe et al., Sleep Journal, 2022.',
           cleanText: '[12] Doe et al., Sleep Journal, 2022.',
@@ -363,135 +476,224 @@ void main() {
       parsedAt: DateTime(2026),
     );
 
-    test('Research Paper Mode reads Title -> "<First Author> et al." -> Abstract -> Body -> Discussion -> Conclusion, skips raw table cells and affiliations', () {
+    test('Page 1 Chunk 0 is strictly "<Title>. By <First Author> et al." with zero extra authors, emails, ORCIDs, arXiv stamps, raw table cells, or Acknowledgments/References', () {
       final segments = pipeline.buildQueue(
         document: sampleDoc,
         settings: const NarrationSettings(researchPaperMode: true),
       );
+
+      // Mandatory Chunk 0 format
+      expect(
+        segments[0].displayText,
+        'Foundation Models for Sleep EEG. By Utsav Siwakoti et al.',
+      );
       expect(
         segments[0].spokenText,
-        contains('Foundation Models for Sleep E E G'),
+        'Foundation Models for Sleep E E G. By Utsav Siwakoti et al.',
       );
-      // Second segment is strictly "<First Author> et al." without full roster/affiliations
-      expect(segments[1].displayText, 'Utsav Siwakoti et al.');
-      expect(segments[2].displayText, 'Abstract');
+      // Chunk 1 jumps straight to Abstract — zero front matter leaked!
+      expect(segments[1].displayText, 'Abstract');
 
-      final spokenAll = segments.map((s) => s.spokenText).join('\n');
-      expect(spokenAll, isNot(contains('Jane Doe')));
-      expect(spokenAll, isNot(contains('utsav@example.edu')));
-      expect(spokenAll, isNot(contains('92.4 94.1')));
-      expect(spokenAll, contains('ninety-four point five percent accuracy'));
-      expect(spokenAll, contains('Discussion interprets'));
-      expect(spokenAll, contains('Conclusion summarizes'));
-      expect(spokenAll, isNot(contains('Sleep Journal')));
+      final allDisplay = segments.map((s) => s.displayText).join('\n');
+      final allSpoken = segments.map((s) => s.spokenText).join('\n');
+
+      // Zero front-matter clutter
+      expect(allDisplay, isNot(contains('Jane Doe')));
+      expect(allDisplay, isNot(contains('Alex Chen')));
+      expect(allDisplay, isNot(contains('utsav@example.edu')));
+      expect(allDisplay, isNot(contains('ORCID')));
+      expect(allDisplay, isNot(contains('arXiv:2601')));
+      expect(allDisplay, isNot(contains('DOI:')));
+      expect(allDisplay, isNot(contains('Keywords:')));
+      // Zero raw table cells
+      expect(allSpoken, isNot(contains('92.4 94.1')));
+      // Zero Acknowledgments or References by default
+      expect(allDisplay, isNot(contains('NIH award')));
+      expect(allDisplay, isNot(contains('Sleep Journal')));
+      // Scientific prose, Discussion, and Conclusion preserved
+      expect(allSpoken, contains('ninety-four point five percent accuracy'));
+      expect(allSpoken, contains('Discussion interprets'));
+      expect(allSpoken, contains('Conclusion summarizes'));
 
       // Figure & Table summaries carry bounding boxes and highlight flag
-      final figSeg = segments.firstWhere((s) => s.blockId == 'b6_fig');
+      final figSeg = segments.firstWhere((s) => s.blockId == 'b7_fig');
       expect(figSeg.isFigureOrTableHighlight, isTrue);
       expect(figSeg.bounds, isNotNull);
       expect(figSeg.displayText, contains('Figure 1 illustrates'));
 
-      final tblSeg = segments.firstWhere((s) => s.blockId == 'b7_tbl_cap');
+      final tblSeg = segments.firstWhere((s) => s.blockId == 'b8_tbl_cap');
       expect(tblSeg.isFigureOrTableHighlight, isTrue);
       expect(tblSeg.bounds, isNotNull);
       expect(tblSeg.displayText, contains('Table 1 summarizes'));
+
+      // Toggleable trailing boilerplate sections
+      final withAck = pipeline.buildQueue(
+        document: sampleDoc,
+        settings: const NarrationSettings(
+          researchPaperMode: true,
+          skipTrailingBoilerplateSections: false,
+        ),
+      );
+      expect(
+        withAck.map((s) => s.displayText).join('\n'),
+        contains('NIH award'),
+      );
     });
 
-    test(
-      'falls back directly to first body section when no Abstract is present',
-      () {
-        final noAbstractDoc = ParsedDocument(
-          paperId: 'no_abs',
-          detectedTitle: 'Short Technical Note',
-          detectedAuthors: const ['Ada Lovelace', 'Charles Babbage'],
-          sections: const [],
-          blocks: const [
-            DocumentBlock(
-              id: 't0',
-              index: 0,
-              type: DocumentBlockType.title,
-              rawText: 'Short Technical Note',
-              cleanText: 'Short Technical Note',
-              pageNumber: 1,
-            ),
-            DocumentBlock(
-              id: 'm1',
-              index: 1,
-              type: DocumentBlockType.authorsMetadata,
-              rawText: 'Ada Lovelace, Charles Babbage',
-              cleanText: 'Ada Lovelace, Charles Babbage',
-              pageNumber: 1,
-            ),
-            DocumentBlock(
-              id: 's1',
-              index: 2,
-              type: DocumentBlockType.sectionHeading,
-              rawText: '1. Introduction',
-              cleanText: '1. Introduction',
-              pageNumber: 1,
-            ),
-            DocumentBlock(
-              id: 'p1',
-              index: 3,
-              type: DocumentBlockType.bodyParagraph,
-              rawText: 'Analytical engines execute symbolic operations.',
-              cleanText: 'Analytical engines execute symbolic operations.',
-              pageNumber: 1,
-            ),
-          ],
-          parsedAt: DateTime(2026),
-        );
+    test('omits "et al." for single-author paper and jumps to first section when Abstract is absent', () {
+      final singleAuthorDoc = ParsedDocument(
+        paperId: 'single_auth',
+        detectedTitle: 'On Polonium and Radium',
+        detectedAuthors: const ['Marie Curie¹'],
+        sections: const [],
+        blocks: const [
+          DocumentBlock(
+            id: 't0',
+            index: 0,
+            type: DocumentBlockType.title,
+            rawText: 'On Polonium and Radium',
+            cleanText: 'On Polonium and Radium',
+            pageNumber: 1,
+          ),
+          DocumentBlock(
+            id: 'm1',
+            index: 1,
+            type: DocumentBlockType.authorsMetadata,
+            rawText: 'Marie Curie · Sorbonne University · curie@example.edu',
+            cleanText: 'Marie Curie · Sorbonne University · curie@example.edu',
+            pageNumber: 1,
+          ),
+          DocumentBlock(
+            id: 's1',
+            index: 2,
+            type: DocumentBlockType.sectionHeading,
+            rawText: '1. Introduction',
+            cleanText: '1. Introduction',
+            pageNumber: 1,
+          ),
+          DocumentBlock(
+            id: 'p1',
+            index: 3,
+            type: DocumentBlockType.bodyParagraph,
+            rawText:
+                'Pitchblende exhibits stronger radioactivity than uranium.',
+            cleanText:
+                'Pitchblende exhibits stronger radioactivity than uranium.',
+            pageNumber: 1,
+          ),
+        ],
+        parsedAt: DateTime(2026),
+      );
 
-        final segs = pipeline.buildQueue(
-          document: noAbstractDoc,
-          settings: const NarrationSettings(researchPaperMode: true),
-        );
-        expect(segs[0].displayText, 'Short Technical Note');
-        expect(segs[1].displayText, 'Ada Lovelace et al.');
-        expect(segs[2].displayText, '1. Introduction');
-      },
-    );
+      final segs = pipeline.buildQueue(
+        document: singleAuthorDoc,
+        settings: const NarrationSettings(researchPaperMode: true),
+      );
+      expect(segs[0].displayText, 'On Polonium and Radium. By Marie Curie.');
+      expect(segs[0].displayText, isNot(contains('et al.')));
+      expect(segs[1].displayText, '1. Introduction');
+    });
 
-    test('Stage B Ollama AI summarizes figure/table and gracefully falls back to Stage A when offline', () async {
+    test('Platform-aware SmartNarrationProvider (Desktop Ollama Qwen3 & Android AICore -> LAN Ollama -> Deterministic fallback)', () async {
       final segments = pipeline.buildQueue(
         document: sampleDoc,
         settings: const NarrationSettings(enableAiSmartReading: true),
       );
-      final figSeg = segments.firstWhere((s) => s.blockId == 'b6_fig');
+      final figSeg = segments.firstWhere((s) => s.blockId == 'b7_fig');
 
-      // 1. Mock running local Ollama returning concise summary
-      final okClient = MockClient((req) async {
+      // 1. Desktop Ollama (qwen3:8b) strips <think> blocks and summarizes figure
+      final okOllamaClient = MockClient((req) async {
         if (req.url.path == '/api/generate') {
           return http.Response(
             jsonEncode({
-              'response': 'Figure 1 shows consistent sleep staging accuracy across five clinical cohorts.',
+              'response': '<think>internal reasoning</think>Figure 1 shows consistent sleep staging accuracy across five clinical cohorts.',
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/tags') {
+          return http.Response(
+            jsonEncode({
+              'models': [
+                {'name': 'qwen3:8b'},
+              ],
             }),
             200,
           );
         }
         return http.Response('Not found', 404);
       });
-      final ollamaOnline = OllamaAiService(httpClient: okClient);
-      final enriched = await pipeline.enrichSegmentWithLocalAi(
+      final desktopProvider = CascadingSmartNarrationProvider.forPlatform(
+        settings: const NarrationSettings(
+          enableAiSmartReading: true,
+          ollamaModel: 'qwen3:8b',
+        ),
+        ollamaService: OllamaAiService(httpClient: okOllamaClient),
+        mlKitService: AndroidMlKitGenAiService(),
+        isAndroidOverride: false,
+      );
+      expect(await desktopProvider.isReady(), isTrue);
+      final enriched = await pipeline.enrichSegmentWithProvider(
         segment: figSeg,
         settings: const NarrationSettings(enableAiSmartReading: true),
-        ollamaService: ollamaOnline,
+        provider: desktopProvider,
       );
       expect(enriched.isAiSummarized, isTrue);
+      expect(enriched.displayText, isNot(contains('<think>')));
       expect(enriched.displayText, contains('consistent sleep staging'));
 
-      // 2. Mock offline Ollama -> seamless Stage A fallback
+      // 2. Desktop offline Ollama -> falls back cleanly to Deterministic Sanitizer
       final offlineClient = MockClient(
         (_) async => http.Response('error', 503),
       );
-      final ollamaOffline = OllamaAiService(httpClient: offlineClient);
-      final fallback = await pipeline.enrichSegmentWithLocalAi(
+      final offlineDesktop = CascadingSmartNarrationProvider.forPlatform(
+        settings: const NarrationSettings(enableAiSmartReading: true),
+        ollamaService: OllamaAiService(httpClient: offlineClient),
+        mlKitService: AndroidMlKitGenAiService(),
+        isAndroidOverride: false,
+      );
+      final fallback = await pipeline.enrichSegmentWithProvider(
         segment: figSeg,
         settings: const NarrationSettings(enableAiSmartReading: true),
-        ollamaService: ollamaOffline,
+        provider: offlineDesktop,
       );
       expect(fallback.isAiSummarized, isFalse);
       expect(fallback.displayText, figSeg.displayText);
+
+      // 3. Android cascade: AICore throws BUSY -> falls back to LAN Ollama -> if also unavailable, Deterministic Sanitizer
+      final busyAiCore = _StubSmartProvider(
+        providerName: 'Android AICore (Gemini Nano)',
+        throwBusy: true,
+      );
+      final lanOllama = _StubSmartProvider(
+        providerName: 'LAN Ollama',
+        summaryResult:
+            'Figure 1 highlights macro-F1 sleep staging across five cohorts.',
+      );
+      final androidCascadeWithLan = CascadingSmartNarrationProvider(
+        providers: [busyAiCore, lanOllama],
+      );
+      final lanResult = await androidCascadeWithLan.summarizeFigureOrTable(
+        isTable: false,
+        sanitizedCaption: figSeg.rawCaptionForAi!,
+        surroundingContext: '',
+      );
+      expect(lanResult.wasAiEnhanced, isTrue);
+      expect(lanResult.providerUsed, 'LAN Ollama');
+
+      // Both AICore and LAN unavailable -> deterministic sanitizer never blocks
+      final androidDeterministicFallback = CascadingSmartNarrationProvider(
+        providers: [busyAiCore],
+      );
+      final detResult = await androidDeterministicFallback
+          .summarizeFigureOrTable(
+            isTable: false,
+            sanitizedCaption: figSeg.rawCaptionForAi!,
+            surroundingContext: '',
+          );
+      expect(detResult.wasAiEnhanced, isFalse);
+      expect(detResult.providerUsed, 'Deterministic Sanitizer');
+      expect(detResult.text, figSeg.rawCaptionForAi);
     });
   });
 }

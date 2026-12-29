@@ -1,4 +1,4 @@
-import '../ai_engine/ollama_service.dart';
+import '../ai_engine/smart_narration_provider.dart';
 import '../core/models/app_settings.dart';
 import '../core/models/parsed_document.dart';
 import '../core/utils/cancellation_token.dart';
@@ -74,21 +74,24 @@ class NarrationSegment {
   }
 }
 
-/// Two-stage academic narration pipeline:
-/// - **Stage A (Always-on deterministic filter):**
-///   - Research Paper Mode: Title -> "`<First Author>` et al." -> Abstract (or
-///     first body section), skipping affiliations, emails, ORCIDs, submission
-///     metadata, headers, footers, page numbers, watermarks, raw table cells,
-///     and References (toggleable).
-///   - Abbreviation-aware sentence splitting (`Fig.`, `Eq.`, `et al.`, `vs.`,
-///     `e.g.`, `i.e.`) for fluent sentence-by-sentence playback and accurate
-///     sentence-level voice switching / jumping.
-///   - Detects Figures & Tables, skips raw table cells, and emits highlightable
-///     spoken announcements (caption-based fallback in Stage A).
-/// - **Stage B (Optional Free Local AI via Ollama):**
-///   - Asynchronously upgrades figure/table captions (and optionally noisy
-///     paragraphs) into crisp spoken summaries using local Ollama with
-///     cancellation support and seamless Stage A fallback.
+/// Always-on deterministic academic sanitizer + unified per-chunk Smart
+/// Narration pipeline.
+///
+/// MANDATORY RULES enforced BEFORE any text reaches Kokoro TTS:
+/// 1. Chunk 0 is strictly:
+///    - Multiple authors: "`<Title>`. By `<First Author>` et al."
+///    - Single author:    "`<Title>`. By `<First Author>`."
+///    - No author:        "`<Title>`."
+///    HARD DROPS everything between the author block and Abstract / Introduction
+///    (other authors, affiliations, universities, emails, ORCIDs, DOIs, dates,
+///    arXiv stamps, copyrights, keywords).
+/// 2. Strips bracketed numeric citations, superscript citations, author-year
+///    citations, running headers/footers, page numbers, watermarks, raw table
+///    cells, References/Bibliography, and (by default, toggleable)
+///    Acknowledgments, Funding, Conflict of Interest, and Appendix sections.
+/// 3. Rejoins hyphenated words, strips stray LaTeX/OCR artifacts, expands
+///    abbreviations (`Fig.` -> `Figure`, `Eq.` -> `Equation`), splits sentences
+///    without breaking on abbreviations, and highlights Figure/Table bounding boxes.
 class NarrationPipeline {
   const NarrationPipeline({
     this.citationFilter = const CitationFilter(),
@@ -112,18 +115,50 @@ class NarrationPipeline {
     r'^(?:table\s*\d+[a-z]?|tab\.?\s*\d+)\s*[:.\-—–]\s*',
     caseSensitive: false,
   );
+  static final RegExp _trailingBoilerplateHeadingRegex = RegExp(
+    r'^(?:(?:\d+|[IVXLCDM]+|[A-Z])\.?\s+)?(?:acknowledg(?:e)?ments?|funding(?:\s+statement|\s+information)?|financial\s+support|conflict(?:s)?\s+of\s+interest|competing\s+interests?|declarations?|disclosure(?:s)?|appendix(?:\s+[A-Z0-9]+.*)?|appendices|supplementary\s+(?:material|information))\s*$',
+    caseSensitive: false,
+  );
 
-  /// Formats the front-matter author credit in Research Paper Mode:
-  /// - Multiple authors -> "`<First Author>` et al."
-  /// - Single author -> "By `<First Author>`."
-  static String formatFirstAuthorCredit(List<String> authors) {
-    if (authors.isEmpty) return '';
-    final first = authors.first.trim();
-    if (first.isEmpty) return '';
-    if (authors.length > 1) {
-      return '$first et al.';
+  /// Formats mandatory Chunk 0 strictly as:
+  /// - Multiple authors: "`<Title>`. By `<First Author>` et al."
+  /// - Single author:    "`<Title>`. By `<First Author>`."
+  /// - Unknown author:   "`<Title>`."
+  static String formatTitleAndAuthorChunk({
+    required String title,
+    required List<String> authors,
+  }) {
+    final cleanTitle = title.trim().replaceAll(RegExp(r'[.]+$'), '');
+    if (cleanTitle.isEmpty) return '';
+
+    final cleanFirst = extractCleanFirstAuthor(authors);
+    if (cleanFirst.isEmpty) {
+      return '$cleanTitle.';
     }
-    return 'By $first.';
+    if (authors.length > 1) {
+      return '$cleanTitle. By $cleanFirst et al.';
+    }
+    return '$cleanTitle. By $cleanFirst.';
+  }
+
+  /// Extracts ONLY the first author's clean name (before any comma, "and",
+  /// superscript, email, or affiliation marker).
+  static String extractCleanFirstAuthor(List<String> authors) {
+    if (authors.isEmpty) return '';
+    var first = authors.first.trim();
+    if (first.isEmpty) return '';
+    first = first
+        .split(RegExp(r',|;|\band\b|\b&\b', caseSensitive: false))
+        .first
+        .replaceAll(RegExp(r'\b\S+@\S+\b'), '')
+        .replaceAll(RegExp(r'[*†‡§∗\d¹²³⁴⁵⁶⁷⁸⁹⁰]+'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return first;
+  }
+
+  static bool isTrailingBoilerplateHeading(String heading) {
+    return _trailingBoilerplateHeadingRegex.hasMatch(heading.trim());
   }
 
   List<NarrationSegment> buildQueue({
@@ -135,22 +170,36 @@ class NarrationPipeline {
   }) {
     final segments = <NarrationSegment>[];
     var titleAlreadyAdded = false;
-    var authorCreditAdded = false;
     var reachedReferences = false;
+    var inSkippedBoilerplateSection = false;
 
-    // Determine where the primary body begins in Research Paper Mode:
-    // Abstract if present, otherwise the first section heading / body paragraph.
     final firstBodyStartIndex = _findResearchBodyStartIndex(document);
 
     for (var i = 0; i < document.blocks.length; i++) {
       final block = document.blocks[i];
 
+      // References / Bibliography boundary
       if (block.type == DocumentBlockType.referencesHeading ||
           block.type == DocumentBlockType.referenceEntry) {
         reachedReferences = true;
         if (settings.skipReferencesSection) continue;
       }
       if (reachedReferences && settings.skipReferencesSection) {
+        continue;
+      }
+
+      // Trailing boilerplate sections (Acknowledgments, Funding, Conflict of Interest, Appendix)
+      if (block.isHeading && block.type != DocumentBlockType.abstractHeading) {
+        if (settings.skipTrailingBoilerplateSections &&
+            isTrailingBoilerplateHeading(block.effectiveText)) {
+          inSkippedBoilerplateSection = true;
+          continue;
+        } else if (block.type == DocumentBlockType.sectionHeading) {
+          inSkippedBoilerplateSection = false;
+        }
+      }
+      if (inSkippedBoilerplateSection &&
+          settings.skipTrailingBoilerplateSections) {
         continue;
       }
 
@@ -173,7 +222,7 @@ class NarrationPipeline {
         if (block.index < startFromBlockIndex) continue;
       }
 
-      // Always skip front-matter metadata & publisher/watermark notices
+      // Always drop metadata / affiliations / emails / ORCIDs / copyrights / watermarks
       if (block.type == DocumentBlockType.authorsMetadata ||
           block.type == DocumentBlockType.publisherNotice) {
         continue;
@@ -188,8 +237,7 @@ class NarrationPipeline {
         continue;
       }
 
-      // Research Paper Mode front-matter skip: after Title + "<First Author> et al.",
-      // jump straight to Abstract (or first section if no Abstract exists)
+      // HARD DROP everything between author block and Abstract / first body section
       if (settings.researchPaperMode &&
           mode != ReadingMode.readFromHere &&
           firstBodyStartIndex != null &&
@@ -198,7 +246,7 @@ class NarrationPipeline {
         continue;
       }
 
-      // Handle Figures & Tables (skip raw table cells; optionally speak highlightable summary)
+      // Figures & Tables: NEVER read raw table cells; highlight & summarize figures/tables
       if (block.type == DocumentBlockType.figureCaption ||
           block.type == DocumentBlockType.table) {
         final isFigure = block.type == DocumentBlockType.figureCaption;
@@ -206,12 +254,10 @@ class NarrationPipeline {
             block.type == DocumentBlockType.table &&
             _tableCaptionPrefix.hasMatch(block.effectiveText.trim());
 
-        // Raw table cells (non-caption table rows) are ALWAYS skipped from speech
         if (block.type == DocumentBlockType.table && !isTableCaption) {
           continue;
         }
 
-        // If Figure/Table summarization is enabled, emit a highlightable summary segment
         if (settings.summarizeFiguresAndTables &&
             (isFigure || isTableCaption)) {
           final captionClean = prepareDisplayText(
@@ -251,12 +297,11 @@ class NarrationPipeline {
           continue;
         }
 
-        // Otherwise respect skipFigureCaptions / skipTables toggles
         if (isFigure && settings.skipFigureCaptions) continue;
         if (!isFigure && settings.skipTables) continue;
       }
 
-      // Title block (read once) + immediate "<First Author> et al." credit in Research Paper Mode
+      // Mandatory Chunk 0: "<Title>. By <First Author> et al." (or "<Title>. By <First Author>.")
       if (block.type == DocumentBlockType.title) {
         if (titleAlreadyAdded) continue;
         titleAlreadyAdded = true;
@@ -266,6 +311,12 @@ class NarrationPipeline {
           settings: settings,
         );
         if (titleDisplay.isNotEmpty) {
+          final chunk0Display = settings.researchPaperMode
+              ? formatTitleAndAuthorChunk(
+                  title: titleDisplay,
+                  authors: document.detectedAuthors,
+                )
+              : titleDisplay;
           segments.add(
             NarrationSegment(
               segmentIndex: segments.length,
@@ -273,46 +324,18 @@ class NarrationPipeline {
               blockIndex: block.index,
               blockType: block.type,
               pageNumber: block.pageNumber,
-              displayText: titleDisplay,
+              displayText: chunk0Display,
               spokenText: prepareSpokenText(
-                titleDisplay,
+                chunk0Display,
                 blockType: block.type,
                 settings: settings,
               ),
-              pauseAfterMs: settings.paragraphPauseMs,
+              pauseAfterMs: settings.sectionPauseMs,
               sectionId: block.sectionId,
               sectionTitle: 'Title',
               bounds: block.bounds,
             ),
           );
-        }
-
-        if (settings.researchPaperMode &&
-            !authorCreditAdded &&
-            document.detectedAuthors.isNotEmpty) {
-          authorCreditAdded = true;
-          final credit = formatFirstAuthorCredit(document.detectedAuthors);
-          if (credit.isNotEmpty) {
-            segments.add(
-              NarrationSegment(
-                segmentIndex: segments.length,
-                blockId: '${block.id}_author',
-                blockIndex: block.index,
-                blockType: DocumentBlockType.authorsMetadata,
-                pageNumber: block.pageNumber,
-                displayText: credit,
-                spokenText: prepareSpokenText(
-                  credit,
-                  blockType: DocumentBlockType.authorsMetadata,
-                  settings: settings,
-                ),
-                pauseAfterMs: settings.sectionPauseMs,
-                sectionId: block.sectionId,
-                sectionTitle: 'Authors',
-                bounds: block.bounds,
-              ),
-            );
-          }
         }
         continue;
       }
@@ -336,8 +359,6 @@ class NarrationPipeline {
       );
       if (displayClean.isEmpty) continue;
 
-      // Headings emit as single crisp segment; body & abstract paragraphs split
-      // into abbreviation-safe sentences for fluent sentence-by-sentence playback
       final isProse =
           block.type == DocumentBlockType.bodyParagraph ||
           block.type == DocumentBlockType.abstractBody;
@@ -400,13 +421,13 @@ class NarrationPipeline {
     return segments;
   }
 
-  /// Stage B optional enrichment: uses local Ollama to summarize a figure/table
-  /// segment from its caption and surrounding context, gracefully returning the
-  /// Stage A segment unchanged if Ollama is unavailable or cancelled.
-  Future<NarrationSegment> enrichSegmentWithLocalAi({
+  /// Processes ONE logical segment through the platform-aware
+  /// [SmartNarrationProvider] (Desktop Ollama Qwen3 / Android AICore Gemini Nano
+  /// / LAN Ollama -> Deterministic Sanitizer fallback).
+  Future<NarrationSegment> enrichSegmentWithProvider({
     required NarrationSegment segment,
     required NarrationSettings settings,
-    required OllamaAiService ollamaService,
+    required SmartNarrationProvider provider,
     CancellationToken? cancelToken,
   }) async {
     if (!settings.enableAiSmartReading || cancelToken?.isCancelled == true) {
@@ -415,24 +436,42 @@ class NarrationPipeline {
     if (segment.isAiSummarized) return segment;
 
     if (segment.isFigureOrTableHighlight && segment.rawCaptionForAi != null) {
-      final aiSummary = await ollamaService.summarizeFigureOrTable(
+      final out = await provider.summarizeFigureOrTable(
         isTable: segment.blockType == DocumentBlockType.table,
-        caption: segment.rawCaptionForAi!,
+        sanitizedCaption: segment.rawCaptionForAi!,
         surroundingContext: segment.surroundingContextForAi ?? '',
-        model: settings.ollamaModel,
-        baseUrl: settings.ollamaBaseUrl,
         cancelToken: cancelToken,
       );
-      if (aiSummary != null &&
-          aiSummary.isNotEmpty &&
+      if (out.wasAiEnhanced &&
+          out.text.isNotEmpty &&
           cancelToken?.isCancelled != true) {
         final spoken = prepareSpokenText(
-          aiSummary,
+          out.text,
           blockType: DocumentBlockType.bodyParagraph,
           settings: settings,
         );
         return segment.copyWith(
-          displayText: aiSummary,
+          displayText: out.text,
+          spokenText: spoken,
+          isAiSummarized: true,
+        );
+      }
+    } else if (segment.blockType == DocumentBlockType.bodyParagraph &&
+        segment.displayText.length >= 120) {
+      final out = await provider.narrateProseChunk(
+        sanitizedChunk: segment.displayText,
+        cancelToken: cancelToken,
+      );
+      if (out.wasAiEnhanced &&
+          out.text.isNotEmpty &&
+          cancelToken?.isCancelled != true) {
+        final spoken = prepareSpokenText(
+          out.text,
+          blockType: DocumentBlockType.bodyParagraph,
+          settings: settings,
+        );
+        return segment.copyWith(
+          displayText: out.text,
           spokenText: spoken,
           isAiSummarized: true,
         );

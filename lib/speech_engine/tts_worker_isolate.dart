@@ -16,10 +16,12 @@ abstract class NeuralTtsBackend {
   bool get isNativeSupported;
   String? get loadedModelKey;
   int get modelLoadCount;
+  String get activeExecutionProvider;
 
   Future<bool> prewarmModel({
     required VoiceProfile profile,
     required String modelDir,
+    bool useExperimentalNnapi = false,
   });
 
   Future<SynthesizedAudioResult?> synthesize({
@@ -28,6 +30,7 @@ abstract class NeuralTtsBackend {
     required String text,
     required double speed,
     int trailingSilenceMs = 350,
+    bool useExperimentalNnapi = false,
     CancellationToken? cancelToken,
   });
 
@@ -57,6 +60,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
   bool _nativeSupported = true;
   String? _loadedModelKey;
   int _modelLoadCount = 0;
+  String _activeExecutionProvider = Platform.isAndroid ? 'xnnpack' : 'cpu';
   int _nextRequestId = 1;
   int _activeEpoch = 0;
 
@@ -70,6 +74,32 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
 
   @override
   int get modelLoadCount => _modelLoadCount;
+
+  @override
+  String get activeExecutionProvider => _activeExecutionProvider;
+
+  /// Resolves the preferred ONNX execution provider for the current platform.
+  /// Android uses INT8 Kokoro + XNNPACK by default (opt-in NNAPI only when
+  /// explicitly enabled by the user in Settings); Desktop uses CPU.
+  static String resolveExecutionProvider({
+    required bool isAndroid,
+    required bool useExperimentalNnapi,
+  }) {
+    if (!isAndroid) return 'cpu';
+    return useExperimentalNnapi ? 'nnapi' : 'xnnpack';
+  }
+
+  /// Tunes thread count to Android performance cores without oversubscribing
+  /// efficiency cores (which avoids spin-wait power/latency spikes).
+  static int resolveIntraOpThreads({
+    required bool isAndroid,
+    required int availableProcessors,
+  }) {
+    if (isAndroid) {
+      return (availableProcessors ~/ 2).clamp(2, 4);
+    }
+    return availableProcessors.clamp(1, 4);
+  }
 
   Future<bool> _ensureWorkerStarted() async {
     if (_workerSendPort != null) return _nativeSupported;
@@ -141,11 +171,16 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
   Future<bool> prewarmModel({
     required VoiceProfile profile,
     required String modelDir,
+    bool useExperimentalNnapi = false,
   }) async {
     if (profile.engineType == VoiceEngineType.systemNative) return false;
     if (!await _ensureWorkerStarted()) return false;
 
-    final modelKey = '${profile.engineType.name}:$modelDir';
+    final desiredProvider = resolveExecutionProvider(
+      isAndroid: Platform.isAndroid,
+      useExperimentalNnapi: useExperimentalNnapi,
+    );
+    final modelKey = '${profile.engineType.name}:$modelDir:$desiredProvider';
     if (_loadedModelKey == modelKey) return true;
 
     final reqId = _nextRequestId++;
@@ -162,6 +197,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       'voicesFileName': profile.voicesFileName ?? 'voices.bin',
       'tokensFileName': profile.tokensFileName ?? 'tokens.txt',
       'lexiconFileName': profile.lexiconFileName ?? '',
+      'useExperimentalNnapi': useExperimentalNnapi,
     });
 
     try {
@@ -173,6 +209,8 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       if (resp['ok'] == true) {
         if (resp['reloaded'] == true) _modelLoadCount++;
         _loadedModelKey = modelKey;
+        final usedProvider = resp['provider'] as String?;
+        if (usedProvider != null) _activeExecutionProvider = usedProvider;
         return true;
       }
       return false;
@@ -189,6 +227,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     required String text,
     required double speed,
     int trailingSilenceMs = 350,
+    bool useExperimentalNnapi = false,
     CancellationToken? cancelToken,
   }) async {
     if (text.trim().isEmpty) return null;
@@ -209,6 +248,11 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       }
     });
 
+    final desiredProvider = resolveExecutionProvider(
+      isAndroid: Platform.isAndroid,
+      useExperimentalNnapi: useExperimentalNnapi,
+    );
+
     _workerSendPort!.send({
       'cmd': 'synthesize',
       'requestId': reqId,
@@ -219,6 +263,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       'voicesFileName': profile.voicesFileName ?? 'voices.bin',
       'tokensFileName': profile.tokensFileName ?? 'tokens.txt',
       'lexiconFileName': profile.lexiconFileName ?? '',
+      'useExperimentalNnapi': useExperimentalNnapi,
       'text': text,
       'speakerId': profile.speakerId,
       'speed': speed.clamp(0.5, 2.5),
@@ -237,7 +282,9 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       if (resp['ok'] != true) return null;
 
       if (resp['reloaded'] == true) _modelLoadCount++;
-      _loadedModelKey = '${profile.engineType.name}:$modelDir';
+      _loadedModelKey = '${profile.engineType.name}:$modelDir:$desiredProvider';
+      final usedProvider = resp['provider'] as String?;
+      if (usedProvider != null) _activeExecutionProvider = usedProvider;
 
       final transferable = resp['wavTransferable'] as TransferableTypedData?;
       if (transferable == null) return null;
@@ -278,6 +325,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     bool nativeSupported = true;
     sherpa.OfflineTts? cachedTts;
     String? cachedModelKey;
+    String activeProvider = Platform.isAndroid ? 'xnnpack' : 'cpu';
     int latestEpoch = 0;
 
     bool ensureBindings() {
@@ -293,17 +341,68 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       }
     }
 
-    ({bool ok, bool reloaded, String? error}) ensureModelLoaded(
-      Map<String, dynamic> msg,
-    ) {
+    sherpa.OfflineTtsModelConfig buildModelConfig({
+      required String engineType,
+      required String resolvedModelPath,
+      required String resolvedVoicesPath,
+      required String resolvedTokensPath,
+      required String resolvedLexiconPath,
+      required String espeakDir,
+      required bool hasEspeak,
+      required int threads,
+      required String provider,
+    }) {
+      if (engineType == VoiceEngineType.sherpaKokoro.name) {
+        return sherpa.OfflineTtsModelConfig(
+          kokoro: sherpa.OfflineTtsKokoroModelConfig(
+            model: resolvedModelPath,
+            voices: resolvedVoicesPath,
+            tokens: resolvedTokensPath,
+            dataDir: hasEspeak ? espeakDir : '',
+            lexicon: resolvedLexiconPath,
+          ),
+          numThreads: threads,
+          debug: false,
+          provider: provider,
+        );
+      }
+      return sherpa.OfflineTtsModelConfig(
+        vits: sherpa.OfflineTtsVitsModelConfig(
+          model: resolvedModelPath,
+          tokens: resolvedTokensPath,
+          dataDir: hasEspeak ? espeakDir : '',
+        ),
+        numThreads: threads,
+        debug: false,
+        provider: provider,
+      );
+    }
+
+    ({bool ok, bool reloaded, String provider, String? error})
+    ensureModelLoaded(Map<String, dynamic> msg) {
       if (!ensureBindings()) {
-        return (ok: false, reloaded: false, error: 'nativeUnsupported');
+        return (
+          ok: false,
+          reloaded: false,
+          provider: activeProvider,
+          error: 'nativeUnsupported',
+        );
       }
       final engineType = msg['engineType'] as String? ?? 'sherpaKokoro';
       final modelDir = msg['modelDir'] as String? ?? '';
-      final key = '$engineType:$modelDir';
+      final useExperimentalNnapi = msg['useExperimentalNnapi'] == true;
+      final desiredProvider = resolveExecutionProvider(
+        isAndroid: Platform.isAndroid,
+        useExperimentalNnapi: useExperimentalNnapi,
+      );
+      final key = '$engineType:$modelDir:$desiredProvider';
       if (cachedTts != null && cachedModelKey == key) {
-        return (ok: true, reloaded: false, error: null);
+        return (
+          ok: true,
+          reloaded: false,
+          provider: activeProvider,
+          error: null,
+        );
       }
 
       cachedTts?.free();
@@ -313,7 +412,10 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       try {
         final espeakDir = p.join(modelDir, 'espeak-ng-data');
         final hasEspeak = Directory(espeakDir).existsSync();
-        final threads = Platform.numberOfProcessors.clamp(1, 4);
+        final threads = resolveIntraOpThreads(
+          isAndroid: Platform.isAndroid,
+          availableProcessors: Platform.numberOfProcessors,
+        );
 
         final modelFileName = msg['modelFileName'] as String? ?? 'model.onnx';
         final resolvedModelPath = _resolveExistingFile(modelDir, [
@@ -336,42 +438,58 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
             ? _resolveExistingFile(modelDir, [lexiconName, 'lexicon-us-en.txt'])
             : '';
 
-        sherpa.OfflineTtsModelConfig modelConfig;
-        if (engineType == VoiceEngineType.sherpaKokoro.name) {
-          modelConfig = sherpa.OfflineTtsModelConfig(
-            kokoro: sherpa.OfflineTtsKokoroModelConfig(
-              model: resolvedModelPath,
-              voices: resolvedVoicesPath,
-              tokens: resolvedTokensPath,
-              dataDir: hasEspeak ? espeakDir : '',
-              lexicon: resolvedLexiconPath,
-            ),
-            numThreads: threads,
-            debug: false,
-            provider: 'cpu',
-          );
-        } else {
-          modelConfig = sherpa.OfflineTtsModelConfig(
-            vits: sherpa.OfflineTtsVitsModelConfig(
-              model: resolvedModelPath,
-              tokens: resolvedTokensPath,
-              dataDir: hasEspeak ? espeakDir : '',
-            ),
-            numThreads: threads,
-            debug: false,
-            provider: 'cpu',
-          );
+        // Try desired provider (Android: XNNPACK by default or opt-in NNAPI),
+        // then cleanly fall back to CPU if the runtime lacks that provider.
+        final providersToTry = <String>[
+          desiredProvider,
+          if (desiredProvider != 'cpu') 'cpu',
+        ];
+        Object? lastErr;
+        for (final candidateProvider in providersToTry) {
+          try {
+            final modelConfig = buildModelConfig(
+              engineType: engineType,
+              resolvedModelPath: resolvedModelPath,
+              resolvedVoicesPath: resolvedVoicesPath,
+              resolvedTokensPath: resolvedTokensPath,
+              resolvedLexiconPath: resolvedLexiconPath,
+              espeakDir: espeakDir,
+              hasEspeak: hasEspeak,
+              threads: threads,
+              provider: candidateProvider,
+            );
+            cachedTts = sherpa.OfflineTts(
+              sherpa.OfflineTtsConfig(model: modelConfig, maxNumSenetences: 1),
+            );
+            cachedModelKey = key;
+            activeProvider = candidateProvider;
+            return (
+              ok: true,
+              reloaded: true,
+              provider: candidateProvider,
+              error: null,
+            );
+          } catch (e) {
+            lastErr = e;
+            cachedTts?.free();
+            cachedTts = null;
+          }
         }
-
-        cachedTts = sherpa.OfflineTts(
-          sherpa.OfflineTtsConfig(model: modelConfig, maxNumSenetences: 1),
+        return (
+          ok: false,
+          reloaded: false,
+          provider: activeProvider,
+          error: lastErr?.toString() ?? 'Failed to initialize OfflineTts',
         );
-        cachedModelKey = key;
-        return (ok: true, reloaded: true, error: null);
       } catch (e) {
         cachedTts = null;
         cachedModelKey = null;
-        return (ok: false, reloaded: false, error: e.toString());
+        return (
+          ok: false,
+          reloaded: false,
+          provider: activeProvider,
+          error: e.toString(),
+        );
       }
     }
 
@@ -412,6 +530,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
           'requestId': reqId,
           'ok': loaded.ok,
           'reloaded': loaded.reloaded,
+          'provider': loaded.provider,
           'nativeUnsupported': loaded.error == 'nativeUnsupported',
           'error': loaded.error,
         });
@@ -424,6 +543,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
           mainSendPort.send({
             'requestId': reqId,
             'ok': false,
+            'provider': loaded.provider,
             'nativeUnsupported': loaded.error == 'nativeUnsupported',
             'error': loaded.error,
           });
@@ -461,6 +581,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
             'requestId': reqId,
             'ok': true,
             'reloaded': loaded.reloaded,
+            'provider': loaded.provider,
             'sampleRate': generated.sampleRate,
             'durationMs': durationMs,
             'wavTransferable': TransferableTypedData.fromList([wav]),

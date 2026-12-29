@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:research_reader/ai_engine/smart_narration_provider.dart';
 import 'package:research_reader/audio_player/audio_cache_manager.dart';
 import 'package:research_reader/audio_player/narration_controller.dart';
 import 'package:research_reader/core/models/app_settings.dart';
@@ -21,8 +22,10 @@ import 'package:research_reader/storage/repositories/research_repository.dart';
 class _FakeNeuralBackend implements NeuralTtsBackend {
   int _loadCount = 0;
   String? _loadedKey;
+  String _provider = 'cpu';
   int cancelCalls = 0;
   final List<int> synthesizedSpeakerIds = [];
+  final List<String> synthesizedTexts = [];
   Completer<void>? synthesisGate;
 
   @override
@@ -35,11 +38,16 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
   int get modelLoadCount => _loadCount;
 
   @override
+  String get activeExecutionProvider => _provider;
+
+  @override
   Future<bool> prewarmModel({
     required VoiceProfile profile,
     required String modelDir,
+    bool useExperimentalNnapi = false,
   }) async {
-    final key = '${profile.engineType.name}:$modelDir';
+    _provider = useExperimentalNnapi ? 'nnapi' : 'cpu';
+    final key = '${profile.engineType.name}:$modelDir:$_provider';
     if (_loadedKey != key) {
       _loadedKey = key;
       _loadCount++;
@@ -54,14 +62,20 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
     required String text,
     required double speed,
     int trailingSilenceMs = 350,
+    bool useExperimentalNnapi = false,
     CancellationToken? cancelToken,
   }) async {
-    await prewarmModel(profile: profile, modelDir: modelDir);
+    await prewarmModel(
+      profile: profile,
+      modelDir: modelDir,
+      useExperimentalNnapi: useExperimentalNnapi,
+    );
     if (synthesisGate != null) {
       await synthesisGate!.future;
     }
     if (cancelToken?.isCancelled == true) return null;
     synthesizedSpeakerIds.add(profile.speakerId);
+    synthesizedTexts.add(text);
     final samples = Float32List.fromList([0.0, 0.25, -0.25, 0.0]);
     return SynthesizedAudioResult(
       wavBytes: WavEncoder.encodePcm16(samples: samples, sampleRate: 24000),
@@ -77,6 +91,16 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
 
   @override
   Future<void> dispose() async {}
+}
+
+class _ReadyAiProvider extends DeterministicSanitizerProvider {
+  const _ReadyAiProvider();
+
+  @override
+  String get providerName => 'Mock Ready AI';
+
+  @override
+  Future<bool> isReady() async => true;
 }
 
 void main() {
@@ -114,6 +138,7 @@ void main() {
       audioCache: cacheManager,
       voiceModelManager: voiceManager,
       neuralBackend: fakeBackend,
+      smartNarrationProviderOverride: const _ReadyAiProvider(),
       enablePlatformAudio: false,
     );
   });
@@ -124,6 +149,38 @@ void main() {
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
     }
+  });
+
+  test('Android XNNPACK default execution provider and performance-core thread tuning', () {
+    expect(
+      TtsWorkerIsolate.resolveExecutionProvider(
+        isAndroid: true,
+        useExperimentalNnapi: false,
+      ),
+      'xnnpack',
+    );
+    expect(
+      TtsWorkerIsolate.resolveExecutionProvider(
+        isAndroid: true,
+        useExperimentalNnapi: true,
+      ),
+      'nnapi',
+    );
+    expect(
+      TtsWorkerIsolate.resolveExecutionProvider(
+        isAndroid: false,
+        useExperimentalNnapi: true,
+      ),
+      'cpu',
+    );
+    // 8-core Tensor/Snapdragon phone -> 4 performance threads (no efficiency-core thrashing)
+    expect(
+      TtsWorkerIsolate.resolveIntraOpThreads(
+        isAndroid: true,
+        availableProcessors: 8,
+      ),
+      4,
+    );
   });
 
   test(
@@ -170,7 +227,12 @@ void main() {
     },
   );
 
-  test('non-blocking voice switching cancels in-flight queue, reuses singleton Kokoro model without reload, and resumes current sentence', () async {
+  test('streaming Page-1 instant first audio, 3-chunk ring-buffer prefetch (N+1..N+3), AI Ready warmup, and zero-reload voice switching', () async {
+    await controller.warmupPlatformAi();
+    expect(controller.isAiReady, isTrue);
+    expect(controller.status, PlaybackStatus.aiReady);
+    expect(controller.statusLabel, 'AI Ready');
+
     final paper = Paper(
       id: 'p_switch',
       title: 'Astrophysics Survey',
@@ -181,7 +243,8 @@ void main() {
     );
     await repo.upsertPaper(paper);
 
-    final doc = ParsedDocument(
+    // Page-1-only quick document (Chunk 0 + Chunk 1 ready immediately on import)
+    final pageOneDoc = ParsedDocument(
       paperId: paper.id,
       detectedTitle: paper.title,
       detectedAuthors: const ['Utsav Siwakoti', 'Carl Sagan'],
@@ -192,14 +255,6 @@ void main() {
           level: 1,
           startBlockIndex: 1,
           endBlockIndex: 2,
-          pageNumber: 1,
-        ),
-        DocumentSection(
-          id: 's2',
-          title: '2. Discussion',
-          level: 1,
-          startBlockIndex: 3,
-          endBlockIndex: 4,
           pageNumber: 1,
         ),
       ],
@@ -250,7 +305,36 @@ void main() {
             bottom: 0.36,
           ),
         ),
-        DocumentBlock(
+      ],
+      parsedAt: DateTime.now(),
+    );
+
+    // Full multi-page document that arrives shortly after background parse finishes
+    final fullDoc = ParsedDocument(
+      paperId: paper.id,
+      detectedTitle: paper.title,
+      detectedAuthors: const ['Utsav Siwakoti', 'Carl Sagan'],
+      sections: const [
+        DocumentSection(
+          id: 's1',
+          title: '1. Introduction',
+          level: 1,
+          startBlockIndex: 1,
+          endBlockIndex: 2,
+          pageNumber: 1,
+        ),
+        DocumentSection(
+          id: 's2',
+          title: '2. Discussion',
+          level: 1,
+          startBlockIndex: 3,
+          endBlockIndex: 4,
+          pageNumber: 1,
+        ),
+      ],
+      blocks: [
+        ...pageOneDoc.blocks,
+        const DocumentBlock(
           id: 'b3',
           index: 3,
           type: DocumentBlockType.sectionHeading,
@@ -266,7 +350,7 @@ void main() {
             bottom: 0.24,
           ),
         ),
-        DocumentBlock(
+        const DocumentBlock(
           id: 'b4',
           index: 4,
           type: DocumentBlockType.bodyParagraph,
@@ -291,16 +375,30 @@ void main() {
     await controller.prewarmActiveVoice();
     expect(fakeBackend.modelLoadCount, 1);
 
-    // Status transitions check
-    controller.setLoadingPdfState(true);
-    expect(controller.status, PlaybackStatus.loadingPdf);
-    expect(controller.statusLabel, 'Loading PDF');
-    controller.setLoadingPdfState(false);
-    expect(controller.status, PlaybackStatus.idle);
-
-    await controller.loadPaper(paper: paper, document: doc, autoPlay: true);
+    // Instant First Audio from Page 1!
+    await controller.startStreamingFromPageOne(
+      quickPaper: paper,
+      pageOneDocument: pageOneDoc,
+      autoPlay: true,
+    );
     expect(controller.isPlaying, isTrue);
+    expect(
+      controller.currentSegment?.displayText,
+      'Astrophysics Survey. By Utsav Siwakoti et al.',
+    );
     expect(fakeBackend.synthesizedSpeakerIds, contains(3)); // af_heart
+
+    // Seamless upgrade when background full-PDF parse finishes (no interruption!)
+    controller.upgradeToFullDocumentSeamless(
+      fullPaper: paper,
+      fullDocument: fullDoc,
+    );
+    expect(controller.isPlaying, isTrue);
+    expect(controller.queue.length, 5);
+
+    // Wait briefly for background prefetch ring buffer (N+1, N+2, N+3)
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(controller.prefetchedSegmentIndices, containsAll([1, 2, 3]));
 
     // Advance to body sentence
     await controller.nextParagraph();
@@ -311,7 +409,7 @@ void main() {
     final cancelsBefore = fakeBackend.cancelCalls;
     await controller.setVoice('kokoro-am-michael');
 
-    // 1. Cancelled active work immediately
+    // 1. Cancelled active work immediately & flushed stale ring buffer
     expect(fakeBackend.cancelCalls, greaterThan(cancelsBefore));
     // 2. Singleton model NOT reloaded (still 1 load total!)
     expect(fakeBackend.modelLoadCount, 1);
@@ -341,7 +439,7 @@ void main() {
     );
     await restoredController.loadPaper(
       paper: paper,
-      document: doc,
+      document: fullDoc,
       mode: ReadingMode.continueReading,
     );
     expect(restoredController.currentSegment?.sectionId, 's2');

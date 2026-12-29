@@ -1,42 +1,44 @@
-/// Conservative, grammar-preserving bibliographic citation filter.
+/// Always-on deterministic bibliographic citation & noise stripper.
 ///
-/// Removes numeric citation markers (`[12]`, `[12, 15, 18]`, `[1-4]`, `[3–7, 9]`)
-/// and parenthetical author-year citations (`(Smith et al., 2021)`,
-/// `(Vaswani et al., 2017; Brown et al., 2020)`) while carefully preserving:
+/// Strips:
+/// - Bracketed numeric citations (`[1]`, `[2, 4]`, `[3–7]`, `[1-4, 9]`)
+/// - Unicode superscript citation markers (`accuracy¹²`, `studies¹,²`, `model³⁻⁵`)
+/// - Parenthetical author-year citations (`(Smith et al., 2020)`,
+///   `(Jones & Lee, 2019; Patel, 2021)`)
+/// - Inline year-only citations after author names (`Vaswani et al. (2017)`)
+/// - Parenthetical figure/table pointers (`(see Fig. 2)`)
+///
+/// Preserves:
 /// - Scientific notation, intervals (`[0, 1]`), chemical formulas (`[Na+]`),
-///   units (`[m/s]`, `(Hz)`), statistical values (`(p < 0.001)`, `(n = 128)`).
-/// - Meaningful in-sentence author names (`Vaswani et al. demonstrated...`).
+///   units (`[m/s]`, `(Hz)`), statistical expressions (`(p < 0.001, n = 128)`),
+///   and meaningful inline author names.
 class CitationFilter {
   const CitationFilter();
 
-  // Numeric bracket citations: [12], [1, 2, 5], [1-4], [1–4, 7-9], [Ref. 3]
-  // Note: deliberately avoids decimals like [0.5, 1.0] or unit brackets like [m/s].
   static final RegExp _numericBracketCitation = RegExp(
     r'\s*\[\s*(?:(?:ref\.?|refs\.?|see\s+)?\d{1,4}(?:\s*[-–—]\s*\d{1,4})?(?:\s*,\s*\d{1,4}(?:\s*[-–—]\s*\d{1,4})?)*)\s*\]',
     caseSensitive: false,
   );
 
-  // Guard against mathematical intervals like [0, 1] or [0, 100] when preceded by
-  // interval-related words ("in", "range", "interval", "between", "from", "∈").
+  // Unicode superscript citations directly following a word or punctuation:
+  // e.g. "accuracy¹²." or "studies¹,²⁻⁴"
+  static final RegExp _unicodeSuperscriptCitation = RegExp(
+    r'(?<=[A-Za-z.,;:!?])(?:[¹²³⁴⁵⁶⁷⁸⁹⁰]+(?:[,–—\-][¹²³⁴⁵⁶⁷⁸⁹⁰]+)*)',
+  );
+
   static final RegExp _intervalContextBefore = RegExp(
     r'(?:in|range|interval|between|from|∈|within|domain)\s*$',
     caseSensitive: false,
   );
 
-  // Parenthetical author-year citations:
-  // (Smith, 2020), (Smith et al., 2021), (Smith & Jones, 2019; Lee et al., 2022),
-  // (e.g., Doe et al., 2020a, 2020b)
   static final RegExp _authorYearParenCitation = RegExp(
     r'\s*\(\s*(?:(?:see|cf\.|e\.g\.,?|i\.e\.,?|adapted\s+from)\s+)?[A-Z][A-Za-z\-\x27]+(?:\s+(?:et\s+al\.?|(?:&|and)\s+[A-Z][A-Za-z\-\x27]+))?,?\s*(?:19|20)\d{2}[a-z]?(?:\s*,\s*(?:19|20)\d{2}[a-z]?)*(?:\s*;\s*[A-Z][A-Za-z\-\x27]+(?:\s+(?:et\s+al\.?|(?:&|and)\s+[A-Z][A-Za-z\-\x27]+))?,?\s*(?:19|20)\d{2}[a-z]?)*\s*\)',
   );
 
-  // Year-only parenthetical directly after a capitalized author reference:
-  // "Vaswani et al. (2017) proposed" -> "Vaswani et al. proposed"
   static final RegExp _yearAfterAuthorRegex = RegExp(
     r'(\b[A-Z][A-Za-z\-]+(?:\s+(?:et\s+al\.?|(?:&|and)\s+[A-Z][A-Za-z\-]+)))\s*\(\s*(?:19|20)\d{2}[a-z]?\s*\)',
   );
 
-  // Parenthetical figure/table cross-reference interruptions like (see Fig. 2) or (Table 1)
   static final RegExp _inlineCrossRefParen = RegExp(
     r'\s*\(\s*(?:see\s+)?(?:Fig(?:ure)?\.?|Table|Tab\.?|Eq(?:uation)?\.?)\s*\d+[A-Za-z]?(?:\s*[-–,]\s*\d+[A-Za-z]?)*\s*\)',
     caseSensitive: false,
@@ -46,11 +48,16 @@ class CitationFilter {
     if (input.trim().isEmpty) return input;
     var text = input;
 
-    // 1. Remove numeric bracket citations unless preceded by math interval context
+    // 1. Rejoin any stray hyphenated line breaks left in raw extracted prose
+    text = text.replaceAllMapped(
+      RegExp(r'([A-Za-z]{2,})-\s*\n\s*([a-z]{2,})'),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
+
+    // 2. Remove numeric bracket citations unless preceded by math interval context
     text = text.replaceAllMapped(_numericBracketCitation, (match) {
       final before = text.substring(0, match.start);
       final raw = match.group(0) ?? '';
-      // If it looks like a 2-element interval [0, 1] after "in"/"range"/"interval", preserve it
       if (RegExp(r'\[\s*0\s*,\s*1\s*\]').hasMatch(raw) &&
           _intervalContextBefore.hasMatch(before)) {
         return raw;
@@ -61,19 +68,36 @@ class CitationFilter {
       return '';
     });
 
-    // 2. Remove trailing year-only citation after inline author name while keeping author name
+    // 3. Strip Unicode superscript citation markers (preserving squared/cubed on variables like m²/cm³)
+    text = text.replaceAllMapped(_unicodeSuperscriptCitation, (match) {
+      final raw = match.group(0) ?? '';
+      final beforeChar = match.start > 0 ? text[match.start - 1] : '';
+      // Keep simple squared/cubed units like "m²", "cm³", "x²"
+      if ((raw == '²' || raw == '³') &&
+          RegExp(r'[A-Za-z]').hasMatch(beforeChar)) {
+        final precedingWord = RegExp(r'([A-Za-z]+)$')
+            .firstMatch(text.substring(0, match.start))
+            ?.group(1);
+        if (precedingWord != null && precedingWord.length <= 2) {
+          return raw;
+        }
+      }
+      return '';
+    });
+
+    // 4. Remove trailing year-only citation after inline author name
     text = text.replaceAllMapped(
       _yearAfterAuthorRegex,
       (m) => m.group(1) ?? '',
     );
 
-    // 3. Remove full parenthetical author-year citations
+    // 5. Remove full parenthetical author-year citations
     text = text.replaceAll(_authorYearParenCitation, '');
 
-    // 4. Remove parenthetical figure/table pointers like "(Fig. 3)" that break spoken flow
+    // 6. Remove parenthetical figure/table pointers like "(see Fig. 3)"
     text = text.replaceAll(_inlineCrossRefParen, '');
 
-    // 5. Repair spacing and punctuation cleanly
+    // 7. Repair spacing and punctuation cleanly
     text = text
         .replaceAll(RegExp(r'\s+([,.;:!?])'), r'$1')
         .replaceAll(RegExp(r'([(\[])\s+'), r'$1')

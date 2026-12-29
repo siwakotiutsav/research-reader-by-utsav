@@ -1,0 +1,339 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/models/app_settings.dart';
+import '../core/utils/cancellation_token.dart';
+import 'android_mlkit_genai_service.dart';
+import 'ollama_service.dart';
+
+class SmartNarrationOutput {
+  const SmartNarrationOutput({
+    required this.text,
+    required this.providerUsed,
+    required this.wasAiEnhanced,
+  });
+
+  final String text;
+  final String providerUsed;
+  final bool wasAiEnhanced;
+}
+
+/// Unified per-chunk Smart Narration provider interface.
+/// Processes ONE logical paragraph or figure/table caption at a time (never the
+/// entire PDF), preserving numbers and claims while guaranteeing instant fallback
+/// to the always-on deterministic sanitizer if any AI provider is unavailable/busy.
+abstract class SmartNarrationProvider {
+  String get providerName;
+
+  Future<bool> isReady();
+
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  });
+
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  });
+}
+
+/// Always-on, zero-cost deterministic fallback provider.
+class DeterministicSanitizerProvider implements SmartNarrationProvider {
+  const DeterministicSanitizerProvider();
+
+  @override
+  String get providerName => 'Deterministic Sanitizer';
+
+  @override
+  Future<bool> isReady() async => true;
+
+  @override
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  }) async {
+    return SmartNarrationOutput(
+      text: sanitizedChunk,
+      providerUsed: providerName,
+      wasAiEnhanced: false,
+    );
+  }
+
+  @override
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  }) async {
+    return SmartNarrationOutput(
+      text: sanitizedCaption,
+      providerUsed: providerName,
+      wasAiEnhanced: false,
+    );
+  }
+}
+
+/// Local or LAN Ollama Smart Narration provider (qwen3:8b / qwen3:4b).
+class OllamaSmartNarrationProvider implements SmartNarrationProvider {
+  OllamaSmartNarrationProvider({
+    required this.ollamaService,
+    required this.baseUrl,
+    required this.model,
+  });
+
+  final OllamaAiService ollamaService;
+  final String baseUrl;
+  final String model;
+
+  @override
+  String get providerName => 'Ollama ($model)';
+
+  @override
+  Future<bool> isReady() async {
+    final status = await ollamaService.detectLocalOllama(baseUrl: baseUrl);
+    return status.isAvailable && status.installedModels.isNotEmpty;
+  }
+
+  @override
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  }) async {
+    final refined = await ollamaService.refineProseForSpeech(
+      rawProse: sanitizedChunk,
+      model: model,
+      baseUrl: baseUrl,
+      cancelToken: cancelToken,
+    );
+    if (refined != null && refined.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: refined,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedChunk,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+
+  @override
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  }) async {
+    final summary = await ollamaService.summarizeFigureOrTable(
+      isTable: isTable,
+      caption: sanitizedCaption,
+      surroundingContext: surroundingContext,
+      model: model,
+      baseUrl: baseUrl,
+      cancelToken: cancelToken,
+    );
+    if (summary != null && summary.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: summary,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedCaption,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+}
+
+/// Android on-device Google ML Kit GenAI provider (AICore / Gemini Nano).
+/// Keeps every prompt short (well under 1,024 tokens) and never blocks on
+/// BUSY or UNAVAILABLE errors.
+class AndroidMlKitSmartNarrationProvider implements SmartNarrationProvider {
+  AndroidMlKitSmartNarrationProvider(this.mlKitService);
+
+  final AndroidMlKitGenAiService mlKitService;
+
+  @override
+  String get providerName => 'Android AICore (Gemini Nano)';
+
+  @override
+  Future<bool> isReady() async {
+    final status = await mlKitService.checkStatus();
+    return status.isReady;
+  }
+
+  @override
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  }) async {
+    final rewritten = await mlKitService.rewriteChunk(
+      sanitizedChunk,
+      cancelToken: cancelToken,
+    );
+    if (rewritten != null && rewritten.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: rewritten,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedChunk,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+
+  @override
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  }) async {
+    final kind = isTable ? 'Table' : 'Figure';
+    final briefContext = surroundingContext.length > 600
+        ? surroundingContext.substring(0, 600)
+        : surroundingContext;
+    final input = '$kind caption: $sanitizedCaption. Context: $briefContext';
+    final summary = await mlKitService.summarizeChunk(
+      input,
+      cancelToken: cancelToken,
+    );
+    if (summary != null && summary.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: summary,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedCaption,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+}
+
+/// Platform-aware cascading SmartNarrationProvider enforcing exact priority:
+/// - Desktop: Ollama (`qwen3:8b` / `qwen3:4b`) -> Deterministic Sanitizer
+/// - Android: ML Kit GenAI (AICore / Gemini Nano) -> Optional LAN Ollama -> Deterministic Sanitizer
+class CascadingSmartNarrationProvider implements SmartNarrationProvider {
+  CascadingSmartNarrationProvider({
+    required this.providers,
+    this.fallback = const DeterministicSanitizerProvider(),
+  });
+
+  final List<SmartNarrationProvider> providers;
+  final DeterministicSanitizerProvider fallback;
+
+  factory CascadingSmartNarrationProvider.forPlatform({
+    required NarrationSettings settings,
+    required OllamaAiService ollamaService,
+    required AndroidMlKitGenAiService mlKitService,
+    bool? isAndroidOverride,
+  }) {
+    if (!settings.enableAiSmartReading) {
+      return CascadingSmartNarrationProvider(providers: const []);
+    }
+
+    final isAndroid = isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+    final chain = <SmartNarrationProvider>[];
+
+    if (isAndroid) {
+      chain.add(AndroidMlKitSmartNarrationProvider(mlKitService));
+      if (settings.androidLanOllamaUrl.trim().isNotEmpty) {
+        chain.add(
+          OllamaSmartNarrationProvider(
+            ollamaService: ollamaService,
+            baseUrl: settings.androidLanOllamaUrl.trim(),
+            model: settings.ollamaModel,
+          ),
+        );
+      }
+    } else {
+      chain.add(
+        OllamaSmartNarrationProvider(
+          ollamaService: ollamaService,
+          baseUrl: settings.ollamaBaseUrl,
+          model: settings.ollamaModel,
+        ),
+      );
+    }
+
+    return CascadingSmartNarrationProvider(providers: chain);
+  }
+
+  @override
+  String get providerName => providers.isEmpty
+      ? fallback.providerName
+      : providers.map((p) => p.providerName).join(' -> ');
+
+  @override
+  Future<bool> isReady() async {
+    for (final provider in providers) {
+      try {
+        if (await provider.isReady()) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  @override
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  }) async {
+    for (final provider in providers) {
+      if (cancelToken?.isCancelled == true) break;
+      try {
+        final out = await provider.narrateProseChunk(
+          sanitizedChunk: sanitizedChunk,
+          cancelToken: cancelToken,
+        );
+        if (out.wasAiEnhanced) return out;
+      } catch (_) {}
+    }
+    return fallback.narrateProseChunk(
+      sanitizedChunk: sanitizedChunk,
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  }) async {
+    for (final provider in providers) {
+      if (cancelToken?.isCancelled == true) break;
+      try {
+        final out = await provider.summarizeFigureOrTable(
+          isTable: isTable,
+          sanitizedCaption: sanitizedCaption,
+          surroundingContext: surroundingContext,
+          cancelToken: cancelToken,
+        );
+        if (out.wasAiEnhanced) return out;
+      } catch (_) {}
+    }
+    return fallback.summarizeFigureOrTable(
+      isTable: isTable,
+      sanitizedCaption: sanitizedCaption,
+      surroundingContext: surroundingContext,
+      cancelToken: cancelToken,
+    );
+  }
+}

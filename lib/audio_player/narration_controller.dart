@@ -6,7 +6,9 @@ import 'package:audio_session/audio_session.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 
+import '../ai_engine/android_mlkit_genai_service.dart';
 import '../ai_engine/ollama_service.dart';
+import '../ai_engine/smart_narration_provider.dart';
 import '../core/models/annotation_model.dart';
 import '../core/models/app_settings.dart';
 import '../core/models/paper.dart';
@@ -27,6 +29,7 @@ enum PlaybackStatus {
   synthesizing,
   playing,
   paused,
+  aiReady,
   completed,
   error,
 }
@@ -39,6 +42,7 @@ extension PlaybackStatusLabel on PlaybackStatus {
     PlaybackStatus.synthesizing => 'Synthesizing',
     PlaybackStatus.playing => 'Playing',
     PlaybackStatus.paused => 'Paused',
+    PlaybackStatus.aiReady => 'AI Ready',
     PlaybackStatus.completed => 'Completed',
     PlaybackStatus.error => 'Error',
   };
@@ -131,10 +135,14 @@ class NarrationController extends ChangeNotifier {
     NeuralTtsBackend? neuralBackend,
     NativeOfflineTtsEngine? nativeEngine,
     OllamaAiService? ollamaService,
+    AndroidMlKitGenAiService? mlKitGenAiService,
+    SmartNarrationProvider? smartNarrationProviderOverride,
     this.enablePlatformAudio = true,
   }) : _neuralBackend = neuralBackend ?? TtsWorkerIsolate.instance,
        _nativeEngine = nativeEngine ?? NativeOfflineTtsEngine(),
-       _ollamaService = ollamaService ?? OllamaAiService() {
+       _ollamaService = ollamaService ?? OllamaAiService(),
+       _mlKitGenAiService = mlKitGenAiService ?? AndroidMlKitGenAiService(),
+       _smartNarrationProvider = smartNarrationProviderOverride {
     if (enablePlatformAudio) {
       _initAudioSubsystem();
     }
@@ -147,7 +155,13 @@ class NarrationController extends ChangeNotifier {
   final NeuralTtsBackend _neuralBackend;
   final NativeOfflineTtsEngine _nativeEngine;
   final OllamaAiService _ollamaService;
+  final AndroidMlKitGenAiService _mlKitGenAiService;
+  final SmartNarrationProvider? _smartNarrationProvider;
   final bool enablePlatformAudio;
+
+  /// Ring buffer holding prefetched WAV files for upcoming chunks N+1, N+2, N+3.
+  static const int prefetchWindowSize = 3;
+  final Map<int, File> _prefetchRingBuffer = <int, File>{};
 
   AudioPlayer? _audioPlayer;
   ResearchAudioHandler? _mediaHandler;
@@ -173,6 +187,8 @@ class NarrationController extends ChangeNotifier {
   DateTime? _sleepTimerEndsAt;
   String? _statusMessage;
   bool _usingNativeEngine = true;
+  bool _isAiReady = false;
+  String _activeAiProviderName = 'Deterministic Sanitizer';
 
   Paper? get activePaper => _activePaper;
   ParsedDocument? get activeDocument => _activeDocument;
@@ -189,8 +205,21 @@ class NarrationController extends ChangeNotifier {
   bool get isPlaying => _status == PlaybackStatus.playing;
   bool get isPaused => _status == PlaybackStatus.paused;
   bool get isSynthesizing => _status == PlaybackStatus.synthesizing;
+  bool get isAiReady => _isAiReady;
+  String get activeAiProviderName => _activeAiProviderName;
   bool get hasActivePaper => _activePaper != null && _queue.isNotEmpty;
   int get neuralModelLoadCount => _neuralBackend.modelLoadCount;
+  String get activeExecutionProvider => _neuralBackend.activeExecutionProvider;
+  Set<int> get prefetchedSegmentIndices =>
+      Set<int>.unmodifiable(_prefetchRingBuffer.keys);
+
+  SmartNarrationProvider get _activeSmartNarrationProvider =>
+      _smartNarrationProvider ??
+      CascadingSmartNarrationProvider.forPlatform(
+        settings: _settings,
+        ollamaService: _ollamaService,
+        mlKitService: _mlKitGenAiService,
+      );
 
   NarrationSegment? get currentSegment =>
       (_currentIndex >= 0 && _currentIndex < _queue.length)
@@ -239,9 +268,48 @@ class NarrationController extends ChangeNotifier {
         voice,
       );
       if (modelDir != null) {
-        await _neuralBackend.prewarmModel(profile: voice, modelDir: modelDir);
+        await _neuralBackend.prewarmModel(
+          profile: voice,
+          modelDir: modelDir,
+          useExperimentalNnapi: _settings.androidExperimentalNnapi,
+        );
       }
     } catch (_) {}
+  }
+
+  /// Warms up the platform-specific on-device AI engine in the background at
+  /// app launch:
+  /// - Android: checks & warms up Google ML Kit GenAI (AICore / Gemini Nano)
+  /// - Desktop: probes Ollama at `localhost:11434` (`qwen3:8b` / `qwen3:4b`)
+  Future<void> warmupPlatformAi() async {
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final status = await _mlKitGenAiService.checkStatus();
+        if (status.isReady) {
+          await _mlKitGenAiService.warmup();
+          _isAiReady = true;
+          _activeAiProviderName = 'Android AICore (Gemini Nano)';
+          if (_status == PlaybackStatus.idle) {
+            _status = PlaybackStatus.aiReady;
+          }
+          notifyListeners();
+          return;
+        }
+      }
+      final provider = _activeSmartNarrationProvider;
+      final ready = await provider.isReady();
+      _isAiReady = ready;
+      _activeAiProviderName = ready
+          ? provider.providerName
+          : 'Deterministic Sanitizer';
+      if (ready && _status == PlaybackStatus.idle) {
+        _status = PlaybackStatus.aiReady;
+      }
+      notifyListeners();
+    } catch (_) {
+      _isAiReady = false;
+      _activeAiProviderName = 'Deterministic Sanitizer';
+    }
   }
 
   void _cancelActiveWorkAndFlush() {
@@ -251,6 +319,7 @@ class NarrationController extends ChangeNotifier {
     _activeCancelToken = null;
     _prefetchCancelToken?.cancel();
     _prefetchCancelToken = null;
+    _prefetchRingBuffer.clear();
     _neuralBackend.cancelPending();
   }
 
@@ -316,6 +385,8 @@ class NarrationController extends ChangeNotifier {
         newSettings.researchPaperMode != _settings.researchPaperMode ||
         newSettings.skipCitations != _settings.skipCitations ||
         newSettings.skipReferencesSection != _settings.skipReferencesSection ||
+        newSettings.skipTrailingBoilerplateSections !=
+            _settings.skipTrailingBoilerplateSections ||
         newSettings.skipFigureCaptions != _settings.skipFigureCaptions ||
         newSettings.skipTables != _settings.skipTables ||
         newSettings.skipFootnotes != _settings.skipFootnotes ||
@@ -395,6 +466,77 @@ class NarrationController extends ChangeNotifier {
 
     if (autoPlay && _queue.isNotEmpty) {
       await playCurrentSegment();
+    }
+  }
+
+  /// Instant First Audio on Import:
+  /// Loads ONLY Page 1 (`Chunk 0: Title. By First Author et al.` and `Chunk 1:
+  /// Abstract / Introduction`) and starts synthesizing immediately while the
+  /// rest of the PDF finishes parsing in the background.
+  Future<void> startStreamingFromPageOne({
+    required Paper quickPaper,
+    required ParsedDocument pageOneDocument,
+    bool autoPlay = true,
+  }) async {
+    await stop(persist: false);
+    _activePaper = quickPaper;
+    _activeDocument = pageOneDocument;
+    _readingMode = ReadingMode.fullPaper;
+    _queue = pipeline.buildQueue(
+      document: pageOneDocument,
+      settings: _settings,
+      mode: ReadingMode.fullPaper,
+    );
+    _currentIndex = 0;
+    _status = PlaybackStatus.idle;
+    _statusMessage = null;
+    notifyListeners();
+
+    if (autoPlay && _queue.isNotEmpty) {
+      await playCurrentSegment();
+    }
+  }
+
+  /// Seamlessly appends the full multi-page narration queue once background PDF
+  /// parsing completes, without interrupting active Chunk 0 / Chunk 1 playback.
+  void upgradeToFullDocumentSeamless({
+    required Paper fullPaper,
+    required ParsedDocument fullDocument,
+  }) {
+    if (_activePaper?.id != fullPaper.id) return;
+    _activePaper = fullPaper;
+    _activeDocument = fullDocument;
+
+    final fullQueue = pipeline.buildQueue(
+      document: fullDocument,
+      settings: _settings,
+      mode: _readingMode == ReadingMode.continueReading
+          ? ReadingMode.fullPaper
+          : _readingMode,
+    );
+    if (fullQueue.isEmpty) return;
+
+    // Keep the currently speaking index aligned without restarting audio
+    final clampedIndex = _currentIndex.clamp(0, fullQueue.length - 1);
+    _queue = fullQueue;
+    _currentIndex = clampedIndex;
+    notifyListeners();
+
+    // Immediately warm up ring buffer slots N+1, N+2, N+3 for the expanded queue
+    if (isPlaying && !_usingNativeEngine) {
+      final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
+      unawaited(() async {
+        final modelDir = await voiceModelManager.getInstalledModelDirectory(
+          voice,
+        );
+        if (modelDir != null) {
+          _schedulePrefetch(
+            voice: voice,
+            modelDir: modelDir,
+            sessionToken: _playbackSessionToken,
+          );
+        }
+      }());
     }
   }
 
@@ -500,15 +642,13 @@ class NarrationController extends ChangeNotifier {
       await _persistProgress();
       if (token != _playbackSessionToken || cancelToken.isCancelled) return;
 
-      // Stage B optional Ollama AI summary enrichment for figures/tables
+      // Stage B platform-aware per-chunk Smart Narration
       var segment = _queue[_currentIndex];
-      if (_settings.enableAiSmartReading &&
-          segment.isFigureOrTableHighlight &&
-          !segment.isAiSummarized) {
-        final enriched = await pipeline.enrichSegmentWithLocalAi(
+      if (_settings.enableAiSmartReading && !segment.isAiSummarized) {
+        final enriched = await pipeline.enrichSegmentWithProvider(
           segment: segment,
           settings: _settings,
-          ollamaService: _ollamaService,
+          provider: _activeSmartNarrationProvider,
           cancelToken: cancelToken,
         );
         if (token != _playbackSessionToken || cancelToken.isCancelled) return;
@@ -530,7 +670,12 @@ class NarrationController extends ChangeNotifier {
         if (token != _playbackSessionToken || cancelToken.isCancelled) return;
 
         if (modelDir != null && _neuralBackend.isNativeSupported) {
-          final wavFile = await _synthesizeOrGetCached(
+          // Check in-memory ring buffer first for 0ms handoff
+          File? wavFile = _prefetchRingBuffer.remove(_currentIndex);
+          if (wavFile != null && !await wavFile.exists()) {
+            wavFile = null;
+          }
+          wavFile ??= await _synthesizeOrGetCached(
             segment: segment,
             voice: voice,
             modelDir: modelDir,
@@ -612,6 +757,7 @@ class NarrationController extends ChangeNotifier {
       text: segment.spokenText,
       speed: _settings.playbackSpeed,
       trailingSilenceMs: segment.pauseAfterMs,
+      useExperimentalNnapi: _settings.androidExperimentalNnapi,
       cancelToken: cancelToken,
     );
     if (result == null || cancelToken?.isCancelled == true) return null;
@@ -627,6 +773,8 @@ class NarrationController extends ChangeNotifier {
     );
   }
 
+  /// Producer-consumer ring buffer prefetching chunks N+1, N+2, and N+3
+  /// strictly off the UI thread so playback transitions have zero lag.
   void _schedulePrefetch({
     required VoiceProfile voice,
     required String modelDir,
@@ -636,22 +784,52 @@ class NarrationController extends ChangeNotifier {
     final token = CancellationToken();
     _prefetchCancelToken = token;
 
+    // Evict stale slots outside [N+1 .. N+prefetchWindowSize]
+    final minKeep = _currentIndex + 1;
+    final maxKeep = _currentIndex + prefetchWindowSize;
+    _prefetchRingBuffer.removeWhere((idx, _) => idx < minKeep || idx > maxKeep);
+
     unawaited(() async {
       final start = _currentIndex + 1;
-      final end = (_currentIndex + 2).clamp(0, _queue.length - 1);
+      final end = (_currentIndex + prefetchWindowSize).clamp(
+        0,
+        _queue.length - 1,
+      );
       for (var i = start; i <= end; i++) {
         if (token.isCancelled ||
             sessionToken != _playbackSessionToken ||
             i >= _queue.length) {
           break;
         }
+        if (_prefetchRingBuffer.containsKey(i)) continue;
         try {
-          await _synthesizeOrGetCached(
-            segment: _queue[i],
+          var seg = _queue[i];
+          if (_settings.enableAiSmartReading && !seg.isAiSummarized) {
+            final enriched = await pipeline.enrichSegmentWithProvider(
+              segment: seg,
+              settings: _settings,
+              provider: _activeSmartNarrationProvider,
+              cancelToken: token,
+            );
+            if (token.isCancelled || sessionToken != _playbackSessionToken) {
+              break;
+            }
+            if (enriched.isAiSummarized && i < _queue.length) {
+              _queue = List<NarrationSegment>.from(_queue)..[i] = enriched;
+              seg = enriched;
+            }
+          }
+          final wav = await _synthesizeOrGetCached(
+            segment: seg,
             voice: voice,
             modelDir: modelDir,
             cancelToken: token,
           );
+          if (wav != null &&
+              !token.isCancelled &&
+              sessionToken == _playbackSessionToken) {
+            _prefetchRingBuffer[i] = wav;
+          }
         } catch (_) {
           break;
         }
@@ -700,6 +878,7 @@ class NarrationController extends ChangeNotifier {
       return;
     }
     if (_status == PlaybackStatus.idle ||
+        _status == PlaybackStatus.aiReady ||
         _status == PlaybackStatus.completed ||
         _status == PlaybackStatus.error) {
       if (_status == PlaybackStatus.completed) {

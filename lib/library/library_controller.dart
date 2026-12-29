@@ -339,6 +339,7 @@ class LibraryController extends ChangeNotifier {
   Future<List<ImportFileOutcome>> importPdfPaths(
     List<String> paths, {
     bool allowDuplicates = false,
+    void Function(Paper quickPaper, ParsedDocument pageOneDoc)? onPageOneReady,
   }) async {
     final targetCol = _filterType == LibraryFilterType.collection
         ? _activeCollectionId
@@ -347,6 +348,7 @@ class LibraryController extends ChangeNotifier {
       paths,
       targetCollectionId: targetCol,
       allowDuplicates: allowDuplicates,
+      onPageOneReady: onPageOneReady,
       onProgress: (p) {
         _activeImportProgress = p;
         notifyListeners();

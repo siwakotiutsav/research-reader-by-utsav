@@ -1,6 +1,6 @@
 ; Inno Setup Script for Research Reader by Utsav (Windows x64)
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "1.0.0"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\..\build\windows\x64\runner\Release"

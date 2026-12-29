@@ -11,25 +11,33 @@ class OllamaStatus {
     required this.isAvailable,
     this.installedModels = const [],
     this.recommendedInstalledModel,
+    this.hasRecommendedQwen3 = false,
     this.error,
   });
 
   final bool isAvailable;
   final List<String> installedModels;
   final String? recommendedInstalledModel;
+  final bool hasRecommendedQwen3;
   final String? error;
 }
 
-/// Optional Stage B Free Local AI engine backed by local Ollama
-/// (`http://127.0.0.1:11434`). Uses zero paid APIs, never sends data off-device,
-/// supports cooperative cancellation tokens, and always degrades cleanly to
-/// Stage A deterministic reading when Ollama is unavailable.
+class OllamaPullProgress {
+  const OllamaPullProgress({required this.fraction, required this.status});
+
+  final double fraction;
+  final String status;
+}
+
+/// Local / LAN Ollama Smart Narration client (zero paid APIs).
+/// Prioritizes `qwen3:8b` (~5.2 GB) and `qwen3:4b` (~2.5 GB), supports
+/// streaming model pulls (`POST /api/pull`), per-chunk narration rewriting,
+/// figure/table summarization, and cooperative cancellation.
 class OllamaAiService {
   OllamaAiService({http.Client? httpClient}) : _injectedClient = httpClient;
 
   final http.Client? _injectedClient;
 
-  /// Probes local Ollama and returns available local models.
   Future<OllamaStatus> detectLocalOllama({
     String baseUrl = AppConstants.defaultOllamaBaseUrl,
     Duration timeout = const Duration(seconds: 3),
@@ -51,10 +59,13 @@ class OllamaAiService {
           .where((n) => n.isNotEmpty)
           .toList();
 
+      final hasQwen3 = models.any(
+        (m) => m.startsWith('qwen3:8b') || m.startsWith('qwen3:4b'),
+      );
+
       String? best;
       for (final rec in AppConstants.recommendedOllamaModels) {
-        final prefix = rec.split(':').first;
-        final match = models.where((m) => m == rec || m.startsWith('$prefix:'));
+        final match = models.where((m) => m == rec || m.startsWith(rec));
         if (match.isNotEmpty) {
           best = match.first;
           break;
@@ -66,20 +77,84 @@ class OllamaAiService {
         isAvailable: true,
         installedModels: models,
         recommendedInstalledModel: best,
+        hasRecommendedQwen3: hasQwen3,
       );
-    } catch (e) {
+    } catch (_) {
       return OllamaStatus(
         isAvailable: false,
-        error: 'Local Ollama not detected at $baseUrl',
+        error: 'Ollama not running at $baseUrl',
       );
     } finally {
       if (_injectedClient == null) client.close();
     }
   }
 
-  /// Generates a concise spoken summary (1–2 sentences) of a detected figure or
-  /// table from its caption and surrounding body context. Returns `null` on
-  /// failure or cancellation so the caller seamlessly falls back to Stage A.
+  /// Pulls a model (e.g. `qwen3:8b` or `qwen3:4b`) via Ollama's streaming
+  /// `/api/pull` endpoint with real-time progress and cancellation support.
+  Future<bool> pullModel({
+    required String model,
+    String baseUrl = AppConstants.defaultOllamaBaseUrl,
+    void Function(OllamaPullProgress progress)? onProgress,
+    CancellationToken? cancelToken,
+  }) async {
+    if (cancelToken?.isCancelled == true) return false;
+    final client = _injectedClient ?? http.Client();
+    cancelToken?.addListener(() {
+      if (_injectedClient == null) client.close();
+    });
+
+    try {
+      onProgress?.call(
+        OllamaPullProgress(
+          fraction: 0.02,
+          status: 'Starting pull for $model...',
+        ),
+      );
+      final req = http.Request(
+        'POST',
+        Uri.parse('${_normalizeBase(baseUrl)}/api/pull'),
+      );
+      req.headers['Content-Type'] = 'application/json';
+      req.body = jsonEncode({'name': model, 'stream': true});
+
+      final resp = await client.send(req);
+      if (resp.statusCode != 200) return false;
+
+      var buffer = '';
+      await for (final chunk in resp.stream.transform(utf8.decoder)) {
+        if (cancelToken?.isCancelled == true) return false;
+        buffer += chunk;
+        final lines = buffer.split('\n');
+        buffer = lines.removeLast();
+        for (final line in lines) {
+          final trimmed = line.trim();
+          if (trimmed.isEmpty) continue;
+          try {
+            final obj = jsonDecode(trimmed) as Map<String, dynamic>;
+            final status = obj['status'] as String? ?? 'Pulling $model...';
+            final completed = (obj['completed'] as num?)?.toDouble() ?? 0;
+            final total = (obj['total'] as num?)?.toDouble() ?? 0;
+            final frac = total > 0
+                ? (completed / total).clamp(0.02, 0.99)
+                : (status == 'success' ? 1.0 : 0.15);
+            onProgress?.call(
+              OllamaPullProgress(fraction: frac, status: status),
+            );
+          } catch (_) {}
+        }
+      }
+      onProgress?.call(
+        OllamaPullProgress(fraction: 1.0, status: '$model ready'),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      if (_injectedClient == null) client.close();
+    }
+  }
+
+  /// Summarizes a figure or table in 1–2 spoken sentences using caption + context.
   Future<String?> summarizeFigureOrTable({
     required bool isTable,
     required String caption,
@@ -88,18 +163,16 @@ class OllamaAiService {
     String baseUrl = AppConstants.defaultOllamaBaseUrl,
     CancellationToken? cancelToken,
   }) async {
-    if (caption.trim().isEmpty) return null;
-    if (cancelToken?.isCancelled == true) return null;
+    if (caption.trim().isEmpty || cancelToken?.isCancelled == true) return null;
 
     final kind = isTable ? 'table' : 'figure';
     final prompt =
         '''
-You are a scientific audiobook narrator. Summarize this research paper $kind for spoken audio in 1 to 2 clear, natural sentences.
+You are a scientific audiobook narrator. Summarize this research paper $kind for spoken audio in 1 to 2 concise, fluent sentences.
 Rules:
-- Never read raw table cells, column headers, or LaTeX symbols.
+- Never read raw table cells, column headers, citations, or LaTeX symbols.
 - Preserve key numerical findings and percentages faithfully.
-- Never invent data not present in the caption or context.
-- Output ONLY the spoken summary sentence(s), with no markdown or preamble.
+- Output ONLY the spoken sentence(s), with no markdown, thinking tags, or preamble.
 
 Caption:
 $caption
@@ -116,25 +189,25 @@ $surroundingContext
     );
   }
 
-  /// Trims boilerplate/OCR noise from a prose paragraph without dropping key
-  /// findings or scientific numbers. Returns `null` on failure/cancellation.
+  /// Rewrites a single logical paragraph into natural spoken English for TTS
+  /// while preserving all key findings, claims, and exact numbers.
   Future<String?> refineProseForSpeech({
     required String rawProse,
     required String model,
     String baseUrl = AppConstants.defaultOllamaBaseUrl,
     CancellationToken? cancelToken,
   }) async {
-    if (rawProse.trim().length < 80) return null;
-    if (cancelToken?.isCancelled == true) return null;
+    if (rawProse.trim().length < 60 || cancelToken?.isCancelled == true) {
+      return null;
+    }
 
     final prompt =
         '''
-Clean the following scientific paragraph for natural audiobook narration.
+Rewrite this single academic paragraph into fluent, natural spoken English for an audiobook narrator.
 Rules:
-- Keep ALL scientific findings, claims, and exact numbers intact.
-- Remove only boilerplate, broken OCR artifacts, stray LaTeX fragments, and awkward formatting.
-- Do NOT summarize or omit meaningful scientific content.
-- Output ONLY the cleaned paragraph text with no markdown or commentary.
+- Keep ALL key scientific findings, claims, and exact numbers intact.
+- Remove any remaining citations, boilerplate, or noisy symbols.
+- Output ONLY the spoken prose, with no markdown, thinking tags, or commentary.
 
 Paragraph:
 $rawProse
@@ -170,16 +243,19 @@ $rawProse
               'model': model,
               'prompt': prompt,
               'stream': false,
-              'options': {'temperature': 0.15, 'num_predict': 180},
+              'think': false, // Keep Qwen3 fast & non-verbose for real-time TTS
+              'options': {'temperature': 0.15, 'num_predict': 200},
             }),
           )
           .timeout(const Duration(seconds: 25));
 
-      if (cancelToken?.isCancelled == true) return null;
-      if (response.statusCode != 200) return null;
-
+      if (cancelToken?.isCancelled == true || response.statusCode != 200) {
+        return null;
+      }
       final body = jsonDecode(response.body) as Map<String, dynamic>;
-      final text = (body['response'] as String? ?? '').trim();
+      var text = (body['response'] as String? ?? '').trim();
+      // Strip any <think>...</think> blocks if a reasoning model emits them
+      text = text.replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '').trim();
       if (text.isEmpty) return null;
       return text.replaceAll(RegExp(r'\s+'), ' ').trim();
     } catch (_) {

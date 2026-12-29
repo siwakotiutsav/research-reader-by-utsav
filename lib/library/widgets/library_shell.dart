@@ -65,7 +65,7 @@ class _LibraryShellState extends State<LibraryShell> {
     }
     if (!mounted) return;
 
-    // 1. First-run Kokoro (af_heart) voice setup wizard
+    // 1. Platform-aware first-run setup wizard (Kokoro af_heart + Desktop Ollama / Android AICore)
     if (!library.settings.kokoroSetupDismissed) {
       try {
         final hasKokoro = await voiceManager.isDefaultKokoroInstalled();
@@ -73,7 +73,7 @@ class _LibraryShellState extends State<LibraryShell> {
           await showDialog<bool>(
             context: context,
             barrierDismissible: false,
-            builder: (_) => const KokoroSetupDialog(),
+            builder: (_) => const FirstRunSetupWizardDialog(),
           );
         }
       } catch (_) {}

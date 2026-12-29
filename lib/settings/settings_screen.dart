@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../ai_engine/android_mlkit_genai_service.dart';
 import '../ai_engine/ollama_service.dart';
 import '../audio_player/audio_cache_manager.dart';
 import '../audio_player/narration_controller.dart';
@@ -32,13 +36,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   OllamaStatus? _ollamaStatus;
   bool _checkingOllama = false;
+  bool _pullingOllamaModel = false;
+  double _ollamaPullFraction = 0.0;
+  String _ollamaPullStage = '';
+  AiCoreStatusResult? _aiCoreStatus;
+  bool _checkingAiCore = false;
   bool _checkingUpdate = false;
   String? _updateStatusMessage;
+  late final TextEditingController _lanOllamaController;
+
+  bool get _isAndroid => !kIsWeb && Platform.isAndroid;
 
   @override
   void initState() {
     super.initState();
+    _lanOllamaController = TextEditingController(
+      text: context
+          .read<LibraryController>()
+          .settings
+          .narration
+          .androidLanOllamaUrl,
+    );
     _refreshVoiceAndCacheState();
+    if (_isAndroid) {
+      _checkAiCore();
+    }
+  }
+
+  @override
+  void dispose() {
+    _lanOllamaController.dispose();
+    super.dispose();
   }
 
   Future<void> _refreshVoiceAndCacheState() async {
@@ -77,6 +105,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
         library.settings.copyWith(narration: updatedNarration),
       );
       narration.updateSettings(updatedNarration);
+      await narration.warmupPlatformAi();
+    }
+  }
+
+  Future<void> _pullOllamaModel(String model) async {
+    final ollama = context.read<OllamaAiService>();
+    final library = context.read<LibraryController>();
+    final narration = context.read<NarrationController>();
+    setState(() {
+      _pullingOllamaModel = true;
+      _ollamaPullFraction = 0.02;
+      _ollamaPullStage = 'Pulling $model...';
+    });
+    try {
+      await ollama.pullModel(
+        model: model,
+        baseUrl: library.settings.narration.ollamaBaseUrl,
+        onProgress: (p) {
+          if (mounted) {
+            setState(() {
+              _ollamaPullFraction = p.fraction;
+              _ollamaPullStage = p.status;
+            });
+          }
+        },
+      );
+      final updatedNarration = library.settings.narration.copyWith(
+        enableAiSmartReading: true,
+        ollamaModel: model,
+      );
+      await library.updateSettings(
+        library.settings.copyWith(narration: updatedNarration),
+      );
+      narration.updateSettings(updatedNarration);
+      await _detectOllama();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$model pulled and ready for Smart Narration.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not pull $model: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _pullingOllamaModel = false);
+      }
+    }
+  }
+
+  Future<void> _checkAiCore({bool triggerDownload = false}) async {
+    final mlKit = context.read<AndroidMlKitGenAiService>();
+    final narration = context.read<NarrationController>();
+    setState(() => _checkingAiCore = true);
+    try {
+      final result = triggerDownload
+          ? await mlKit.downloadFeature()
+          : await mlKit.checkStatus();
+      if (result.isReady) {
+        await mlKit.warmup();
+        await narration.warmupPlatformAi();
+      }
+      if (mounted) {
+        setState(() {
+          _aiCoreStatus = result;
+          _checkingAiCore = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _checkingAiCore = false);
     }
   }
 
@@ -425,6 +527,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     SwitchListTile(
                       title: const Text(
+                        'Skip Acknowledgments, Funding, Conflict of Interest & Appendix',
+                      ),
+                      subtitle: const Text(
+                        'Skipped by default for fluent research listening; toggle off to read trailing sections',
+                      ),
+                      value: nSet.skipTrailingBoilerplateSections,
+                      onChanged: (v) => saveNarration(
+                        nSet.copyWith(skipTrailingBoilerplateSections: v),
+                      ),
+                    ),
+                    SwitchListTile(
+                      title: const Text(
                         'Skip Running Headers, Footers, Watermarks & Page Numbers',
                       ),
                       value: nSet.skipHeadersFooters,
@@ -478,14 +592,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
 
               const SizedBox(height: 22),
-              // 3. FREE LOCAL AI (STAGE B — OLLAMA)
+              // 3. PLATFORM-AWARE SMART NARRATION AI
               Text(
-                'Local AI Smart Reading (Free · Ollama)',
+                _isAndroid
+                    ? 'Smart Narration AI (Android · ML Kit GenAI / AICore)'
+                    : 'Smart Narration AI (Desktop · Local Ollama Qwen3)',
                 style: theme.textTheme.titleMedium,
               ),
               const SizedBox(height: 6),
               Text(
-                'Optional Stage B preprocessing powered by local Ollama (no paid APIs). Summarizes figures & tables from context and gracefully falls back to Stage A when Ollama is offline.',
+                _isAndroid
+                    ? 'Uses system AICore / Gemini Nano on supported Android devices (zero LLM weights in APK), with optional Wi-Fi LAN Ollama fallback and always-on Deterministic Sanitizer.'
+                    : 'Optional free local AI via Ollama (qwen3:8b recommended or qwen3:4b lightweight). Processes one chunk at a time and falls back cleanly to the Deterministic Sanitizer.',
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 10),
@@ -493,61 +611,167 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   children: [
                     SwitchListTile(
-                      title: const Text('Enable Local AI Smart Reading'),
+                      title: const Text('Enable Per-Chunk Smart Narration AI'),
                       subtitle: Text(
-                        _ollamaStatus == null
-                            ? 'Tap "Detect Local Ollama" to check installed models'
-                            : (_ollamaStatus!.isAvailable
-                                  ? 'Ollama connected · ${_ollamaStatus!.installedModels.length} local models found'
-                                  : (_ollamaStatus!.error ??
-                                        'Ollama offline — using Stage A fallback')),
+                        _isAndroid
+                            ? (_aiCoreStatus == null
+                                  ? 'Checking Android AICore (Gemini Nano) status...'
+                                  : 'AICore status: ${_aiCoreStatus!.status.name}${narration.isAiReady ? ' · AI Ready' : ''}')
+                            : (_ollamaStatus == null
+                                  ? 'Tap "Detect Ollama" to check local Qwen3 models'
+                                  : (_ollamaStatus!.isAvailable
+                                        ? 'Ollama connected · ${_ollamaStatus!.installedModels.length} local models found'
+                                        : (_ollamaStatus!.error ??
+                                              'Ollama offline — using Deterministic Sanitizer'))),
                       ),
                       value: nSet.enableAiSmartReading,
                       onChanged: (v) =>
                           saveNarration(nSet.copyWith(enableAiSmartReading: v)),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              initialValue: nSet.ollamaModel,
-                              decoration: const InputDecoration(
-                                labelText: 'Local Ollama Model',
-                              ),
-                              items: ollamaModels
-                                  .map(
-                                    (m) => DropdownMenuItem(
-                                      value: m,
-                                      child: Text(m),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (m) {
-                                if (m != null) {
-                                  saveNarration(nSet.copyWith(ollamaModel: m));
-                                }
-                              },
+                    if (_isAndroid) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _checkingAiCore
+                                  ? null
+                                  : () => _checkAiCore(triggerDownload: false),
+                              icon: const Icon(Icons.memory_rounded, size: 17),
+                              label: const Text('Check AICore Status'),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          OutlinedButton.icon(
-                            onPressed: _checkingOllama ? null : _detectOllama,
-                            icon: _checkingOllama
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.radar_rounded, size: 18),
-                            label: const Text('Detect Ollama'),
-                          ),
-                        ],
+                            if (_aiCoreStatus?.status ==
+                                AiCoreFeatureStatus.downloadable)
+                              FilledButton.tonalIcon(
+                                onPressed: _checkingAiCore
+                                    ? null
+                                    : () => _checkAiCore(triggerDownload: true),
+                                icon: const Icon(
+                                  Icons.download_for_offline_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text('Download AICore Adapter'),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
+                      const Divider(),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                        child: TextField(
+                          controller: _lanOllamaController,
+                          decoration: const InputDecoration(
+                            labelText: 'Optional LAN Ollama URL (Wi-Fi)',
+                            hintText: 'http://192.168.1.50:11434',
+                            helperText: 'Optional desktop Ollama fallback when AICore is unavailable',
+                          ),
+                          onSubmitted: (v) => saveNarration(
+                            nSet.copyWith(androidLanOllamaUrl: v.trim()),
+                          ),
+                          onChanged: (v) => saveNarration(
+                            nSet.copyWith(androidLanOllamaUrl: v.trim()),
+                          ),
+                        ),
+                      ),
+                    ] else ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: DropdownButtonFormField<String>(
+                                    initialValue: nSet.ollamaModel,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Local Ollama Model',
+                                    ),
+                                    items: ollamaModels
+                                        .map(
+                                          (m) => DropdownMenuItem(
+                                            value: m,
+                                            child: Text(m),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (m) {
+                                      if (m != null) {
+                                        saveNarration(
+                                          nSet.copyWith(ollamaModel: m),
+                                        );
+                                      }
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                OutlinedButton.icon(
+                                  onPressed: _checkingOllama
+                                      ? null
+                                      : _detectOllama,
+                                  icon: _checkingOllama
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.radar_rounded,
+                                          size: 18,
+                                        ),
+                                  label: const Text('Detect Ollama'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            if (_pullingOllamaModel) ...[
+                              LinearProgressIndicator(
+                                value: _ollamaPullFraction,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${(_ollamaPullFraction * 100).round()}% · $_ollamaPullStage',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ] else
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  FilledButton.tonalIcon(
+                                    onPressed: () => _pullOllamaModel(
+                                      AppConstants.recommendedQwenModel,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.download_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text(
+                                      'Pull qwen3:8b (~5.2 GB)',
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => _pullOllamaModel(
+                                      AppConstants.lightweightQwenModel,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.download_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text(
+                                      'Pull qwen3:4b (~2.5 GB)',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -566,20 +790,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onPressed: () async {
                       await showDialog<bool>(
                         context: context,
-                        builder: (_) => const KokoroSetupDialog(),
+                        builder: (_) => const FirstRunSetupWizardDialog(),
                       );
                       await _refreshVoiceAndCacheState();
                     },
                     icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
-                    label: const Text('Kokoro Setup Wizard'),
+                    label: const Text('Setup Wizard'),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
               Text(
-                'Kokoro-ONNX (af_heart) is the default preferred voice. All Kokoro v1.0 voices share one singleton in-memory model for instant non-blocking voice switching.',
+                _isAndroid
+                    ? 'Kokoro-ONNX INT8 (af_heart) runs via XNNPACK Execution Provider on performance cores with instant zero-reload voice switching.'
+                    : 'Kokoro-ONNX (af_heart) is the default preferred voice. All Kokoro v1.0 voices share one singleton in-memory model for instant non-blocking voice switching.',
                 style: theme.textTheme.bodySmall,
               ),
+              if (_isAndroid) ...[
+                const SizedBox(height: 8),
+                Card(
+                  child: SwitchListTile(
+                    title: const Text(
+                      'Experimental Android NNAPI / GPU Execution Provider',
+                    ),
+                    subtitle: const Text(
+                      'Default OFF (recommended: XNNPACK on CPU performance cores). Enable only for testing hardware delegation.',
+                    ),
+                    value: nSet.androidExperimentalNnapi,
+                    onChanged: (v) async {
+                      saveNarration(nSet.copyWith(androidExperimentalNnapi: v));
+                      await narration.prewarmActiveVoice();
+                    },
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               Card(
                 child: Column(

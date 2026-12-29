@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'ai_engine/android_mlkit_genai_service.dart';
 import 'ai_engine/ollama_service.dart';
 import 'audio_player/audio_cache_manager.dart';
 import 'audio_player/narration_controller.dart';
@@ -43,6 +44,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
   late final AudioCacheManager _audioCacheManager;
   late final BackupService _backupService;
   late final OllamaAiService _ollamaService;
+  late final AndroidMlKitGenAiService _mlKitGenAiService;
   late final GitHubUpdater _updater;
   late final LibraryController _libraryController;
   late final NarrationController _narrationController;
@@ -57,6 +59,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
     _audioCacheManager = AudioCacheManager(_repository);
     _backupService = BackupService(_repository);
     _ollamaService = OllamaAiService();
+    _mlKitGenAiService = AndroidMlKitGenAiService();
     _updater = GitHubUpdater();
     _libraryController = LibraryController(
       repository: _repository,
@@ -67,6 +70,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
       audioCache: _audioCacheManager,
       voiceModelManager: _voiceModelManager,
       ollamaService: _ollamaService,
+      mlKitGenAiService: _mlKitGenAiService,
       enablePlatformAudio: widget.enablePlatformAudio,
     );
 
@@ -77,10 +81,11 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
     await _libraryController.initialize();
     _narrationController.updateSettings(_libraryController.settings.narration);
 
-    // Pre-warm singleton Kokoro TTS model on the background worker isolate
-    // once at startup so first playback starts immediately without UI jank
+    // Pre-warm singleton Kokoro TTS model and platform-native AI (Android AICore
+    // or Desktop Ollama) in the background at startup without blocking the UI.
     if (widget.enableStartupChecks) {
       unawaited(_narrationController.prewarmActiveVoice());
+      unawaited(_narrationController.warmupPlatformAi());
     }
 
     final pdfArgs = widget.initialFilePaths
@@ -108,6 +113,7 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
         Provider<AudioCacheManager>.value(value: _audioCacheManager),
         Provider<BackupService>.value(value: _backupService),
         Provider<OllamaAiService>.value(value: _ollamaService),
+        Provider<AndroidMlKitGenAiService>.value(value: _mlKitGenAiService),
         Provider<GitHubUpdater>.value(value: _updater),
         ChangeNotifierProvider<LibraryController>.value(
           value: _libraryController,

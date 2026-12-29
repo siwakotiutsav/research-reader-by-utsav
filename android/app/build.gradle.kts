@@ -15,7 +15,8 @@ android {
 
     defaultConfig {
         applicationId = "com.utsav.research_reader"
-        minSdk = 24
+        // minSdk 26 required by Google ML Kit GenAI (AICore / Gemini Nano) APIs
+        minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -49,6 +50,13 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    // Google ML Kit GenAI APIs backed by system AICore / Gemini Nano (no LLM weights bundled in APK)
+    implementation("com.google.mlkit:genai-summarization:1.0.0-beta1")
+    implementation("com.google.mlkit:genai-rewriting:1.0.0-beta1")
+    implementation("com.google.guava:guava:33.3.1-android")
 }
 
 flutter {

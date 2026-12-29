@@ -98,6 +98,34 @@ class MiniAudioPlayer extends StatelessWidget {
                                       ),
                                     ),
                                     const SizedBox(width: 6),
+                                    if (narration.isAiReady) ...[
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: theme
+                                              .colorScheme
+                                              .secondaryContainer
+                                              .withValues(alpha: 0.75),
+                                          borderRadius: BorderRadius.circular(
+                                            5,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'AI Ready',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                                color:
+                                                    theme.colorScheme.secondary,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
                                     Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 6,

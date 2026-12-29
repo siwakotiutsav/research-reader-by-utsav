@@ -17,6 +17,7 @@ class NarrationSettings {
     this.researchPaperMode = true,
     this.skipCitations = true,
     this.skipReferencesSection = true,
+    this.skipTrailingBoilerplateSections = true,
     this.skipFigureCaptions = true,
     this.skipTables = true,
     this.skipFootnotes = true,
@@ -24,7 +25,9 @@ class NarrationSettings {
     this.summarizeFiguresAndTables = true,
     this.enableAiSmartReading = false,
     this.ollamaBaseUrl = AppConstants.defaultOllamaBaseUrl,
-    this.ollamaModel = 'llama3.1:8b',
+    this.ollamaModel = AppConstants.recommendedQwenModel,
+    this.androidLanOllamaUrl = '',
+    this.androidExperimentalNnapi = false,
     this.equationMode = EquationReadingMode.skip,
     this.sentencePauseMs = 240,
     this.paragraphPauseMs = 560,
@@ -35,24 +38,37 @@ class NarrationSettings {
     this.customPronunciations = const {},
   });
 
-  /// Dedicated Research Paper Mode: Title -> "`<First Author>` et al." ->
-  /// Abstract (or first body section), skipping affiliations/emails/ORCIDs.
+  /// Dedicated Research Paper Mode: Chunk 0 is strictly
+  /// "`<Title>`. By `<First Author>` et al." (omitting "et al." if single author),
+  /// then jumps directly to Abstract / Introduction, hard-dropping all front-matter clutter.
   final bool researchPaperMode;
   final bool skipCitations;
   final bool skipReferencesSection;
+
+  /// Skips Acknowledgments, Funding, Conflict of Interest, and Appendix by default.
+  final bool skipTrailingBoilerplateSections;
   final bool skipFigureCaptions;
   final bool skipTables;
   final bool skipFootnotes;
   final bool skipHeadersFooters;
 
-  /// When enabled, detects figures/tables, highlights their bounding boxes,
-  /// skips raw table cells, and speaks a concise caption or Ollama summary.
+  /// Detects figures/tables, highlights their bounding boxes, skips raw table
+  /// cells, and speaks a concise AI or caption summary.
   final bool summarizeFiguresAndTables;
 
-  /// Optional Stage B free local AI via Ollama (never uses paid APIs).
+  /// Enables platform-aware Smart Narration AI (Desktop: Ollama Qwen3;
+  /// Android: ML Kit GenAI AICore / Gemini Nano -> Optional LAN Ollama).
   final bool enableAiSmartReading;
   final String ollamaBaseUrl;
   final String ollamaModel;
+
+  /// Optional LAN Ollama URL (e.g. `http://192.168.1.50:11434`) for Android
+  /// devices to connect to a desktop running Ollama over Wi-Fi.
+  final String androidLanOllamaUrl;
+
+  /// Opt-in experimental NNAPI/GPU execution provider on Android (default OFF;
+  /// Android defaults to INT8 Kokoro + XNNPACK tuned to performance cores).
+  final bool androidExperimentalNnapi;
 
   final EquationReadingMode equationMode;
   final int sentencePauseMs;
@@ -67,6 +83,7 @@ class NarrationSettings {
     bool? researchPaperMode,
     bool? skipCitations,
     bool? skipReferencesSection,
+    bool? skipTrailingBoilerplateSections,
     bool? skipFigureCaptions,
     bool? skipTables,
     bool? skipFootnotes,
@@ -75,6 +92,8 @@ class NarrationSettings {
     bool? enableAiSmartReading,
     String? ollamaBaseUrl,
     String? ollamaModel,
+    String? androidLanOllamaUrl,
+    bool? androidExperimentalNnapi,
     EquationReadingMode? equationMode,
     int? sentencePauseMs,
     int? paragraphPauseMs,
@@ -89,6 +108,9 @@ class NarrationSettings {
       skipCitations: skipCitations ?? this.skipCitations,
       skipReferencesSection:
           skipReferencesSection ?? this.skipReferencesSection,
+      skipTrailingBoilerplateSections:
+          skipTrailingBoilerplateSections ??
+          this.skipTrailingBoilerplateSections,
       skipFigureCaptions: skipFigureCaptions ?? this.skipFigureCaptions,
       skipTables: skipTables ?? this.skipTables,
       skipFootnotes: skipFootnotes ?? this.skipFootnotes,
@@ -98,6 +120,9 @@ class NarrationSettings {
       enableAiSmartReading: enableAiSmartReading ?? this.enableAiSmartReading,
       ollamaBaseUrl: ollamaBaseUrl ?? this.ollamaBaseUrl,
       ollamaModel: ollamaModel ?? this.ollamaModel,
+      androidLanOllamaUrl: androidLanOllamaUrl ?? this.androidLanOllamaUrl,
+      androidExperimentalNnapi:
+          androidExperimentalNnapi ?? this.androidExperimentalNnapi,
       equationMode: equationMode ?? this.equationMode,
       sentencePauseMs: sentencePauseMs ?? this.sentencePauseMs,
       paragraphPauseMs: paragraphPauseMs ?? this.paragraphPauseMs,
@@ -113,6 +138,7 @@ class NarrationSettings {
     'researchPaperMode': researchPaperMode,
     'skipCitations': skipCitations,
     'skipReferencesSection': skipReferencesSection,
+    'skipTrailingBoilerplateSections': skipTrailingBoilerplateSections,
     'skipFigureCaptions': skipFigureCaptions,
     'skipTables': skipTables,
     'skipFootnotes': skipFootnotes,
@@ -121,6 +147,8 @@ class NarrationSettings {
     'enableAiSmartReading': enableAiSmartReading,
     'ollamaBaseUrl': ollamaBaseUrl,
     'ollamaModel': ollamaModel,
+    'androidLanOllamaUrl': androidLanOllamaUrl,
+    'androidExperimentalNnapi': androidExperimentalNnapi,
     'equationMode': equationMode.name,
     'sentencePauseMs': sentencePauseMs,
     'paragraphPauseMs': paragraphPauseMs,
@@ -140,7 +168,6 @@ class NarrationSettings {
       });
     }
     var voiceId = json['selectedVoiceId'] as String? ?? 'kokoro-af-heart';
-    // Migrate v0.1 voice IDs cleanly
     if (voiceId == 'kokoro-en-heart') voiceId = 'kokoro-af-heart';
     if (voiceId == 'kokoro-en-michael') voiceId = 'kokoro-am-michael';
     if (voiceId == 'kokoro-en-emma') voiceId = 'kokoro-bf-emma';
@@ -149,6 +176,8 @@ class NarrationSettings {
       researchPaperMode: json['researchPaperMode'] as bool? ?? true,
       skipCitations: json['skipCitations'] as bool? ?? true,
       skipReferencesSection: json['skipReferencesSection'] as bool? ?? true,
+      skipTrailingBoilerplateSections:
+          json['skipTrailingBoilerplateSections'] as bool? ?? true,
       skipFigureCaptions: json['skipFigureCaptions'] as bool? ?? true,
       skipTables: json['skipTables'] as bool? ?? true,
       skipFootnotes: json['skipFootnotes'] as bool? ?? true,
@@ -158,7 +187,11 @@ class NarrationSettings {
       enableAiSmartReading: json['enableAiSmartReading'] as bool? ?? false,
       ollamaBaseUrl:
           json['ollamaBaseUrl'] as String? ?? AppConstants.defaultOllamaBaseUrl,
-      ollamaModel: json['ollamaModel'] as String? ?? 'llama3.1:8b',
+      ollamaModel:
+          json['ollamaModel'] as String? ?? AppConstants.recommendedQwenModel,
+      androidLanOllamaUrl: json['androidLanOllamaUrl'] as String? ?? '',
+      androidExperimentalNnapi:
+          json['androidExperimentalNnapi'] as bool? ?? false,
       equationMode: EquationReadingMode.values.firstWhere(
         (m) => m.name == (json['equationMode'] as String? ?? 'skip'),
         orElse: () => EquationReadingMode.skip,

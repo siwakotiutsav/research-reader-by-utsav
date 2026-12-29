@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -8,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import '../core/models/paper.dart';
 import '../core/models/parsed_document.dart';
 import '../core/utils/hash_utils.dart';
+import '../document_parser/layout_models.dart';
 import '../document_parser/pdf_layout_extractor.dart';
 import '../document_parser/scientific_document_parser.dart';
 import '../storage/repositories/research_repository.dart';
@@ -104,6 +106,7 @@ class DocumentImportService {
     bool allowDuplicates = false,
     PdfPasswordProvider? passwordProvider,
     void Function(ImportProgress progress)? onProgress,
+    void Function(Paper quickPaper, ParsedDocument pageOneDoc)? onPageOneReady,
   }) async {
     _cancelRequested = false;
     final outcomes = <ImportFileOutcome>[];
@@ -134,6 +137,7 @@ class DocumentImportService {
         targetCollectionId: targetCollectionId,
         allowDuplicates: allowDuplicates,
         passwordProvider: passwordProvider,
+        onPageOneReady: onPageOneReady,
         onStage: (stage) => onProgress?.call(
           ImportProgress(
             currentIndex: i,
@@ -180,6 +184,7 @@ class DocumentImportService {
     String? targetCollectionId,
     required bool allowDuplicates,
     PdfPasswordProvider? passwordProvider,
+    void Function(Paper quickPaper, ParsedDocument pageOneDoc)? onPageOneReady,
     required void Function(String stage) onStage,
   }) async {
     try {
@@ -246,6 +251,45 @@ class DocumentImportService {
           destFile.path,
           passwordProvider: passwordProvider,
           isCancelled: () => _cancelRequested,
+          onPageOneReady: onPageOneReady != null
+              ? (pageOne, totalPages) {
+                  // Fire-and-forget Page-1 parse so Chunk 0 & Chunk 1 start
+                  // synthesizing immediately while pages 2..N finish parsing.
+                  unawaited(() async {
+                    try {
+                      final quickDoc = await parser.parseInBackground(
+                        paperId: paperId,
+                        layout: ExtractedDocumentLayout(pages: [pageOne]),
+                        fallbackTitle: fallbackTitle,
+                      );
+                      final quickPaper = Paper(
+                        id: paperId,
+                        title: quickDoc.detectedTitle.isNotEmpty
+                            ? quickDoc.detectedTitle
+                            : fallbackTitle,
+                        authors: quickDoc.detectedAuthors,
+                        publicationYear: quickDoc.detectedYear,
+                        journal: quickDoc.detectedJournal,
+                        doi: quickDoc.detectedDoi,
+                        abstractText: quickDoc.detectedAbstract,
+                        keywords: quickDoc.detectedKeywords,
+                        fileName: originalName,
+                        filePath: destFile.path,
+                        fileHash: fileHash,
+                        fileSizeBytes: fileSize,
+                        pageCount: totalPages,
+                        importedAt: DateTime.now(),
+                        isParsed: true,
+                        isScanned: quickDoc.isScanned,
+                        collectionIds: targetCollectionId != null
+                            ? [targetCollectionId]
+                            : const [],
+                      );
+                      onPageOneReady(quickPaper, quickDoc);
+                    } catch (_) {}
+                  }());
+                }
+              : null,
         );
         parsed = await parser.parseInBackground(
           paperId: paperId,
