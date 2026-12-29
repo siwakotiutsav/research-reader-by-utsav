@@ -6,8 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../audio_player/narration_controller.dart';
 import '../../core/models/collection_model.dart';
 import '../../core/models/paper.dart';
+import '../../core/models/parsed_document.dart';
 import '../../design_system/app_colors.dart';
 import '../../design_system/widgets/brand_logo.dart';
 import '../library_controller.dart';
@@ -18,12 +20,14 @@ class PaperListPanel extends StatefulWidget {
     required this.onOpenPaper,
     required this.onListenPaper,
     required this.onSelectPaper,
+    this.onStreamOpenImportedPaper,
     this.isCompact = false,
   });
 
   final ValueChanged<Paper> onOpenPaper;
   final ValueChanged<Paper> onListenPaper;
   final ValueChanged<Paper> onSelectPaper;
+  final ValueChanged<Paper>? onStreamOpenImportedPaper;
   final bool isCompact;
 
   @override
@@ -72,7 +76,58 @@ class _PaperListPanelState extends State<PaperListPanel> {
   }
 
   Future<void> _runImport(LibraryController library, List<String> paths) async {
-    final outcomes = await library.importPdfPaths(paths);
+    final narration = context.read<NarrationController>();
+    var readerAutoOpened = false;
+    Paper? streamedPaper;
+
+    final outcomes = await library.importPdfPaths(
+      paths,
+      onPageOneReady: (Paper quickPaper, ParsedDocument pageOneDoc) {
+        if (!mounted || readerAutoOpened) return;
+        readerAutoOpened = true;
+        streamedPaper = quickPaper;
+        // 1. Immediately start offline Kokoro (af_heart) audio for Chunk 0
+        //    (`<Title>. By <First Author> et al.`) & Chunk 1 (Abstract / Intro)
+        narration.startStreamingFromPageOne(
+          quickPaper: quickPaper,
+          pageOneDocument: pageOneDoc,
+          autoPlay: true,
+        );
+        // 2. Immediately open the visual PDF viewer (never dump into plain text)
+        (widget.onStreamOpenImportedPaper ?? widget.onOpenPaper)(quickPaper);
+      },
+    );
+    if (!mounted) return;
+
+    // Seamlessly upgrade streaming queue with full multi-page parsed document
+    final firstImported = outcomes
+        .where((o) => o.importedPaper != null)
+        .map((o) => o.importedPaper!)
+        .firstOrNull;
+    if (firstImported != null) {
+      final fullDoc = await library.loadParsedDocument(firstImported.id);
+      if (fullDoc != null && streamedPaper?.id == firstImported.id) {
+        narration.upgradeToFullDocumentSeamless(
+          fullPaper: firstImported,
+          fullDocument: fullDoc,
+        );
+      } else if (!readerAutoOpened && mounted) {
+        // Single-page or already-cached fallback: still auto-open visual PDF
+        if (fullDoc != null) {
+          await narration.loadPaper(
+            paper: firstImported,
+            document: fullDoc,
+            autoPlay: true,
+          );
+        }
+        if (mounted) {
+          (widget.onStreamOpenImportedPaper ?? widget.onOpenPaper)(
+            firstImported,
+          );
+        }
+      }
+    }
+
     if (!mounted) return;
     final imported = outcomes.where((o) => o.isSuccess).length;
     final dups = outcomes.where((o) => o.duplicate != null).toList();

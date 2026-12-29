@@ -129,8 +129,14 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
             title: AppConstants.appName,
             debugShowCheckedModeBanner: false,
             themeMode: settings.themeMode,
-            theme: AppTheme.light(highContrast: settings.highContrast),
-            darkTheme: AppTheme.dark(highContrast: settings.highContrast),
+            theme: AppTheme.light(
+              paletteId: settings.colorPaletteId,
+              highContrast: settings.highContrast,
+            ),
+            darkTheme: AppTheme.dark(
+              paletteId: settings.colorPaletteId,
+              highContrast: settings.highContrast,
+            ),
             builder: (context, child) {
               final mq = MediaQuery.of(context);
               return MediaQuery(

@@ -8,6 +8,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/models/paper.dart';
 import '../../design_system/responsive_breakpoints.dart';
 import '../../design_system/widgets/brand_logo.dart';
+import '../../design_system/widgets/palette_switcher_button.dart';
 import '../../pdf_viewer/reader_screen.dart';
 import '../../settings/settings_screen.dart';
 import '../../speech_engine/model_download_manager.dart';
@@ -119,6 +120,16 @@ class _LibraryShellState extends State<LibraryShell> {
     await library.reloadAll();
   }
 
+  Future<void> _openReaderForStreamingImport(Paper paper) async {
+    if (!mounted) return;
+    final library = context.read<LibraryController>();
+    library.selectPaper(paper.id);
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(paper: paper)));
+    await library.reloadAll();
+  }
+
   Future<void> _listenDirectly(Paper paper) async {
     final library = context.read<LibraryController>();
     final narration = context.read<NarrationController>();
@@ -197,6 +208,7 @@ class _LibraryShellState extends State<LibraryShell> {
     return Scaffold(
       body: Column(
         children: [
+          const PaletteAccentStripe(height: 3),
           // Top compact panel control bar
           Container(
             height: 44,
@@ -228,6 +240,8 @@ class _LibraryShellState extends State<LibraryShell> {
                   const BrandLogo(iconSize: 24),
                 ],
                 const Spacer(),
+                const PaletteSwitcherButton(),
+                const SizedBox(width: 8),
                 TextButton.icon(
                   onPressed: _openSettings,
                   icon: const Icon(Icons.record_voice_over_outlined, size: 17),
@@ -275,6 +289,7 @@ class _LibraryShellState extends State<LibraryShell> {
                         context.read<LibraryController>().selectPaper(p.id),
                     onOpenPaper: _openReader,
                     onListenPaper: _listenDirectly,
+                    onStreamOpenImportedPaper: _openReaderForStreamingImport,
                   ),
                 ),
                 if (_showRightPanel) ...[
@@ -307,7 +322,16 @@ class _LibraryShellState extends State<LibraryShell> {
     return Scaffold(
       appBar: AppBar(
         title: const BrandLogo(iconSize: 28),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(3),
+          child: PaletteAccentStripe(height: 3),
+        ),
         actions: [
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: PaletteSwitcherButton(),
+          ),
+          const SizedBox(width: 4),
           IconButton(
             tooltip: 'Settings & Voices',
             icon: const Icon(Icons.settings_outlined),
@@ -330,6 +354,7 @@ class _LibraryShellState extends State<LibraryShell> {
                     onSelectPaper: _showTabletOrPhoneDetails,
                     onOpenPaper: _openReader,
                     onListenPaper: _listenDirectly,
+                    onStreamOpenImportedPaper: _openReaderForStreamingImport,
                   ),
                 ),
               ],
@@ -353,6 +378,7 @@ class _LibraryShellState extends State<LibraryShell> {
         onSelectPaper: _showTabletOrPhoneDetails,
         onOpenPaper: _openReader,
         onListenPaper: _listenDirectly,
+        onStreamOpenImportedPaper: _openReaderForStreamingImport,
       ),
       1 => LeftNavigationPanel(
         onNavItemSelected: () => setState(() => _phoneTabIndex = 0),
@@ -370,7 +396,19 @@ class _LibraryShellState extends State<LibraryShell> {
 
     return Scaffold(
       appBar: _phoneTabIndex <= 1
-          ? AppBar(title: const BrandLogo(iconSize: 26))
+          ? AppBar(
+              title: const BrandLogo(iconSize: 26),
+              bottom: const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: PaletteAccentStripe(height: 3),
+              ),
+              actions: const [
+                Padding(
+                  padding: EdgeInsets.only(right: 10),
+                  child: PaletteSwitcherButton(compact: true),
+                ),
+              ],
+            )
           : null,
       body: Column(
         children: [

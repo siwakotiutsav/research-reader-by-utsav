@@ -12,7 +12,9 @@ import '../audio_player/narration_controller.dart';
 import '../backup/backup_service.dart';
 import '../core/constants/app_constants.dart';
 import '../core/models/app_settings.dart';
+import '../design_system/color_palettes.dart';
 import '../design_system/widgets/brand_logo.dart';
+import '../design_system/widgets/palette_switcher_button.dart';
 import '../library/library_controller.dart';
 import '../reading_engine/pronunciation_dictionary.dart';
 import '../speech_engine/model_download_manager.dart';
@@ -436,6 +438,97 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             onSelectionChanged: (s) => library.updateSettings(
                               settings.copyWith(themeMode: s.first),
                             ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(),
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Color Palette (siwakotiutsav.com.np)',
+                            style: theme.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Prism is the default theme. Active palette styles the shell, toolbar, PDF viewer chrome, setup wizard, and live PDF sentence highlight tint.',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: SiteColorPalettes.all.map((palette) {
+                              final selected =
+                                  settings.colorPaletteId == palette.id;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => library.updateSettings(
+                                  settings.copyWith(colorPaletteId: palette.id),
+                                ),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? theme.colorScheme.primaryContainer
+                                              .withValues(alpha: 0.7)
+                                        : theme
+                                              .colorScheme
+                                              .surfaceContainerHighest
+                                              .withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: selected
+                                          ? theme.colorScheme.primary
+                                          : theme.colorScheme.outlineVariant,
+                                      width: selected ? 1.8 : 1,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      PaletteSwatchDot(
+                                        palette: palette,
+                                        size: 15,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        palette.label,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              fontWeight: selected
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: selected
+                                                  ? theme.colorScheme.primary
+                                                  : theme.colorScheme.onSurface,
+                                            ),
+                                      ),
+                                      if (palette.isPrism) ...[
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          '(Default)',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                fontSize: 10,
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }).toList(),
                           ),
                         ],
                       ),

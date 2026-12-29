@@ -251,7 +251,8 @@ class ScientificDocumentParser {
 
     void flushParagraph() {
       if (paragraphBuffer.isEmpty) return;
-      final joined = _joinParagraphLines(paragraphBuffer);
+      final joinedResult = _joinParagraphLinesWithRects(paragraphBuffer);
+      final joined = joinedResult.text;
       final cleaned = _normalizeWhitespace(joined);
       final bounds = _mergeBounds(paragraphBuffer);
       final pageNum = paragraphBuffer.first.pageNumber;
@@ -297,6 +298,7 @@ class ScientificDocumentParser {
             sectionTitle: currentSectionTitle,
             columnIndex: colIdx,
             bounds: bounds,
+            lineRects: joinedResult.lineRects,
             includeInDefaultNarration: includeDefault,
           ),
         );
@@ -762,6 +764,36 @@ class ScientificDocumentParser {
       }
     }
     flushParagraph();
+
+    // Expand Table caption bounding boxes to include immediately adjacent raw
+    // table cell rows on the same page so the full table highlights cleanly.
+    for (var i = 0; i < blocks.length; i++) {
+      final blk = blocks[i];
+      if (blk.type != DocumentBlockType.table ||
+          blk.bounds == null ||
+          !_tableCaptionRegex.hasMatch(blk.cleanText.trim())) {
+        continue;
+      }
+      var union = blk.bounds!;
+      var j = i + 1;
+      while (j < blocks.length &&
+          blocks[j].pageNumber == blk.pageNumber &&
+          blocks[j].type == DocumentBlockType.table &&
+          blocks[j].bounds != null &&
+          !_tableCaptionRegex.hasMatch(blocks[j].cleanText.trim())) {
+        final b = blocks[j].bounds!;
+        union = NormalizedRect(
+          left: math.min(union.left, b.left),
+          top: math.min(union.top, b.top),
+          right: math.max(union.right, b.right),
+          bottom: math.max(union.bottom, b.bottom),
+        );
+        j++;
+      }
+      if (j > i + 1) {
+        blocks[i] = blk.copyWith(bounds: union);
+      }
+    }
 
     // Backfill section endBlockIndex
     final finalizedSections = <DocumentSection>[];
@@ -1408,32 +1440,82 @@ class ScientificDocumentParser {
     return false;
   }
 
-  String _joinParagraphLines(List<_TextLine> lines) {
+  ({String text, List<TextLineRect> lineRects}) _joinParagraphLinesWithRects(
+    List<_TextLine> lines,
+  ) {
     final sb = StringBuffer();
+    final lineRects = <TextLineRect>[];
     for (var i = 0; i < lines.length; i++) {
-      final chunk = lines[i].text.trim();
-      if (chunk.isEmpty) continue;
+      final rawChunk = _normalizeWhitespace(lines[i].text);
+      if (rawChunk.isEmpty) continue;
       if (sb.isEmpty) {
-        sb.write(chunk);
+        sb.write(rawChunk);
+        lineRects.add(
+          TextLineRect(
+            pageNumber: lines[i].pageNumber,
+            bounds: lines[i].toNormalizedRect(),
+            startOffset: 0,
+            endOffset: rawChunk.length,
+            text: rawChunk,
+          ),
+        );
         continue;
       }
       final current = sb.toString();
       if (current.endsWith('-') &&
           !current.endsWith(' -') &&
           RegExp(r'[A-Za-z]-$').hasMatch(current) &&
-          RegExp(r'^[a-z]').hasMatch(chunk)) {
+          RegExp(r'^[a-z]').hasMatch(rawChunk)) {
         final trimmed = current.substring(0, current.length - 1);
+        final startOffset = trimmed.length;
         sb
           ..clear()
           ..write(trimmed)
-          ..write(chunk);
+          ..write(rawChunk);
+        if (lineRects.isNotEmpty) {
+          final prev = lineRects.removeLast();
+          lineRects.add(
+            TextLineRect(
+              pageNumber: prev.pageNumber,
+              bounds: prev.bounds,
+              startOffset: prev.startOffset,
+              endOffset: math.max(prev.startOffset, prev.endOffset - 1),
+              text: prev.text.endsWith('-')
+                  ? prev.text.substring(0, prev.text.length - 1)
+                  : prev.text,
+            ),
+          );
+        }
+        lineRects.add(
+          TextLineRect(
+            pageNumber: lines[i].pageNumber,
+            bounds: lines[i].toNormalizedRect(),
+            startOffset: startOffset,
+            endOffset: startOffset + rawChunk.length,
+            text: rawChunk,
+          ),
+        );
       } else {
+        final startOffset = current.length + 1;
         sb
           ..write(' ')
-          ..write(chunk);
+          ..write(rawChunk);
+        lineRects.add(
+          TextLineRect(
+            pageNumber: lines[i].pageNumber,
+            bounds: lines[i].toNormalizedRect(),
+            startOffset: startOffset,
+            endOffset: startOffset + rawChunk.length,
+            text: rawChunk,
+          ),
+        );
       }
     }
-    return sb.toString();
+    return (text: sb.toString(), lineRects: lineRects);
+  }
+
+  String _joinParagraphLines(List<_TextLine> lines) {
+    return _joinParagraphLinesWithRects(lines).text;
   }
 
   NormalizedRect _mergeBounds(List<_TextLine> lines) {

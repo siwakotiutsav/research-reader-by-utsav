@@ -117,12 +117,15 @@ void main() {
       );
     });
 
-    test('rejoins hyphenated line breaks cleanly', () {
-      expect(
-        citationFilter.filter('The algo-\nrithm converges rapidly.'),
-        'The algorithm converges rapidly.',
-      );
-    });
+    test(
+      'rejoins hyphenated line breaks and flattens soft line wraps cleanly',
+      () {
+        expect(
+          citationFilter.filter('The trans-\nformer model\nconverges rapidly.'),
+          'The transformer model converges rapidly.',
+        );
+      },
+    );
 
     test('handles author-year citations while preserving meaningful inline author names', () {
       expect(
@@ -212,27 +215,26 @@ void main() {
   });
 
   group('PronunciationDictionary', () {
-    test(
-      'expands scientific acronyms, Fig./Eq., and respects custom overrides',
-      () {
-        final spoken = pronunciation.apply(
-          'EEG and MRI data in Fig. 2 and Eq. 3 were analyzed with a CNN on a GPU.',
-        );
-        expect(spoken, contains('E E G'));
-        expect(spoken, contains('M R I'));
-        expect(spoken, contains('Figure 2'));
-        expect(spoken, contains('Equation 3'));
-        expect(spoken, contains('C N N'));
-        expect(spoken, contains('G P U'));
+    test('expands scientific acronyms, Fig./Eq./Sec./vs., and respects custom overrides', () {
+      final spoken = pronunciation.apply(
+        'EEG and MRI data in Fig. 2, Eq. 3, and Sec. 4 vs. baseline used a CNN on a GPU.',
+      );
+      expect(spoken, contains('E E G'));
+      expect(spoken, contains('M R I'));
+      expect(spoken, contains('Figure 2'));
+      expect(spoken, contains('Equation 3'));
+      expect(spoken, contains('Section 4'));
+      expect(spoken, contains('versus baseline'));
+      expect(spoken, contains('C N N'));
+      expect(spoken, contains('G P U'));
 
-        final custom = pronunciation.apply(
-          'We trained LoRA adapters for EEG.',
-          customOverrides: {'LoRA': 'low rah'},
-        );
-        expect(custom, contains('low rah'));
-        expect(custom, contains('E E G'));
-      },
-    );
+      final custom = pronunciation.apply(
+        'We trained LoRA adapters for EEG.',
+        customOverrides: {'LoRA': 'low rah'},
+      );
+      expect(custom, contains('low rah'));
+      expect(custom, contains('E E G'));
+    });
   });
 
   group('NarrationPipeline (Mandatory Chunk 0, Sanitizer, & Trailing Sections)', () {
@@ -694,6 +696,90 @@ void main() {
       expect(detResult.wasAiEnhanced, isFalse);
       expect(detResult.providerUsed, 'Deterministic Sanitizer');
       expect(detResult.text, figSeg.rawCaptionForAi);
+    });
+
+    test('preserves exact per-sentence PDF line bounding boxes after hyphen rejoining and citation stripping', () {
+      const line1Text = 'Transformer models excel at sleep staging [12].';
+      const line2Text = 'Second sentence spans lower coordinates [14, 15].';
+      const fullParagraph = '$line1Text $line2Text';
+
+      final docWithLines = ParsedDocument(
+        paperId: 'bbox_doc',
+        detectedTitle: 'Bounding Box Alignment Study',
+        detectedAuthors: const ['Utsav Siwakoti'],
+        sections: const [],
+        blocks: const [
+          DocumentBlock(
+            id: 'b0',
+            index: 0,
+            type: DocumentBlockType.title,
+            rawText: 'Bounding Box Alignment Study',
+            cleanText: 'Bounding Box Alignment Study',
+            pageNumber: 1,
+            bounds: NormalizedRect(
+              left: 0.1,
+              top: 0.05,
+              right: 0.9,
+              bottom: 0.1,
+            ),
+          ),
+          DocumentBlock(
+            id: 'b1',
+            index: 1,
+            type: DocumentBlockType.bodyParagraph,
+            rawText: fullParagraph,
+            cleanText: fullParagraph,
+            pageNumber: 1,
+            bounds: NormalizedRect(
+              left: 0.08,
+              top: 0.20,
+              right: 0.48,
+              bottom: 0.30,
+            ),
+            lineRects: [
+              TextLineRect(
+                pageNumber: 1,
+                bounds: NormalizedRect(
+                  left: 0.08,
+                  top: 0.20,
+                  right: 0.48,
+                  bottom: 0.23,
+                ),
+                startOffset: 0,
+                endOffset: 47,
+                text: line1Text,
+              ),
+              TextLineRect(
+                pageNumber: 1,
+                bounds: NormalizedRect(
+                  left: 0.08,
+                  top: 0.26,
+                  right: 0.48,
+                  bottom: 0.29,
+                ),
+                startOffset: 48,
+                endOffset: 97,
+                text: line2Text,
+              ),
+            ],
+          ),
+        ],
+        parsedAt: DateTime(2026),
+      );
+
+      final segs = pipeline.buildQueue(
+        document: docWithLines,
+        settings: const NarrationSettings(researchPaperMode: true),
+      );
+      // Chunk 0 (Title. By Utsav Siwakoti.) + Sentence 1 + Sentence 2
+      expect(segs.length, 3);
+      expect(segs[1].displayText, 'Transformer models excel at sleep staging.');
+      expect(segs[1].bounds!.top, closeTo(0.20, 0.001));
+      expect(segs[1].bounds!.bottom, closeTo(0.23, 0.001));
+
+      expect(segs[2].displayText, 'Second sentence spans lower coordinates.');
+      expect(segs[2].bounds!.top, closeTo(0.26, 0.001));
+      expect(segs[2].bounds!.bottom, closeTo(0.29, 0.001));
     });
   });
 }

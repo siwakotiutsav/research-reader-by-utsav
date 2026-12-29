@@ -57,6 +57,8 @@ void main() {
       expect(find.text('COLLECTIONS'), findsOneWidget);
       expect(find.text('TAGS'), findsOneWidget);
       expect(find.text('Import PDF'), findsOneWidget);
+      // Prism is loaded by default and displayed in the top-bar palette switcher
+      expect(find.text('Prism'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

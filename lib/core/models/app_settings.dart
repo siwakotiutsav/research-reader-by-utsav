@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../design_system/color_palettes.dart';
 import '../constants/app_constants.dart';
 
 enum EquationReadingMode { skip, announce, readSimple }
@@ -210,6 +211,7 @@ class NarrationSettings {
 class AppSettings {
   const AppSettings({
     this.themeMode = ThemeMode.system,
+    this.colorPaletteId = SiteColorPalettes.defaultPaletteId,
     this.highContrast = false,
     this.reduceMotion = false,
     this.fontScale = 1.0,
@@ -221,6 +223,7 @@ class AppSettings {
   });
 
   final ThemeMode themeMode;
+  final String colorPaletteId;
   final bool highContrast;
   final bool reduceMotion;
   final double fontScale;
@@ -232,6 +235,7 @@ class AppSettings {
 
   AppSettings copyWith({
     ThemeMode? themeMode,
+    String? colorPaletteId,
     bool? highContrast,
     bool? reduceMotion,
     double? fontScale,
@@ -243,6 +247,7 @@ class AppSettings {
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
+      colorPaletteId: colorPaletteId ?? this.colorPaletteId,
       highContrast: highContrast ?? this.highContrast,
       reduceMotion: reduceMotion ?? this.reduceMotion,
       fontScale: fontScale ?? this.fontScale,
@@ -256,6 +261,7 @@ class AppSettings {
 
   Map<String, dynamic> toJson() => {
     'themeMode': themeMode.name,
+    'colorPaletteId': colorPaletteId,
     'highContrast': highContrast,
     'reduceMotion': reduceMotion,
     'fontScale': fontScale,
@@ -272,6 +278,9 @@ class AppSettings {
         (m) => m.name == (json['themeMode'] as String? ?? 'system'),
         orElse: () => ThemeMode.system,
       ),
+      colorPaletteId:
+          json['colorPaletteId'] as String? ??
+          SiteColorPalettes.defaultPaletteId,
       highContrast: json['highContrast'] as bool? ?? false,
       reduceMotion: json['reduceMotion'] as bool? ?? false,
       fontScale: (json['fontScale'] as num? ?? 1.0).toDouble(),

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v1.1.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.1.0'
 
 permissions:
   contents: read
@@ -209,17 +209,19 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v1.0.0 (Production Release)
-          - **Platform-Aware First-Run Setup Wizard:**
-            - **All Platforms:** Checks & installs **Kokoro-ONNX (`af_heart`)** as the default voice with live progress, retry, and Skip.
-            - **Android (INT8 + XNNPACK & System AICore / Gemini Nano):** Runs INT8-quantized Kokoro via the **XNNPACK Execution Provider** tuned to performance cores (opt-in experimental NNAPI/GPU toggle in Settings, default OFF). Uses **Google ML Kit GenAI (AICore / Gemini Nano)** on-device without bundling LLM weights in the APK, plus an optional Wi-Fi LAN Ollama fallback.
-            - **Desktop (Windows / macOS / Linux):** Detects Ollama at `http://localhost:11434` and offers one-click setup / pull for **`qwen3:8b`** (~5.2 GB, recommended) or **`qwen3:4b`** (~2.5 GB, lightweight).
-          - **Always-On Academic Paper Sanitizer (Zero Raw Clutter):**
-            - Enforces mandatory Chunk 0 strictly as `"<Title>. By <First Author> et al."` (omitting `"et al."` for single-author papers) and hard-drops extra authors, affiliations, universities, emails, ORCIDs, DOIs, arXiv stamps, dates, copyrights, and keywords.
-            - Strips bracketed numeric citations (`[1]`, `[2, 4]`, `[3–7]`), Unicode superscript citations (`¹²`), author-year citations, hyphenated line breaks (`algo-\nrithm` → `algorithm`), running headers/footers, page numbers, watermarks, raw table cells, References, and (by default, toggleable) Acknowledgments, Funding, Conflict of Interest, and Appendix sections.
-          - **Per-Chunk `SmartNarrationProvider` Interface:** Processes one logical paragraph or figure/table caption at a time with strict fallback priority: Desktop `Ollama (qwen3:8b / qwen3:4b) → Deterministic Sanitizer`; Android `ML Kit GenAI (AICore / Gemini Nano) → Optional LAN Ollama → Deterministic Sanitizer`.
-          - **Instant Page-1 First Audio & 3-Chunk Ring Buffer Prefetch (`N+1..N+3`):** Extracts Page 1 immediately to start Chunk 0 & Chunk 1 synthesis while pages 2..N finish parsing in the background, prefetching upcoming chunks `N+1..N+3` off the UI thread with instant cancellation on voice switch, seek, stop, or new PDF import.
-          - **Built-In GitHub Auto-Updater:** Startup and manual update checks against GitHub Releases with SemVer comparison, SHA-256 checksum verification, and OS installer launch.
+          ### What's New in v1.1.0 (Final Production Release)
+          - **Curated 10-Palette Theme System from `siwakotiutsav.com.np` (Prism Default):**
+            - **Prism** (`#1A73E8`, `#1E8E3E`, `#F9AB00`, `#D93025`) is now the default theme across the shell, toolbar, PDF viewer chrome, setup wizard, settings, and active PDF sentence highlight overlay.
+            - Includes all **10 selectable palettes** (**Prism**, **Classic**, **Imperial**, **Nebula**, **Forest**, **Ember**, **Arctic**, **Amber**, **Aurora**, **Sakura**) in both Light and high-contrast Dark modes with a top-bar quick switcher + Settings palette picker, persisted across restarts.
+          - **Visual PDF Auto-Open & Per-Sentence Synchronized Highlighting:**
+            - Importing a PDF immediately renders Page 1 in the visual PDF viewer and begins offline **Kokoro (`af_heart`)** narration for Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 while background workers finish parsing and prefetch Chunks `N+1..N+3`.
+            - Single Source of Truth preserves exact `(pageNumber, x0, y0, x1, y1)` line bounding boxes through hyphen rejoining, citation cleanup, and sentence splitting—highlighting each active sentence (or full Figure/Table bounding box) with the active palette's translucent accent tint and smoothly auto-scrolling across columns and pages.
+            - Clicking or tapping any sentence on the PDF immediately cancels active audio, jumps straight to that sentence, updates the highlight, and resumes seamlessly.
+          - **Platform-Aware Setup Wizard & On-Device AI:**
+            - **Kokoro-ONNX (`af_heart`)** default offline voice (Android INT8 + XNNPACK on performance cores; opt-in NNAPI default OFF).
+            - **Desktop:** Auto-detects Ollama (`http://localhost:11434`) for `qwen3:8b` / `qwen3:4b`.
+            - **Android:** Uses **Google ML Kit GenAI (System AICore / Gemini Nano)** with zero bundled LLM weights + optional Wi-Fi LAN Ollama URL, with always-on deterministic academic sanitizer fallback.
+          - **Built-In GitHub Auto-Updater:** Startup and manual checks with SemVer comparison, SHA-256 verification, and OS installer launch.
 
           ## Attached Verified Installers & Packages
 

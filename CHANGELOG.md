@@ -2,6 +2,19 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [1.1.0] - 2026-12-29
+
+### Added & Upgraded
+- **Curated 10-Palette Theme System (`siwakotiutsav.com.np`) with Prism Default:**
+  - Extracted all 10 light and high-contrast dark palettes from `https://siwakotiutsav.com.np` (**Prism** [default], **Classic**, **Imperial**, **Nebula**, **Forest**, **Ember**, **Arctic**, **Amber**, **Aurora**, **Sakura**).
+  - Styled shell, toolbar (with Prism 4-tone accent stripe), PDF viewer chrome, setup wizard, settings modal, and translucent PDF sentence & figure/table highlight overlays from the active palette.
+  - Added both a top-bar quick Palette Switcher and a full visual palette picker in Settings, persisted locally in SQLite across restarts.
+- **Visual PDF Auto-Open & Per-Sentence Live Highlighting:**
+  - Importing a PDF immediately opens the visual PDF viewer and starts Page-1 offline **Kokoro (`af_heart`)** narration while background workers finish parsing and prefetch Chunks `N+1..N+3`.
+  - Preserved exact `(pageNumber, x0, y0, x1, y1)` line bounding boxes (`TextLineRect` → `PageHighlightRect`) through hyphen rejoining, citation filtering, and sentence splitting so each spoken sentence highlights accurately on the rendered PDF page with smooth auto-scrolling across columns and page boundaries.
+  - Expanded Table caption bounding boxes to encompass adjacent raw table cell rows while never speaking raw table cells; clicking or tapping any sentence jumps playback + highlight immediately.
+- **Natural Phrasing Polish:** Flattened soft PDF line wraps and rejoined hyphenated line breaks cleanly across `CitationFilter` and `ScientificDocumentParser`.
+
 ## [1.0.0] - 2026-12-29
 
 ### Added & Upgraded

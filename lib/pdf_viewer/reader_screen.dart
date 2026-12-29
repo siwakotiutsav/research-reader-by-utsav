@@ -12,7 +12,10 @@ import '../core/models/annotation_model.dart';
 import '../core/models/app_settings.dart';
 import '../core/models/paper.dart';
 import '../core/models/parsed_document.dart';
+import '../design_system/color_palettes.dart';
 import '../design_system/responsive_breakpoints.dart';
+import '../design_system/widgets/palette_switcher_button.dart';
+import '../document_parser/layout_models.dart';
 import '../document_parser/pdf_layout_extractor.dart';
 import '../document_parser/scientific_document_parser.dart';
 import '../library/library_controller.dart';
@@ -42,13 +45,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
   final _uuid = const Uuid();
 
   PdfTextSearcher? _textSearcher;
-  ReaderViewMode _viewMode = ReaderViewMode.split;
+  ReaderViewMode _viewMode = ReaderViewMode.pdf;
   bool _showSearchBar = false;
   bool _showSideTools = false;
   int _sideToolTab = 0; // 0 = Outline, 1 = Notes, 2 = Highlights, 3 = Bookmarks
   bool _isParsing = false;
   int _currentPage = 1;
-  String? _lastAutoScrolledBlockId;
+  String? _lastAutoScrolledSegmentKey;
 
   ParsedDocument? _parsedDoc;
   List<ResearchNote> _notes = const [];
@@ -82,7 +85,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final library = context.read<LibraryController>();
     final narration = context.read<NarrationController>();
 
-    var parsed = await library.loadParsedDocument(widget.paper.id);
+    // If narration is already streaming Page 1 of this newly imported PDF,
+    // bind immediately to its parsed document without interrupting audio!
+    var parsed =
+        (narration.activePaper?.id == widget.paper.id &&
+            narration.activeDocument != null)
+        ? narration.activeDocument
+        : await library.loadParsedDocument(widget.paper.id);
     if (parsed == null && File(widget.paper.filePath).existsSync()) {
       setState(() => _isParsing = true);
       narration.setLoadingPdfState(true);
@@ -92,6 +101,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
         final layout = await extractor.extractFromFile(
           widget.paper.filePath,
           passwordProvider: _promptPdfPassword,
+          onPageOneReady: (pageOne, totalPages) {
+            // Instant Page-1 parse if opening an unparsed PDF directly
+            parser
+                .parseInBackground(
+                  paperId: widget.paper.id,
+                  layout: ExtractedDocumentLayout(pages: [pageOne]),
+                  fallbackTitle: widget.paper.title,
+                )
+                .then((quickDoc) {
+                  if (mounted && _parsedDoc == null) {
+                    setState(() => _parsedDoc = quickDoc);
+                  }
+                })
+                .catchError((_) {});
+          },
         );
         parsed = await parser.parseInBackground(
           paperId: widget.paper.id,
@@ -99,6 +123,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
           fallbackTitle: widget.paper.title,
         );
         await library.saveParsedDocumentEdits(parsed);
+        if (narration.activePaper?.id == widget.paper.id) {
+          narration.upgradeToFullDocumentSeamless(
+            fullPaper: widget.paper,
+            fullDocument: parsed,
+          );
+        }
       } catch (_) {}
       narration.setLoadingPdfState(false);
       if (mounted) setState(() => _isParsing = false);
@@ -158,12 +188,47 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _syncScrollToActiveBlock(NarrationSegment? seg) {
-    if (seg == null || seg.blockId == _lastAutoScrolledBlockId) return;
-    _lastAutoScrolledBlockId = seg.blockId;
+    if (seg == null) return;
+    final segKey =
+        '${seg.blockId}:${seg.sentenceIndexInBlock}:${seg.pageNumber}';
+    if (segKey == _lastAutoScrolledSegmentKey) return;
+    _lastAutoScrolledSegmentKey = segKey;
 
-    // Sync PDF page if narration moved to a new page
-    if (_pdfController.isReady && seg.pageNumber != _currentPage) {
-      _pdfController.goToPage(pageNumber: seg.pageNumber);
+    // Smoothly auto-turn pages and scroll PDF viewport so the active sentence
+    // or figure/table highlight stays comfortably centered across columns & pages.
+    if (_pdfController.isReady) {
+      final b = seg.bounds;
+      if (b != null) {
+        try {
+          final pages = _pdfController.pages;
+          if (seg.pageNumber >= 1 && seg.pageNumber <= pages.length) {
+            final page = pages[seg.pageNumber - 1];
+            final pdfLeft = (b.left * page.width).clamp(0.0, page.width);
+            final pdfRight = (b.right * page.width).clamp(pdfLeft, page.width);
+            // Convert top-left normalized Y back to PDF bottom-left coordinates
+            final pdfTop = ((1.0 - b.top) * page.height).clamp(
+              0.0,
+              page.height,
+            );
+            final pdfBottom = ((1.0 - b.bottom) * page.height).clamp(
+              0.0,
+              pdfTop,
+            );
+            _pdfController.goToRectInsidePage(
+              pageNumber: seg.pageNumber,
+              rect: PdfRect(pdfLeft, pdfTop, pdfRight, pdfBottom),
+            );
+          } else if (seg.pageNumber != _currentPage) {
+            _pdfController.goToPage(pageNumber: seg.pageNumber);
+          }
+        } catch (_) {
+          if (seg.pageNumber != _currentPage) {
+            _pdfController.goToPage(pageNumber: seg.pageNumber);
+          }
+        }
+      } else if (seg.pageNumber != _currentPage) {
+        _pdfController.goToPage(pageNumber: seg.pageNumber);
+      }
     }
 
     // Sync Clean Reading View scroll
@@ -403,7 +468,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
         final activeSeg = narration.activePaper?.id == widget.paper.id
             ? narration.currentSegment
             : null;
-        if (narration.isPlaying) {
+        if (narration.activePaper?.id == widget.paper.id &&
+            narration.activeDocument != null &&
+            (_parsedDoc == null ||
+                narration.activeDocument!.blocks.length >
+                    _parsedDoc!.blocks.length)) {
+          _parsedDoc = narration.activeDocument;
+        }
+        if (narration.isPlaying || narration.isSynthesizing) {
           _syncScrollToActiveBlock(activeSeg);
         }
 
@@ -422,6 +494,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
           child: Scaffold(
             appBar: AppBar(
               automaticallyImplyLeading: !widget.embeddedInTab,
+              bottom: const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: PaletteAccentStripe(height: 3),
+              ),
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -461,6 +537,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       setState(() => _viewMode = s.first),
                 ),
                 const SizedBox(width: 8),
+                if (layout != ScreenLayoutClass.phone) ...[
+                  const PaletteSwitcherButton(compact: true),
+                  const SizedBox(width: 4),
+                ],
                 IconButton(
                   tooltip: 'Search in PDF (Ctrl+F)',
                   icon: const Icon(Icons.search_rounded),
@@ -684,43 +764,88 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   ),
                 ),
               ];
-              if (activeSeg != null &&
-                  activeSeg.pageNumber == page.pageNumber &&
-                  activeSeg.bounds != null) {
-                final b = activeSeg.bounds!;
+              if (activeSeg != null) {
+                final paletteExt = Theme.of(context)
+                    .extension<SitePaletteThemeExtension>();
                 final isFigOrTable = activeSeg.isFigureOrTableHighlight;
                 final fillColor = isFigOrTable
-                    ? Colors.teal.withValues(alpha: 0.22)
-                    : Colors.amber.withValues(alpha: 0.24);
+                    ? (paletteExt?.pdfFigureHighlightFill ??
+                          const Color(0xFF1E8E3E).withValues(alpha: 0.22))
+                    : (paletteExt?.pdfSentenceHighlightFill ??
+                          const Color(0xFF1A73E8).withValues(alpha: 0.22));
                 final borderColor = isFigOrTable
-                    ? Colors.teal.shade700
-                    : Colors.amber.shade700;
-                overlays.add(
-                  Positioned(
-                    left: b.left * pageRect.width,
-                    top: b.top * pageRect.height,
-                    width: ((b.right - b.left) * pageRect.width).clamp(
-                      24.0,
-                      pageRect.width,
-                    ),
-                    height: ((b.bottom - b.top) * pageRect.height).clamp(
-                      16.0,
-                      pageRect.height,
-                    ),
-                    child: IgnorePointer(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: fillColor,
-                          border: Border.all(
-                            color: borderColor,
-                            width: isFigOrTable ? 2.2 : 1.5,
+                    ? (paletteExt?.pdfFigureHighlightBorder ??
+                          const Color(0xFF1E8E3E))
+                    : (paletteExt?.pdfSentenceHighlightBorder ??
+                          const Color(0xFF1A73E8));
+
+                final pageRects = activeSeg.effectiveHighlightRects
+                    .where((r) => r.pageNumber == page.pageNumber)
+                    .toList();
+
+                for (var idx = 0; idx < pageRects.length; idx++) {
+                  final b = pageRects[idx].bounds;
+                  final leftPx = (b.left * pageRect.width - 2).clamp(
+                    0.0,
+                    pageRect.width,
+                  );
+                  final topPx = (b.top * pageRect.height - 1.5).clamp(
+                    0.0,
+                    pageRect.height,
+                  );
+                  final widthPx = ((b.right - b.left) * pageRect.width + 4)
+                      .clamp(20.0, pageRect.width - leftPx);
+                  final heightPx = ((b.bottom - b.top) * pageRect.height + 3)
+                      .clamp(14.0, pageRect.height - topPx);
+
+                  overlays.add(
+                    Positioned(
+                      left: leftPx,
+                      top: topPx,
+                      width: widthPx,
+                      height: heightPx,
+                      child: IgnorePointer(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          decoration: BoxDecoration(
+                            color: fillColor,
+                            border: Border.all(
+                              color: borderColor,
+                              width: isFigOrTable ? 2.2 : 1.4,
+                            ),
+                            borderRadius: BorderRadius.circular(4),
                           ),
-                          borderRadius: BorderRadius.circular(4),
+                          child: isFigOrTable && idx == 0
+                              ? Align(
+                                  alignment: Alignment.topRight,
+                                  child: Container(
+                                    margin: const EdgeInsets.all(3),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: borderColor,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      activeSeg.isAiSummarized
+                                          ? 'AI Summary'
+                                          : 'Figure / Table',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : null,
                         ),
                       ),
                     ),
-                  ),
-                );
+                  );
+                }
               }
               return overlays;
             },

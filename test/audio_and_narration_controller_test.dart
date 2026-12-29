@@ -452,4 +452,94 @@ void main() {
     expect(restoredController.settings.selectedVoiceId, 'kokoro-am-michael');
     restoredController.dispose();
   });
+
+  test('click/tap on exact sentence bounding box cancels current audio and jumps directly to that sentence', () async {
+    final paper = Paper(
+      id: 'p_tap_sent',
+      title: 'Multi-Sentence Precision',
+      fileName: 'sent.pdf',
+      filePath: '/tmp/sent.pdf',
+      fileHash: 'hash_sent',
+      importedAt: DateTime.now(),
+    );
+    await repo.upsertPaper(paper);
+
+    const s1 = 'First sentence sits on the upper line.';
+    const s2 = 'Second sentence sits on the lower line.';
+    const body = '$s1 $s2';
+
+    final doc = ParsedDocument(
+      paperId: paper.id,
+      detectedTitle: paper.title,
+      detectedAuthors: const ['Utsav Siwakoti'],
+      sections: const [],
+      blocks: const [
+        DocumentBlock(
+          id: 'b0',
+          index: 0,
+          type: DocumentBlockType.title,
+          rawText: 'Multi-Sentence Precision',
+          cleanText: 'Multi-Sentence Precision',
+          pageNumber: 1,
+          bounds: NormalizedRect(left: 0.1, top: 0.05, right: 0.9, bottom: 0.1),
+        ),
+        DocumentBlock(
+          id: 'b1',
+          index: 1,
+          type: DocumentBlockType.bodyParagraph,
+          rawText: body,
+          cleanText: body,
+          pageNumber: 1,
+          bounds: NormalizedRect(
+            left: 0.1,
+            top: 0.20,
+            right: 0.48,
+            bottom: 0.30,
+          ),
+          lineRects: [
+            TextLineRect(
+              pageNumber: 1,
+              bounds: NormalizedRect(
+                left: 0.1,
+                top: 0.20,
+                right: 0.48,
+                bottom: 0.23,
+              ),
+              startOffset: 0,
+              endOffset: 38,
+              text: s1,
+            ),
+            TextLineRect(
+              pageNumber: 1,
+              bounds: NormalizedRect(
+                left: 0.1,
+                top: 0.27,
+                right: 0.48,
+                bottom: 0.30,
+              ),
+              startOffset: 39,
+              endOffset: 78,
+              text: s2,
+            ),
+          ],
+        ),
+      ],
+      parsedAt: DateTime.now(),
+    );
+
+    await controller.loadPaper(paper: paper, document: doc, autoPlay: true);
+    expect(controller.currentIndex, 0);
+
+    final cancelsBefore = fakeBackend.cancelCalls;
+    // Tap directly on sentence 2 (y = 0.285)
+    final hit = await controller.playFromPdfTap(
+      pageNumber: 1,
+      normalizedX: 0.25,
+      normalizedY: 0.285,
+    );
+    expect(hit, isTrue);
+    expect(fakeBackend.cancelCalls, greaterThan(cancelsBefore));
+    expect(controller.currentSegment?.displayText, s2);
+    expect(controller.currentSegment?.bounds?.top, closeTo(0.27, 0.001));
+  });
 }

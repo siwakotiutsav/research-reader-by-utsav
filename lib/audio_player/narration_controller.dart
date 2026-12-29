@@ -540,8 +540,8 @@ class NarrationController extends ChangeNotifier {
     }
   }
 
-  /// Jumps accurately to the segment matching a clicked PDF page & normalized
-  /// tap point (column-aware bounding-box hit-testing).
+  /// Jumps accurately to the exact sentence matching a clicked PDF page &
+  /// normalized tap point (per-sentence lineRect hit-testing + column-aware fallback).
   Future<bool> playFromPdfTap({
     required int pageNumber,
     required double normalizedX,
@@ -549,7 +549,23 @@ class NarrationController extends ChangeNotifier {
   }) async {
     if (_queue.isEmpty) return false;
 
-    // 1. Exact bounding-box hit on the tapped page
+    // 1. Exact per-sentence lineRect hit on the tapped page
+    for (var i = 0; i < _queue.length; i++) {
+      final seg = _queue[i];
+      for (final hr in seg.effectiveHighlightRects) {
+        if (hr.pageNumber != pageNumber) continue;
+        final b = hr.bounds;
+        if (normalizedX >= b.left - 0.015 &&
+            normalizedX <= b.right + 0.015 &&
+            normalizedY >= b.top - 0.01 &&
+            normalizedY <= b.bottom + 0.01) {
+          await playFromSegmentIndex(i);
+          return true;
+        }
+      }
+    }
+
+    // 2. Fallback: exact block bounding-box hit on the tapped page
     for (var i = 0; i < _queue.length; i++) {
       final seg = _queue[i];
       if (seg.pageNumber != pageNumber || seg.bounds == null) continue;
@@ -563,25 +579,27 @@ class NarrationController extends ChangeNotifier {
       }
     }
 
-    // 2. Nearest bounding box in the SAME column half so we never jump across columns
+    // 3. Nearest bounding box in the SAME column half so we never jump across columns
     int? bestIdx;
     var bestDist = double.infinity;
     final tappedLeftHalf = normalizedX < 0.5;
     for (var i = 0; i < _queue.length; i++) {
       final seg = _queue[i];
-      if (seg.pageNumber != pageNumber || seg.bounds == null) continue;
-      final b = seg.bounds!;
-      final segCenterX = (b.left + b.right) / 2.0;
-      final isFullWidth = (b.right - b.left) > 0.52;
-      if (!isFullWidth && (segCenterX < 0.5) != tappedLeftHalf) {
-        continue;
-      }
-      final cy = (b.top + b.bottom) / 2.0;
-      final dist =
-          (cy - normalizedY).abs() + (segCenterX - normalizedX).abs() * 0.25;
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
+      for (final hr in seg.effectiveHighlightRects) {
+        if (hr.pageNumber != pageNumber) continue;
+        final b = hr.bounds;
+        final segCenterX = (b.left + b.right) / 2.0;
+        final isFullWidth = (b.right - b.left) > 0.52;
+        if (!isFullWidth && (segCenterX < 0.5) != tappedLeftHalf) {
+          continue;
+        }
+        final cy = (b.top + b.bottom) / 2.0;
+        final dist =
+            (cy - normalizedY).abs() + (segCenterX - normalizedX).abs() * 0.25;
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
       }
     }
 

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../ai_engine/smart_narration_provider.dart';
 import '../core/models/app_settings.dart';
 import '../core/models/parsed_document.dart';
@@ -22,6 +24,7 @@ class NarrationSegment {
     this.sectionId,
     this.sectionTitle,
     this.bounds,
+    this.highlightRects = const [],
     this.isFigureOrTableHighlight = false,
     this.isAiSummarized = false,
     this.rawCaptionForAi,
@@ -41,12 +44,25 @@ class NarrationSegment {
   final String? sectionTitle;
   final NormalizedRect? bounds;
 
+  /// Exact per-line / per-sentence (or full figure/table) highlight bounding
+  /// boxes mapped back to original PDF page coordinates.
+  final List<PageHighlightRect> highlightRects;
+
   /// True when this segment represents a detected Figure or Table whose PDF
   /// bounding box should be visually highlighted while speaking its summary.
   final bool isFigureOrTableHighlight;
   final bool isAiSummarized;
   final String? rawCaptionForAi;
   final String? surroundingContextForAi;
+
+  /// Convenience getter returning [highlightRects] or falling back to [bounds].
+  List<PageHighlightRect> get effectiveHighlightRects {
+    if (highlightRects.isNotEmpty) return highlightRects;
+    if (bounds != null) {
+      return [PageHighlightRect(pageNumber: pageNumber, bounds: bounds!)];
+    }
+    return const [];
+  }
 
   NarrationSegment copyWith({
     String? displayText,
@@ -66,6 +82,7 @@ class NarrationSegment {
       sectionId: sectionId,
       sectionTitle: sectionTitle,
       bounds: bounds,
+      highlightRects: highlightRects,
       isFigureOrTableHighlight: isFigureOrTableHighlight,
       isAiSummarized: isAiSummarized ?? this.isAiSummarized,
       rawCaptionForAi: rawCaptionForAi,
@@ -387,6 +404,7 @@ class NarrationPipeline {
         );
       } else {
         final sentences = sentenceSplitter.split(displayClean);
+        var cleanCursor = 0;
         for (var si = 0; si < sentences.length; si++) {
           final sentence = sentences[si];
           final spoken = prepareSpokenText(
@@ -396,13 +414,26 @@ class NarrationPipeline {
           );
           if (spoken.isEmpty) continue;
           final isLastInParagraph = si == sentences.length - 1;
+          final sentStart = displayClean.indexOf(sentence, cleanCursor);
+          final resolvedStart = sentStart >= 0 ? sentStart : cleanCursor;
+          final resolvedEnd = resolvedStart + sentence.length;
+          cleanCursor = resolvedEnd;
+
+          final mapped = _mapSentenceToHighlightRects(
+            block: block,
+            sentence: sentence,
+            cleanFullText: displayClean,
+            cleanStart: resolvedStart,
+            cleanEnd: resolvedEnd,
+          );
+
           segments.add(
             NarrationSegment(
               segmentIndex: segments.length,
               blockId: block.id,
               blockIndex: block.index,
               blockType: block.type,
-              pageNumber: block.pageNumber,
+              pageNumber: mapped.pageNumber,
               displayText: sentence,
               spokenText: spoken,
               pauseAfterMs: isLastInParagraph
@@ -411,7 +442,8 @@ class NarrationPipeline {
               sentenceIndexInBlock: si,
               sectionId: block.sectionId,
               sectionTitle: block.sectionTitle,
-              bounds: block.bounds,
+              bounds: mapped.bounds,
+              highlightRects: mapped.rects,
             ),
           );
         }
@@ -478,6 +510,112 @@ class NarrationPipeline {
       }
     }
     return segment;
+  }
+
+  /// Maps a cleaned sentence back to its original PDF line bounding box(es)
+  /// stored in [block.lineRects], so live highlighting stays aligned even after
+  /// citation stripping, hyphen rejoining, and cross-page paragraph wraps.
+  ({int pageNumber, NormalizedRect? bounds, List<PageHighlightRect> rects})
+  _mapSentenceToHighlightRects({
+    required DocumentBlock block,
+    required String sentence,
+    required String cleanFullText,
+    required int cleanStart,
+    required int cleanEnd,
+  }) {
+    if (block.lineRects.isEmpty) {
+      return (
+        pageNumber: block.pageNumber,
+        bounds: block.bounds,
+        rects: block.bounds != null
+            ? [
+                PageHighlightRect(
+                  pageNumber: block.pageNumber,
+                  bounds: block.bounds!,
+                ),
+              ]
+            : const [],
+      );
+    }
+
+    final rawLen = block.cleanText.isNotEmpty
+        ? block.cleanText.length
+        : block.lineRects.last.endOffset;
+    final cleanLen = math.max(1, cleanFullText.length);
+
+    // 1. Try direct word-anchor matching in block.cleanText for exact alignment
+    int mappedStart = ((cleanStart / cleanLen) * rawLen).floor();
+    int mappedEnd = ((cleanEnd / cleanLen) * rawLen).ceil();
+
+    final words = sentence
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 3)
+        .toList();
+    if (words.isNotEmpty && block.cleanText.isNotEmpty) {
+      final anchorStart = words.take(3).join(' ');
+      final searchFrom = math.max(0, mappedStart - 60);
+      final hitStart = block.cleanText.indexOf(anchorStart, searchFrom);
+      if (hitStart >= 0) {
+        mappedStart = hitStart;
+      }
+      final anchorEnd = words.length >= 3
+          ? words.sublist(words.length - 3).join(' ')
+          : words.last;
+      final hitEnd = block.cleanText.indexOf(anchorEnd, mappedStart);
+      if (hitEnd >= 0) {
+        mappedEnd = hitEnd + anchorEnd.length;
+      }
+    }
+
+    if (mappedEnd <= mappedStart) {
+      mappedEnd = math.min(rawLen, mappedStart + math.max(1, sentence.length));
+    }
+
+    final matched = <PageHighlightRect>[];
+    for (final lr in block.lineRects) {
+      final overlaps = lr.endOffset > mappedStart && lr.startOffset < mappedEnd;
+      if (overlaps) {
+        matched.add(
+          PageHighlightRect(pageNumber: lr.pageNumber, bounds: lr.bounds),
+        );
+      }
+    }
+
+    if (matched.isEmpty) {
+      // Fallback to nearest line rect by offset
+      TextLineRect best = block.lineRects.first;
+      var bestDist = (best.startOffset - mappedStart).abs();
+      for (final lr in block.lineRects) {
+        final d = (lr.startOffset - mappedStart).abs();
+        if (d < bestDist) {
+          best = lr;
+          bestDist = d;
+        }
+      }
+      matched.add(
+        PageHighlightRect(pageNumber: best.pageNumber, bounds: best.bounds),
+      );
+    }
+
+    final primaryPage = matched.first.pageNumber;
+    final primaryPageRects = matched.where((r) => r.pageNumber == primaryPage);
+    var left = 1.0;
+    var top = 1.0;
+    var right = 0.0;
+    var bottom = 0.0;
+    for (final r in primaryPageRects) {
+      left = math.min(left, r.bounds.left);
+      top = math.min(top, r.bounds.top);
+      right = math.max(right, r.bounds.right);
+      bottom = math.max(bottom, r.bounds.bottom);
+    }
+    final union = NormalizedRect(
+      left: left.clamp(0.0, 1.0),
+      top: top.clamp(0.0, 1.0),
+      right: right.clamp(0.0, 1.0),
+      bottom: bottom.clamp(0.0, 1.0),
+    );
+    return (pageNumber: primaryPage, bounds: union, rects: matched);
   }
 
   int? _findResearchBodyStartIndex(ParsedDocument document) {

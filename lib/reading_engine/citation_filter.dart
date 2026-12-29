@@ -48,11 +48,13 @@ class CitationFilter {
     if (input.trim().isEmpty) return input;
     var text = input;
 
-    // 1. Rejoin any stray hyphenated line breaks left in raw extracted prose
+    // 1. Rejoin hyphenated line breaks (`trans-\nformer` -> `transformer`) and
+    //    flatten soft PDF line wraps so speech flows naturally without pauses.
     text = text.replaceAllMapped(
-      RegExp(r'([A-Za-z]{2,})-\s*\n\s*([a-z]{2,})'),
+      RegExp(r'([A-Za-z]{2,})-\s*\r?\n\s*([a-z]{2,})'),
       (m) => '${m.group(1)}${m.group(2)}',
     );
+    text = text.replaceAll(RegExp(r'\s*\r?\n\s*'), ' ');
 
     // 2. Remove numeric bracket citations unless preceded by math interval context
     text = text.replaceAllMapped(_numericBracketCitation, (match) {

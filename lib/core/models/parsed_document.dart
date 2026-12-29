@@ -52,6 +52,52 @@ class NormalizedRect {
   }
 }
 
+/// Exact PDF line bounding box preserved during cleaning & chunking so every
+/// spoken sentence maps back to its original `(pageNumber, x0, y0, x1, y1)`.
+class TextLineRect {
+  const TextLineRect({
+    required this.pageNumber,
+    required this.bounds,
+    required this.startOffset,
+    required this.endOffset,
+    this.text = '',
+  });
+
+  final int pageNumber;
+  final NormalizedRect bounds;
+  final int startOffset;
+  final int endOffset;
+  final String text;
+
+  Map<String, dynamic> toJson() => {
+    'p': pageNumber,
+    'b': bounds.toJson(),
+    's': startOffset,
+    'e': endOffset,
+    if (text.isNotEmpty) 't': text,
+  };
+
+  factory TextLineRect.fromJson(Map<String, dynamic> json) {
+    return TextLineRect(
+      pageNumber: json['p'] as int? ?? 1,
+      bounds: NormalizedRect.fromJson(
+        (json['b'] as Map<String, dynamic>?) ?? const {},
+      ),
+      startOffset: json['s'] as int? ?? 0,
+      endOffset: json['e'] as int? ?? 0,
+      text: json['t'] as String? ?? '',
+    );
+  }
+}
+
+/// A single highlight rectangle bound to a specific PDF page.
+class PageHighlightRect {
+  const PageHighlightRect({required this.pageNumber, required this.bounds});
+
+  final int pageNumber;
+  final NormalizedRect bounds;
+}
+
 class DocumentBlock {
   const DocumentBlock({
     required this.id,
@@ -65,6 +111,7 @@ class DocumentBlock {
     this.headingLevel = 0,
     this.columnIndex = 0,
     this.bounds,
+    this.lineRects = const [],
     this.includeInDefaultNarration = true,
     this.userEditedText,
   });
@@ -80,6 +127,7 @@ class DocumentBlock {
   final int headingLevel;
   final int columnIndex;
   final NormalizedRect? bounds;
+  final List<TextLineRect> lineRects;
   final bool includeInDefaultNarration;
   final String? userEditedText;
 
@@ -107,6 +155,7 @@ class DocumentBlock {
     int? headingLevel,
     int? columnIndex,
     NormalizedRect? bounds,
+    List<TextLineRect>? lineRects,
     bool? includeInDefaultNarration,
     String? userEditedText,
   }) {
@@ -122,6 +171,7 @@ class DocumentBlock {
       headingLevel: headingLevel ?? this.headingLevel,
       columnIndex: columnIndex ?? this.columnIndex,
       bounds: bounds ?? this.bounds,
+      lineRects: lineRects ?? this.lineRects,
       includeInDefaultNarration:
           includeInDefaultNarration ?? this.includeInDefaultNarration,
       userEditedText: userEditedText ?? this.userEditedText,
@@ -140,6 +190,8 @@ class DocumentBlock {
     'headingLevel': headingLevel,
     'columnIndex': columnIndex,
     'bounds': bounds?.toJson(),
+    if (lineRects.isNotEmpty)
+      'lineRects': lineRects.map((r) => r.toJson()).toList(),
     'includeInDefaultNarration': includeInDefaultNarration,
     'userEditedText': userEditedText,
   };
@@ -162,6 +214,10 @@ class DocumentBlock {
       bounds: json['bounds'] != null
           ? NormalizedRect.fromJson(json['bounds'] as Map<String, dynamic>)
           : null,
+      lineRects: (json['lineRects'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(TextLineRect.fromJson)
+          .toList(),
       includeInDefaultNarration:
           json['includeInDefaultNarration'] as bool? ?? true,
       userEditedText: json['userEditedText'] as String?,

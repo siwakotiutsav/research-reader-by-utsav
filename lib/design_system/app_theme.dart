@@ -1,89 +1,97 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'app_colors.dart';
+import 'color_palettes.dart';
 
 class AppTheme {
   AppTheme._();
 
-  static ThemeData light({bool highContrast = false}) {
-    final border = highContrast
-        ? const Color(0xFF1E293B)
-        : AppColors.lightBorder;
-    final primary = highContrast
-        ? const Color(0xFF0F2540)
-        : AppColors.lightPrimary;
+  static ThemeData light({
+    String paletteId = SiteColorPalettes.defaultPaletteId,
+    bool highContrast = false,
+  }) {
+    final palette = SiteColorPalettes.byId(paletteId);
+    final tokens = palette.light;
+    final border = highContrast ? const Color(0xFF1E293B) : tokens.border;
+    final primary = highContrast ? tokens.primaryActive : tokens.primary;
     final secondaryText = highContrast
         ? const Color(0xFF1E293B)
-        : AppColors.lightTextSecondary;
+        : tokens.textSecondary;
 
     final scheme = ColorScheme.light(
       primary: primary,
-      onPrimary: Colors.white,
-      primaryContainer: AppColors.lightPrimaryContainer,
-      onPrimaryContainer: primary,
-      secondary: AppColors.lightAccent,
-      onSecondary: Colors.white,
-      secondaryContainer: AppColors.lightAccentSoft,
-      onSecondaryContainer: const Color(0xFF78350F),
-      surface: AppColors.lightSurface,
-      onSurface: AppColors.lightTextPrimary,
-      surfaceContainerHighest: AppColors.lightSurfaceAlt,
+      onPrimary: tokens.onPrimary,
+      primaryContainer: tokens.primaryContainer,
+      onPrimaryContainer: tokens.onPrimaryContainer,
+      secondary: tokens.secondary,
+      onSecondary: tokens.onSecondary,
+      secondaryContainer: tokens.secondaryContainer,
+      onSecondaryContainer: tokens.onSecondaryContainer,
+      surface: tokens.surface,
+      onSurface: tokens.textPrimary,
+      surfaceContainerHighest: tokens.surfaceAlt,
       onSurfaceVariant: secondaryText,
       outline: border,
       outlineVariant: border,
-      error: AppColors.error,
+      error: tokens.error,
     );
 
     return _buildTheme(
+      palette: palette,
+      brightness: Brightness.light,
       scheme: scheme,
-      scaffoldBg: AppColors.lightBackground,
-      cardColor: AppColors.lightSurface,
+      scaffoldBg: tokens.background,
+      cardColor: tokens.surface,
       borderColor: border,
-      textPrimary: AppColors.lightTextPrimary,
+      textPrimary: tokens.textPrimary,
       textSecondary: secondaryText,
     );
   }
 
-  static ThemeData dark({bool highContrast = false}) {
-    final border = highContrast
-        ? const Color(0xFF94A3B8)
-        : AppColors.darkBorder;
-    final primary = highContrast
-        ? const Color(0xFF93C5FD)
-        : AppColors.darkPrimary;
+  static ThemeData dark({
+    String paletteId = SiteColorPalettes.defaultPaletteId,
+    bool highContrast = false,
+  }) {
+    final palette = SiteColorPalettes.byId(paletteId);
+    final tokens = palette.dark;
+    final border = highContrast ? const Color(0xFF94A3B8) : tokens.border;
+    final primary = highContrast ? tokens.primaryHover : tokens.primary;
     final secondaryText = highContrast
         ? const Color(0xFFE2E8F0)
-        : AppColors.darkTextSecondary;
+        : tokens.textSecondary;
 
     final scheme = ColorScheme.dark(
       primary: primary,
-      onPrimary: const Color(0xFF0A192F),
-      primaryContainer: AppColors.darkPrimaryContainer,
-      onPrimaryContainer: const Color(0xFFDBEAFE),
-      secondary: AppColors.darkAccent,
-      onSecondary: const Color(0xFF1F1300),
-      secondaryContainer: AppColors.darkAccentSoft,
-      onSecondaryContainer: const Color(0xFFFDE68A),
-      surface: AppColors.darkSurface,
-      onSurface: AppColors.darkTextPrimary,
-      surfaceContainerHighest: AppColors.darkSurfaceAlt,
+      onPrimary: tokens.onPrimary,
+      primaryContainer: tokens.primaryContainer,
+      onPrimaryContainer: tokens.onPrimaryContainer,
+      secondary: tokens.secondary,
+      onSecondary: tokens.onSecondary,
+      secondaryContainer: tokens.secondaryContainer,
+      onSecondaryContainer: tokens.onSecondaryContainer,
+      surface: tokens.surface,
+      onSurface: tokens.textPrimary,
+      surfaceContainerHighest: tokens.surfaceAlt,
       onSurfaceVariant: secondaryText,
       outline: border,
       outlineVariant: border,
-      error: const Color(0xFFF87171),
+      error: tokens.error,
     );
 
     return _buildTheme(
+      palette: palette,
+      brightness: Brightness.dark,
       scheme: scheme,
-      scaffoldBg: AppColors.darkBackground,
-      cardColor: AppColors.darkSurface,
+      scaffoldBg: tokens.background,
+      cardColor: tokens.surface,
       borderColor: border,
-      textPrimary: AppColors.darkTextPrimary,
+      textPrimary: tokens.textPrimary,
       textSecondary: secondaryText,
     );
   }
 
   static ThemeData _buildTheme({
+    required SiteColorPalette palette,
+    required Brightness brightness,
     required ColorScheme scheme,
     required Color scaffoldBg,
     required Color cardColor,
@@ -91,11 +99,17 @@ class AppTheme {
     required Color textPrimary,
     required Color textSecondary,
   }) {
+    final paletteExt = SitePaletteThemeExtension.fromPalette(
+      palette,
+      brightness: brightness,
+    );
+
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: scaffoldBg,
       dividerColor: borderColor,
+      extensions: [paletteExt],
       dividerTheme: DividerThemeData(
         color: borderColor,
         thickness: 1,
