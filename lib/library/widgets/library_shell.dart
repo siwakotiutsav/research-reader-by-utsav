@@ -1,0 +1,374 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../../audio_player/narration_controller.dart';
+import '../../audio_player/widgets/mini_audio_player.dart';
+import '../../core/models/app_settings.dart';
+import '../../core/models/paper.dart';
+import '../../design_system/responsive_breakpoints.dart';
+import '../../design_system/widgets/brand_logo.dart';
+import '../../pdf_viewer/reader_screen.dart';
+import '../../settings/settings_screen.dart';
+import '../library_controller.dart';
+import 'left_navigation_panel.dart';
+import 'paper_details_panel.dart';
+import 'paper_list_panel.dart';
+
+/// Adaptive multi-platform shell:
+/// - Desktop (>= 1120px): Resizable & collapsible Zotero 3-panel layout
+/// - Tablet (700–1119px): Adaptive 2-panel layout + slide-over detail sheet
+/// - Phone (< 700px): Single-panel layout with bottom navigation
+///   (Library, Collections, Reader, Settings) + persistent mini audio player
+class LibraryShell extends StatefulWidget {
+  const LibraryShell({super.key});
+
+  @override
+  State<LibraryShell> createState() => _LibraryShellState();
+}
+
+class _LibraryShellState extends State<LibraryShell> {
+  double _leftPanelWidth = 264;
+  double _rightPanelWidth = 340;
+  bool _showLeftPanel = true;
+  bool _showRightPanel = true;
+  int _phoneTabIndex = 0;
+
+  Future<void> _openReader(Paper paper, {bool autoPlay = false}) async {
+    final library = context.read<LibraryController>();
+    final narration = context.read<NarrationController>();
+    library.selectPaper(paper.id);
+    await library.updateSettings(
+      library.settings.copyWith(lastOpenedPaperId: paper.id),
+    );
+
+    final parsed = await library.loadParsedDocument(paper.id);
+    if (parsed != null) {
+      await narration.loadPaper(
+        paper: paper,
+        document: parsed,
+        mode: ReadingMode.continueReading,
+        autoPlay: autoPlay,
+      );
+    }
+
+    if (!mounted) return;
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(paper: paper)));
+    await library.reloadAll();
+  }
+
+  Future<void> _listenDirectly(Paper paper) async {
+    final library = context.read<LibraryController>();
+    final narration = context.read<NarrationController>();
+    library.selectPaper(paper.id);
+    final parsed = await library.loadParsedDocument(paper.id);
+    if (parsed == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Opening reader to parse this PDF before starting narration...',
+            ),
+          ),
+        );
+      }
+      await _openReader(paper, autoPlay: true);
+      return;
+    }
+    await narration.loadPaper(
+      paper: paper,
+      document: parsed,
+      mode: ReadingMode.continueReading,
+      autoPlay: true,
+    );
+  }
+
+  void _openSettings() {
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+  }
+
+  void _showTabletOrPhoneDetails(Paper paper) {
+    context.read<LibraryController>().selectPaper(paper.id);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.82,
+        child: PaperDetailsPanel(
+          onOpenPaper: (p) {
+            Navigator.of(context).pop();
+            _openReader(p);
+          },
+          onListenPaper: (p) {
+            Navigator.of(context).pop();
+            _listenDirectly(p);
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = ResponsiveBreakpoints.of(context);
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.comma, control: true):
+            _openSettings,
+      },
+      child: Focus(
+        autofocus: true,
+        child: switch (layout) {
+          ScreenLayoutClass.desktop => _buildDesktopLayout(context),
+          ScreenLayoutClass.tablet => _buildTabletLayout(context),
+          ScreenLayoutClass.phone => _buildPhoneLayout(context),
+        },
+      ),
+    );
+  }
+
+  Widget _buildDesktopLayout(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: Column(
+        children: [
+          // Top compact panel control bar
+          Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              border: Border(
+                bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+              ),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: _showLeftPanel
+                      ? 'Collapse navigation panel'
+                      : 'Expand navigation panel',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    _showLeftPanel
+                        ? Icons.view_sidebar_rounded
+                        : Icons.view_sidebar_outlined,
+                    size: 19,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showLeftPanel = !_showLeftPanel),
+                ),
+                if (!_showLeftPanel) ...[
+                  const SizedBox(width: 8),
+                  const BrandLogo(iconSize: 24),
+                ],
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: _openSettings,
+                  icon: const Icon(Icons.record_voice_over_outlined, size: 17),
+                  label: const Text('Voices & Settings'),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: _showRightPanel
+                      ? 'Collapse paper details'
+                      : 'Expand paper details',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    _showRightPanel
+                        ? Icons.info_rounded
+                        : Icons.info_outline_rounded,
+                    size: 19,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showRightPanel = !_showRightPanel),
+                ),
+              ],
+            ),
+          ),
+          // Resizable 3-panel body
+          Expanded(
+            child: Row(
+              children: [
+                if (_showLeftPanel) ...[
+                  SizedBox(
+                    width: _leftPanelWidth,
+                    child: LeftNavigationPanel(onOpenSettings: _openSettings),
+                  ),
+                  _ResizeDivider(
+                    onDrag: (dx) => setState(() {
+                      _leftPanelWidth = (_leftPanelWidth + dx).clamp(
+                        210.0,
+                        380.0,
+                      );
+                    }),
+                  ),
+                ],
+                Expanded(
+                  child: PaperListPanel(
+                    onSelectPaper: (p) =>
+                        context.read<LibraryController>().selectPaper(p.id),
+                    onOpenPaper: _openReader,
+                    onListenPaper: _listenDirectly,
+                  ),
+                ),
+                if (_showRightPanel) ...[
+                  _ResizeDivider(
+                    onDrag: (dx) => setState(() {
+                      _rightPanelWidth = (_rightPanelWidth - dx).clamp(
+                        260.0,
+                        460.0,
+                      );
+                    }),
+                  ),
+                  SizedBox(
+                    width: _rightPanelWidth,
+                    child: PaperDetailsPanel(
+                      onOpenPaper: _openReader,
+                      onListenPaper: _listenDirectly,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const MiniAudioPlayer(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabletLayout(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const BrandLogo(iconSize: 28),
+        actions: [
+          IconButton(
+            tooltip: 'Settings & Voices',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: _openSettings,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 248,
+                  child: LeftNavigationPanel(onOpenSettings: _openSettings),
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: PaperListPanel(
+                    onSelectPaper: _showTabletOrPhoneDetails,
+                    onOpenPaper: _openReader,
+                    onListenPaper: _listenDirectly,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const MiniAudioPlayer(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhoneLayout(BuildContext context) {
+    final library = context.watch<LibraryController>();
+    final activePaper =
+        library.selectedPaper ??
+        library.allPapers.where((p) => !p.isTrashed).firstOrNull;
+
+    final body = switch (_phoneTabIndex) {
+      0 => PaperListPanel(
+        isCompact: true,
+        onSelectPaper: _showTabletOrPhoneDetails,
+        onOpenPaper: _openReader,
+        onListenPaper: _listenDirectly,
+      ),
+      1 => LeftNavigationPanel(
+        onNavItemSelected: () => setState(() => _phoneTabIndex = 0),
+      ),
+      2 =>
+        activePaper != null
+            ? ReaderScreen(paper: activePaper, embeddedInTab: true)
+            : const EmptyStateView(
+                icon: Icons.chrome_reader_mode_outlined,
+                title: 'No paper open yet',
+                subtitle: 'Select or import a research PDF from your Library to read and listen.',
+              ),
+      _ => const SettingsScreen(embeddedInTab: true),
+    };
+
+    return Scaffold(
+      appBar: _phoneTabIndex <= 1
+          ? AppBar(title: const BrandLogo(iconSize: 26))
+          : null,
+      body: Column(
+        children: [
+          Expanded(child: body),
+          const MiniAudioPlayer(),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _phoneTabIndex,
+        onDestinationSelected: (idx) => setState(() => _phoneTabIndex = idx),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.library_books_outlined),
+            selectedIcon: Icon(Icons.library_books_rounded),
+            label: 'Library',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.folder_outlined),
+            selectedIcon: Icon(Icons.folder_rounded),
+            label: 'Collections',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.auto_stories_outlined),
+            selectedIcon: Icon(Icons.auto_stories_rounded),
+            label: 'Reader',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings_rounded),
+            label: 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ResizeDivider extends StatelessWidget {
+  const _ResizeDivider({required this.onDrag});
+
+  final ValueChanged<double> onDrag;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
+        child: Container(
+          width: 6,
+          alignment: Alignment.center,
+          child: VerticalDivider(
+            width: 1,
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}

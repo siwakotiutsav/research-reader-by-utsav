@@ -1,0 +1,1147 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
+
+import '../audio_player/narration_controller.dart';
+import '../audio_player/widgets/mini_audio_player.dart';
+import '../core/models/annotation_model.dart';
+import '../core/models/app_settings.dart';
+import '../core/models/paper.dart';
+import '../core/models/parsed_document.dart';
+import '../design_system/responsive_breakpoints.dart';
+import '../document_parser/pdf_layout_extractor.dart';
+import '../document_parser/scientific_document_parser.dart';
+import '../library/library_controller.dart';
+import '../reading_engine/narration_pipeline.dart';
+
+enum ReaderViewMode { pdf, clean, split }
+
+class ReaderScreen extends StatefulWidget {
+  const ReaderScreen({
+    super.key,
+    required this.paper,
+    this.embeddedInTab = false,
+  });
+
+  final Paper paper;
+  final bool embeddedInTab;
+
+  @override
+  State<ReaderScreen> createState() => _ReaderScreenState();
+}
+
+class _ReaderScreenState extends State<ReaderScreen> {
+  final _pdfController = PdfViewerController();
+  final _searchCtrl = TextEditingController();
+  final _pipeline = const NarrationPipeline();
+  final _blockKeys = <String, GlobalKey>{};
+  final _uuid = const Uuid();
+
+  PdfTextSearcher? _textSearcher;
+  ReaderViewMode _viewMode = ReaderViewMode.split;
+  bool _showSearchBar = false;
+  bool _showSideTools = false;
+  int _sideToolTab = 0; // 0 = Outline, 1 = Notes, 2 = Highlights, 3 = Bookmarks
+  bool _isParsing = false;
+  int _currentPage = 1;
+  String? _lastAutoScrolledBlockId;
+
+  ParsedDocument? _parsedDoc;
+  List<ResearchNote> _notes = const [];
+  List<PaperAnnotation> _annotations = const [];
+  List<PaperBookmark> _bookmarks = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDocumentAndMeta();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final layout = ResponsiveBreakpoints.of(context);
+    if (layout != ScreenLayoutClass.desktop &&
+        _viewMode == ReaderViewMode.split) {
+      _viewMode = ReaderViewMode.pdf;
+    }
+  }
+
+  @override
+  void dispose() {
+    _textSearcher?.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadDocumentAndMeta() async {
+    final library = context.read<LibraryController>();
+    final narration = context.read<NarrationController>();
+
+    var parsed = await library.loadParsedDocument(widget.paper.id);
+    if (parsed == null && File(widget.paper.filePath).existsSync()) {
+      setState(() => _isParsing = true);
+      try {
+        const extractor = PdfLayoutExtractor();
+        const parser = ScientificDocumentParser();
+        final layout = await extractor.extractFromFile(
+          widget.paper.filePath,
+          passwordProvider: _promptPdfPassword,
+        );
+        parsed = parser.parse(
+          paperId: widget.paper.id,
+          layout: layout,
+          fallbackTitle: widget.paper.title,
+        );
+        await library.saveParsedDocumentEdits(parsed);
+      } catch (_) {}
+      if (mounted) setState(() => _isParsing = false);
+    }
+
+    final notes = await library.loadNotes(widget.paper.id);
+    final annotations = await library.loadAnnotations(widget.paper.id);
+    final bookmarks = await library.loadBookmarks(widget.paper.id);
+    final progress = await library.repository.getReadingProgress(
+      widget.paper.id,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _parsedDoc = parsed;
+      _notes = notes;
+      _annotations = annotations;
+      _bookmarks = bookmarks;
+      _currentPage = progress?.currentPage ?? 1;
+    });
+
+    if (parsed != null && narration.activePaper?.id != widget.paper.id) {
+      await narration.loadPaper(
+        paper: widget.paper,
+        document: parsed,
+        mode: ReadingMode.continueReading,
+        autoPlay: false,
+      );
+    }
+  }
+
+  Future<String?> _promptPdfPassword() async {
+    if (!mounted) return null;
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Password-Protected PDF'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Enter PDF password'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Unlock'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _syncScrollToActiveBlock(NarrationSegment? seg) {
+    if (seg == null || seg.blockId == _lastAutoScrolledBlockId) return;
+    _lastAutoScrolledBlockId = seg.blockId;
+
+    // Sync PDF page if narration moved to a new page
+    if (_pdfController.isReady && seg.pageNumber != _currentPage) {
+      _pdfController.goToPage(pageNumber: seg.pageNumber);
+    }
+
+    // Sync Clean Reading View scroll
+    final key = _blockKeys[seg.blockId];
+    if (key?.currentContext != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (key?.currentContext != null) {
+          Scrollable.ensureVisible(
+            key!.currentContext!,
+            duration: const Duration(milliseconds: 280),
+            alignment: 0.25,
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _toggleBookmarkForCurrentPage() async {
+    final library = context.read<LibraryController>();
+    final existing = _bookmarks
+        .where((b) => b.pageNumber == _currentPage)
+        .firstOrNull;
+    if (existing != null) {
+      await library.deleteBookmark(existing.id);
+    } else {
+      await library.saveBookmark(
+        PaperBookmark(
+          id: _uuid.v4(),
+          paperId: widget.paper.id,
+          pageNumber: _currentPage,
+          label: 'Page $_currentPage',
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
+    final refreshed = await library.loadBookmarks(widget.paper.id);
+    if (mounted) setState(() => _bookmarks = refreshed);
+  }
+
+  Future<void> _showSectionPickerForMode() async {
+    final doc = _parsedDoc;
+    if (doc == null || doc.sections.isEmpty) return;
+    final selectedIds = <String>{
+      for (final s in doc.sections)
+        if (!s.isReferences) s.id,
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Text('Select Sections to Narrate'),
+          content: SizedBox(
+            width: 420,
+            height: 360,
+            child: ListView(
+              children: doc.sections.map((sec) {
+                return CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.only(left: (sec.level - 1) * 16.0),
+                  title: Text(sec.title),
+                  subtitle: Text('Page ${sec.pageNumber}'),
+                  value: selectedIds.contains(sec.id),
+                  onChanged: (v) => setState(() {
+                    if (v == true) {
+                      selectedIds.add(sec.id);
+                    } else {
+                      selectedIds.remove(sec.id);
+                    }
+                  }),
+                );
+              }).toList(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Read Selected'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == true && selectedIds.isNotEmpty && mounted) {
+      await context.read<NarrationController>().loadPaper(
+        paper: widget.paper,
+        document: doc,
+        mode: ReadingMode.selectedSections,
+        selectedSectionIds: selectedIds,
+        autoPlay: true,
+      );
+    }
+  }
+
+  Future<void> _editExtractedBlock(DocumentBlock block) async {
+    final doc = _parsedDoc;
+    if (doc == null) return;
+    final ctrl = TextEditingController(text: block.effectiveText);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Correct Extracted Text'),
+        content: SizedBox(
+          width: 480,
+          child: TextField(
+            controller: ctrl,
+            maxLines: 7,
+            autofocus: true,
+            decoration: const InputDecoration(
+              helperText: 'Edits apply to Clean Reading View & narration only; the original PDF is never modified.',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save Correction'),
+          ),
+        ],
+      ),
+    );
+    if (saved != null && mounted) {
+      final updatedBlocks = doc.blocks
+          .map((b) => b.id == block.id ? b.copyWith(userEditedText: saved) : b)
+          .toList();
+      final updatedDoc = doc.copyWith(blocks: updatedBlocks);
+      await context.read<LibraryController>().saveParsedDocumentEdits(
+        updatedDoc,
+      );
+      setState(() => _parsedDoc = updatedDoc);
+      if (mounted) {
+        await context.read<NarrationController>().loadPaper(
+          paper: widget.paper,
+          document: updatedDoc,
+          mode: ReadingMode.continueReading,
+          autoPlay: false,
+        );
+      }
+    }
+  }
+
+  Future<void> _addBlockAnnotation(
+    DocumentBlock block,
+    AnnotationType type,
+  ) async {
+    final library = context.read<LibraryController>();
+    final commentCtrl = TextEditingController();
+    if (type == AnnotationType.comment) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Add Paragraph Note'),
+          content: TextField(
+            controller: commentCtrl,
+            maxLines: 4,
+            autofocus: true,
+            decoration: const InputDecoration(
+              hintText: 'Write your research comment for this paragraph...',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || commentCtrl.text.trim().isEmpty) return;
+      final now = DateTime.now();
+      await library.saveNote(
+        ResearchNote(
+          id: _uuid.v4(),
+          paperId: widget.paper.id,
+          blockId: block.id,
+          pageNumber: block.pageNumber,
+          title: block.sectionTitle ?? 'Page ${block.pageNumber} Note',
+          content: commentCtrl.text.trim(),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final notes = await library.loadNotes(widget.paper.id);
+      if (mounted) setState(() => _notes = notes);
+      return;
+    }
+
+    await library.saveAnnotation(
+      PaperAnnotation(
+        id: _uuid.v4(),
+        paperId: widget.paper.id,
+        pageNumber: block.pageNumber,
+        blockId: block.id,
+        type: type,
+        selectedText: block.effectiveText.length > 260
+            ? '${block.effectiveText.substring(0, 260)}...'
+            : block.effectiveText,
+        colorHex: type == AnnotationType.highlight ? '#F59E0B' : '#2563EB',
+        createdAt: DateTime.now(),
+      ),
+    );
+    final anns = await library.loadAnnotations(widget.paper.id);
+    if (mounted) {
+      setState(() => _annotations = anns);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            type == AnnotationType.highlight
+                ? 'Paragraph highlighted'
+                : 'Paragraph underlined',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final layout = ResponsiveBreakpoints.of(context);
+    final isBookmarked = _bookmarks.any((b) => b.pageNumber == _currentPage);
+
+    return Consumer<NarrationController>(
+      builder: (context, narration, _) {
+        final activeSeg = narration.activePaper?.id == widget.paper.id
+            ? narration.currentSegment
+            : null;
+        if (narration.isPlaying) {
+          _syncScrollToActiveBlock(activeSeg);
+        }
+
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.equal, control: true): () {
+              if (_pdfController.isReady) _pdfController.zoomUp();
+            },
+            const SingleActivator(LogicalKeyboardKey.minus, control: true): () {
+              if (_pdfController.isReady) _pdfController.zoomDown();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+              setState(() => _showSearchBar = !_showSearchBar);
+            },
+          },
+          child: Scaffold(
+            appBar: AppBar(
+              automaticallyImplyLeading: !widget.embeddedInTab,
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.paper.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(fontSize: 14.5),
+                  ),
+                  Text(
+                    'Page $_currentPage${widget.paper.pageCount > 0 ? ' of ${widget.paper.pageCount}' : ''}',
+                    style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
+                  ),
+                ],
+              ),
+              actions: [
+                // View mode switcher: PDF / Split (desktop) / Clean Reading View
+                SegmentedButton<ReaderViewMode>(
+                  showSelectedIcon: false,
+                  segments: [
+                    const ButtonSegment(
+                      value: ReaderViewMode.pdf,
+                      label: Text('PDF', style: TextStyle(fontSize: 12)),
+                    ),
+                    if (layout == ScreenLayoutClass.desktop)
+                      const ButtonSegment(
+                        value: ReaderViewMode.split,
+                        label: Text('Split', style: TextStyle(fontSize: 12)),
+                      ),
+                    const ButtonSegment(
+                      value: ReaderViewMode.clean,
+                      label: Text('Clean', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                  selected: {_viewMode},
+                  onSelectionChanged: (s) =>
+                      setState(() => _viewMode = s.first),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Search in PDF (Ctrl+F)',
+                  icon: const Icon(Icons.search_rounded),
+                  onPressed: () =>
+                      setState(() => _showSearchBar = !_showSearchBar),
+                ),
+                IconButton(
+                  tooltip: isBookmarked ? 'Remove bookmark' : 'Bookmark page',
+                  icon: Icon(
+                    isBookmarked
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_border_rounded,
+                    color: isBookmarked ? theme.colorScheme.secondary : null,
+                  ),
+                  onPressed: _toggleBookmarkForCurrentPage,
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Reading mode',
+                  icon: const Icon(Icons.headphones_rounded),
+                  onSelected: (value) async {
+                    final doc = _parsedDoc;
+                    if (doc == null) return;
+                    if (value == 'full') {
+                      await narration.loadPaper(
+                        paper: widget.paper,
+                        document: doc,
+                        mode: ReadingMode.fullPaper,
+                        autoPlay: true,
+                      );
+                    } else if (value == 'abstract') {
+                      await narration.loadPaper(
+                        paper: widget.paper,
+                        document: doc,
+                        mode: ReadingMode.abstractOnly,
+                        autoPlay: true,
+                      );
+                    } else if (value == 'sections') {
+                      await _showSectionPickerForMode();
+                    } else if (value == 'continue') {
+                      await narration.loadPaper(
+                        paper: widget.paper,
+                        document: doc,
+                        mode: ReadingMode.continueReading,
+                        autoPlay: true,
+                      );
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'continue',
+                      child: Text('Continue Listening'),
+                    ),
+                    PopupMenuItem(
+                      value: 'full',
+                      child: Text('Read Full Paper (from Title)'),
+                    ),
+                    PopupMenuItem(
+                      value: 'abstract',
+                      child: Text('Read Abstract Only'),
+                    ),
+                    PopupMenuItem(
+                      value: 'sections',
+                      child: Text('Choose Sections to Read...'),
+                    ),
+                  ],
+                ),
+                IconButton(
+                  tooltip: 'Outline, Notes & Annotations',
+                  icon: Icon(
+                    _showSideTools
+                        ? Icons.menu_open_rounded
+                        : Icons.toc_rounded,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showSideTools = !_showSideTools),
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                if (_showSearchBar)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    color: theme.colorScheme.surface,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _searchCtrl,
+                            autofocus: true,
+                            decoration: const InputDecoration(
+                              hintText: 'Search text inside PDF...',
+                              isDense: true,
+                            ),
+                            onSubmitted: (q) =>
+                                _textSearcher?.startTextSearch(q),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Previous match',
+                          icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                          onPressed: () => _textSearcher?.goToPrevMatch(),
+                        ),
+                        IconButton(
+                          tooltip: 'Next match',
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                          onPressed: () => _textSearcher?.goToNextMatch(),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () {
+                            _textSearcher?.resetTextSearch();
+                            setState(() => _showSearchBar = false);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                if (_isParsing) const LinearProgressIndicator(minHeight: 3),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _buildReaderContent(
+                          context,
+                          narration,
+                          activeSeg,
+                        ),
+                      ),
+                      if (_showSideTools) ...[
+                        const VerticalDivider(width: 1),
+                        SizedBox(
+                          width: layout == ScreenLayoutClass.phone ? 280 : 320,
+                          child: _buildSideToolsPanel(context, narration),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (!widget.embeddedInTab) const MiniAudioPlayer(),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildReaderContent(
+    BuildContext context,
+    NarrationController narration,
+    NarrationSegment? activeSeg,
+  ) {
+    final pdfPane = _buildPdfView(context, activeSeg);
+    final cleanPane = _buildCleanReadingView(context, narration, activeSeg);
+
+    return switch (_viewMode) {
+      ReaderViewMode.pdf => pdfPane,
+      ReaderViewMode.clean => cleanPane,
+      ReaderViewMode.split => Row(
+        children: [
+          Expanded(flex: 11, child: pdfPane),
+          const VerticalDivider(width: 1),
+          Expanded(flex: 9, child: cleanPane),
+        ],
+      ),
+    };
+  }
+
+  Widget _buildPdfView(BuildContext context, NarrationSegment? activeSeg) {
+    final file = File(widget.paper.filePath);
+    if (!file.existsSync()) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'PDF file is missing at:\n${widget.paper.filePath}',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    return Stack(
+      children: [
+        PdfViewer.file(
+          widget.paper.filePath,
+          controller: _pdfController,
+          initialPageNumber: _currentPage,
+          passwordProvider: _promptPdfPassword,
+          params: PdfViewerParams(
+            onPageChanged: (pageNumber) {
+              if (pageNumber != null && pageNumber != _currentPage) {
+                setState(() => _currentPage = pageNumber);
+              }
+            },
+            onViewerReady: (document, controller) {
+              _textSearcher ??= PdfTextSearcher(controller);
+            },
+            pageOverlaysBuilder: (context, pageRect, page) {
+              final overlays = <Widget>[];
+              if (activeSeg != null &&
+                  activeSeg.pageNumber == page.pageNumber &&
+                  activeSeg.bounds != null) {
+                final b = activeSeg.bounds!;
+                overlays.add(
+                  Positioned(
+                    left: b.left * pageRect.width,
+                    top: b.top * pageRect.height,
+                    width: ((b.right - b.left) * pageRect.width).clamp(
+                      24.0,
+                      pageRect.width,
+                    ),
+                    height: ((b.bottom - b.top) * pageRect.height).clamp(
+                      16.0,
+                      pageRect.height,
+                    ),
+                    child: IgnorePointer(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.24),
+                          border: Border.all(
+                            color: Colors.amber.shade700,
+                            width: 1.5,
+                          ),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return overlays;
+            },
+          ),
+        ),
+        // Floating PDF zoom controls
+        Positioned(
+          right: 14,
+          bottom: 14,
+          child: Card(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Zoom out',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.zoom_out_rounded, size: 18),
+                  onPressed: () {
+                    if (_pdfController.isReady) _pdfController.zoomDown();
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Zoom in',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.zoom_in_rounded, size: 18),
+                  onPressed: () {
+                    if (_pdfController.isReady) _pdfController.zoomUp();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCleanReadingView(
+    BuildContext context,
+    NarrationController narration,
+    NarrationSegment? activeSeg,
+  ) {
+    final theme = Theme.of(context);
+    final doc = _parsedDoc;
+    final library = context.watch<LibraryController>();
+    final fontSize = library.settings.cleanViewFontSize;
+
+    if (doc == null) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text('Parsing scientific document structure...'),
+        ),
+      );
+    }
+
+    if (doc.isScanned && doc.blocks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.document_scanner_outlined, size: 42),
+              const SizedBox(height: 12),
+              Text('Scanned PDF Detected', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(
+                'This PDF contains page images without an embedded text layer. You can view it in PDF mode, or run local OCR (Tesseract) when installed on desktop.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final displayBlocks = doc.blocks
+        .where(
+          (b) =>
+              b.type != DocumentBlockType.runningHeader &&
+              b.type != DocumentBlockType.runningFooter &&
+              b.type != DocumentBlockType.pageNumber,
+        )
+        .toList();
+
+    return Container(
+      color: theme.scaffoldBackgroundColor,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 740),
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 48),
+            itemCount: displayBlocks.length,
+            itemBuilder: (context, i) {
+              final block = displayBlocks[i];
+              final key = _blockKeys.putIfAbsent(block.id, GlobalKey.new);
+              final isActive = activeSeg?.blockId == block.id;
+              final isHighlighted = _annotations.any(
+                (a) =>
+                    a.blockId == block.id && a.type == AnnotationType.highlight,
+              );
+              final isUnderlined = _annotations.any(
+                (a) =>
+                    a.blockId == block.id && a.type == AnnotationType.underline,
+              );
+
+              final displayClean = _pipeline.prepareDisplayText(
+                block.effectiveText,
+                blockType: block.type,
+                settings: library.settings.narration,
+              );
+              final textToShow = displayClean.isEmpty
+                  ? block.effectiveText
+                  : displayClean;
+
+              final isMutedBlock =
+                  block.type == DocumentBlockType.standaloneEquation ||
+                  block.type == DocumentBlockType.figureCaption ||
+                  block.type == DocumentBlockType.table ||
+                  block.type == DocumentBlockType.referenceEntry ||
+                  block.type == DocumentBlockType.authorsMetadata ||
+                  block.type == DocumentBlockType.publisherNotice;
+
+              TextStyle style;
+              if (block.type == DocumentBlockType.title) {
+                style = theme.textTheme.headlineMedium!.copyWith(
+                  fontSize: fontSize + 7,
+                );
+              } else if (block.type == DocumentBlockType.sectionHeading ||
+                  block.type == DocumentBlockType.abstractHeading ||
+                  block.type == DocumentBlockType.referencesHeading) {
+                style = theme.textTheme.titleLarge!.copyWith(
+                  fontSize: fontSize + 3,
+                );
+              } else if (block.type == DocumentBlockType.subsectionHeading ||
+                  block.type == DocumentBlockType.subsubsectionHeading) {
+                style = theme.textTheme.titleMedium!.copyWith(
+                  fontSize: fontSize + 1,
+                );
+              } else {
+                style = theme.textTheme.bodyLarge!.copyWith(
+                  fontSize: fontSize,
+                  height: 1.65,
+                  color: isMutedBlock
+                      ? theme.colorScheme.onSurfaceVariant
+                      : theme.colorScheme.onSurface,
+                  fontStyle: block.type == DocumentBlockType.standaloneEquation
+                      ? FontStyle.italic
+                      : FontStyle.normal,
+                  decoration: isUnderlined
+                      ? TextDecoration.underline
+                      : TextDecoration.none,
+                );
+              }
+
+              return Container(
+                key: key,
+                margin: EdgeInsets.only(
+                  top: block.isHeading ? 18 : 6,
+                  bottom: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: isActive
+                      ? theme.colorScheme.secondaryContainer.withValues(
+                          alpha: 0.72,
+                        )
+                      : (isHighlighted
+                            ? Colors.amber.withValues(alpha: 0.16)
+                            : Colors.transparent),
+                  borderRadius: BorderRadius.circular(10),
+                  border: isActive
+                      ? Border.all(
+                          color: theme.colorScheme.secondary,
+                          width: 1.4,
+                        )
+                      : null,
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => narration.playFromBlockIndex(block.index),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (block.type == DocumentBlockType.standaloneEquation)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              'EQUATION (SKIPPED IN DEFAULT NARRATION)',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontSize: 10,
+                                color: theme.colorScheme.secondary,
+                              ),
+                            ),
+                          ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: Text(textToShow, style: style)),
+                            PopupMenuButton<String>(
+                              padding: EdgeInsets.zero,
+                              iconSize: 17,
+                              icon: Icon(
+                                Icons.more_vert_rounded,
+                                color: theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.55),
+                              ),
+                              onSelected: (action) {
+                                if (action == 'read') {
+                                  narration.playFromBlockIndex(block.index);
+                                } else if (action == 'highlight') {
+                                  _addBlockAnnotation(
+                                    block,
+                                    AnnotationType.highlight,
+                                  );
+                                } else if (action == 'underline') {
+                                  _addBlockAnnotation(
+                                    block,
+                                    AnnotationType.underline,
+                                  );
+                                } else if (action == 'note') {
+                                  _addBlockAnnotation(
+                                    block,
+                                    AnnotationType.comment,
+                                  );
+                                } else if (action == 'edit') {
+                                  _editExtractedBlock(block);
+                                }
+                              },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(
+                                  value: 'read',
+                                  child: Text('Read from here'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'highlight',
+                                  child: Text('Highlight paragraph'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'underline',
+                                  child: Text('Underline paragraph'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'note',
+                                  child: Text('Add paragraph note'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Correct extracted text'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSideToolsPanel(
+    BuildContext context,
+    NarrationController narration,
+  ) {
+    final theme = Theme.of(context);
+    final doc = _parsedDoc;
+    final library = context.read<LibraryController>();
+
+    return Container(
+      color: theme.colorScheme.surface,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: 0,
+                  label: Text('Outline', style: TextStyle(fontSize: 11)),
+                ),
+                ButtonSegment(
+                  value: 1,
+                  label: Text('Notes', style: TextStyle(fontSize: 11)),
+                ),
+                ButtonSegment(
+                  value: 2,
+                  label: Text('Marks', style: TextStyle(fontSize: 11)),
+                ),
+              ],
+              selected: {_sideToolTab},
+              onSelectionChanged: (s) => setState(() => _sideToolTab = s.first),
+            ),
+          ),
+          const Divider(),
+          Expanded(
+            child: switch (_sideToolTab) {
+              0 =>
+                doc == null || doc.sections.isEmpty
+                    ? const Center(child: Text('No sections detected'))
+                    : ListView.builder(
+                        itemCount: doc.sections.length,
+                        itemBuilder: (_, i) {
+                          final sec = doc.sections[i];
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.only(
+                              left: 12.0 + (sec.level - 1) * 14.0,
+                              right: 12,
+                            ),
+                            title: Text(
+                              sec.title,
+                              style: TextStyle(
+                                fontWeight: sec.level == 1
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: sec.isReferences
+                                    ? theme.colorScheme.onSurfaceVariant
+                                    : null,
+                              ),
+                            ),
+                            trailing: Text(
+                              'p.${sec.pageNumber}',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            onTap: () {
+                              if (_pdfController.isReady) {
+                                _pdfController.goToPage(
+                                  pageNumber: sec.pageNumber,
+                                );
+                              }
+                              narration.playFromBlockIndex(sec.startBlockIndex);
+                            },
+                          );
+                        },
+                      ),
+              1 => ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  if (_notes.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                        'No notes yet. Tap the menu on any paragraph in Clean View to add a paragraph note.',
+                      ),
+                    ),
+                  ..._notes.map(
+                    (n) => Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        title: Text(n.title),
+                        subtitle: Text(n.content),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          onPressed: () async {
+                            await library.deleteNote(n.id, widget.paper.id);
+                            final refreshed = await library.loadNotes(
+                              widget.paper.id,
+                            );
+                            setState(() => _notes = refreshed);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              _ => ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  Text('BOOKMARKS', style: theme.textTheme.labelMedium),
+                  const SizedBox(height: 6),
+                  if (_bookmarks.isEmpty)
+                    Text('No bookmarks yet.', style: theme.textTheme.bodySmall),
+                  ..._bookmarks.map(
+                    (b) => ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.bookmark_rounded, size: 18),
+                      title: Text(b.label),
+                      onTap: () {
+                        if (_pdfController.isReady) {
+                          _pdfController.goToPage(pageNumber: b.pageNumber);
+                        }
+                      },
+                      trailing: IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 16),
+                        onPressed: () async {
+                          await library.deleteBookmark(b.id);
+                          final refreshed = await library.loadBookmarks(
+                            widget.paper.id,
+                          );
+                          setState(() => _bookmarks = refreshed);
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'HIGHLIGHTS & UNDERLINES',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  if (_annotations.isEmpty)
+                    Text(
+                      'No highlights yet.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ..._annotations.map(
+                    (a) => Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        dense: true,
+                        title: Text(
+                          a.selectedText,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text('${a.type.name} · Page ${a.pageNumber}'),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 16),
+                          onPressed: () async {
+                            await library.deleteAnnotation(a.id);
+                            final refreshed = await library.loadAnnotations(
+                              widget.paper.id,
+                            );
+                            setState(() => _annotations = refreshed);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,234 @@
+/// Speech-friendly scientific number and measurement normalizer.
+///
+/// Strictly preserves EVERY meaningful scientific number (percentages,
+/// decimals, sample sizes, statistical values, experimental quantities,
+/// scientific notation, ranges, and units) while converting them into
+/// clear, natural spoken English for offline neural TTS engines.
+/// Never alters the original PDF text.
+class ScientificNumberNormalizer {
+  const ScientificNumberNormalizer();
+
+  static const List<String> _ones = [
+    'zero',
+    'one',
+    'two',
+    'three',
+    'four',
+    'five',
+    'six',
+    'seven',
+    'eight',
+    'nine',
+    'ten',
+    'eleven',
+    'twelve',
+    'thirteen',
+    'fourteen',
+    'fifteen',
+    'sixteen',
+    'seventeen',
+    'eighteen',
+    'nineteen',
+  ];
+
+  static const List<String> _tens = [
+    '',
+    '',
+    'twenty',
+    'thirty',
+    'forty',
+    'fifty',
+    'sixty',
+    'seventy',
+    'eighty',
+    'ninety',
+  ];
+
+  static final RegExp _sciNotationRegex = RegExp(
+    r'(\d+(?:\.\d+)?)\s*(?:×|x|\*)\s*10\^?\{?([+-−–]?\d+)\}?|\b(\d+(?:\.\d+)?)[eE]([+-]?\d+)\b',
+  );
+
+  static final RegExp _percentRegex = RegExp(
+    r'(-?\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*%',
+  );
+
+  static final RegExp _commaNumberRegex = RegExp(
+    r'\b(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?\b',
+  );
+
+  static final RegExp _decimalNumberRegex = RegExp(r'\b(\d+)\.(\d+)\b');
+
+  static final RegExp _integerRegex = RegExp(r'\b(\d{1,6})\b');
+
+  static final Map<RegExp, String> _unitExpansions = {
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*ms\b'): r'$1 milliseconds',
+    RegExp(
+      r'\b(\d+(?:\.\d+)?)\s*μV\b|\b(\d+(?:\.\d+)?)\s*µV\b|\b(\d+(?:\.\d+)?)\s*uV\b',
+    ): '__MICROVOLTS__',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*kHz\b'): r'$1 kilohertz',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*MHz\b'): r'$1 megahertz',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*GHz\b'): r'$1 gigahertz',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*Hz\b'): r'$1 hertz',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*mm\b'): r'$1 millimeters',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*cm\b'): r'$1 centimeters',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*km\b'): r'$1 kilometers',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*mL\b'): r'$1 milliliters',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*mg\b'): r'$1 milligrams',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*kg\b'): r'$1 kilograms',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*°C\b'): r'$1 degrees Celsius',
+    RegExp(r'\b(\d+(?:\.\d+)?)\s*°F\b'): r'$1 degrees Fahrenheit',
+  };
+
+  /// Converts numeric values and scientific comparisons into natural spoken prose.
+  String normalizeForSpeech(String input) {
+    if (input.trim().isEmpty) return input;
+    var text = input;
+
+    // 1. Expand comparison & uncertainty operators cleanly
+    text = text
+        .replaceAll('±', ' plus or minus ')
+        .replaceAll('≤', ' less than or equal to ')
+        .replaceAll('≥', ' greater than or equal to ')
+        .replaceAll('≠', ' not equal to ')
+        .replaceAll('≈', ' approximately ')
+        .replaceAll(RegExp(r'\bp\s*<\s*'), 'p less than ')
+        .replaceAll(RegExp(r'\bp\s*>\s*'), 'p greater than ')
+        .replaceAll(RegExp(r'\bp\s*=\s*'), 'p equals ')
+        .replaceAll(RegExp(r'\bn\s*=\s*'), 'n equals ');
+
+    // 2. Scientific notation: "1.5 × 10^-3" or "2.4e-5"
+    text = text.replaceAllMapped(_sciNotationRegex, (m) {
+      final coeff = m.group(1) ?? m.group(3) ?? '';
+      final expRaw = (m.group(2) ?? m.group(4) ?? '')
+          .replaceAll('−', '-')
+          .replaceAll('–', '-');
+      final spokenCoeff = _speakNumberString(coeff);
+      final isNeg = expRaw.startsWith('-');
+      final absExp = expRaw.replaceAll(RegExp(r'^[+-]'), '');
+      final expInt = int.tryParse(absExp);
+      final spokenExp = expInt != null ? integerToWords(expInt) : absExp;
+      return '$spokenCoeff times ten to the ${isNeg ? 'minus ' : ''}$spokenExp';
+    });
+
+    // 3. Units attached to numbers (expand unit first, then number gets spoken below)
+    text = text.replaceAllMapped(
+      RegExp(r'\b(\d+(?:\.\d+)?)\s*(?:μV|µV|uV)\b'),
+      (m) => '${m.group(1)} microvolts',
+    );
+    _unitExpansions.forEach((regex, replacement) {
+      if (replacement != '__MICROVOLTS__') {
+        text = text.replaceAllMapped(regex, (m) {
+          final numPart = m.group(1) ?? '';
+          return replacement.replaceFirst(r'$1', numPart);
+        });
+      }
+    });
+
+    // 4. Percentages: "94.5%" -> "ninety-four point five percent"
+    text = text.replaceAllMapped(_percentRegex, (m) {
+      final raw = m.group(1) ?? '';
+      return '${_speakNumberString(raw)} percent';
+    });
+
+    // 5. Comma-formatted numbers: "5,000" -> "five thousand"
+    text = text.replaceAllMapped(_commaNumberRegex, (m) {
+      final intPart = (m.group(1) ?? '').replaceAll(',', '');
+      final decPart = m.group(2);
+      final combined = decPart != null ? '$intPart.$decPart' : intPart;
+      return _speakNumberString(combined);
+    });
+
+    // 6. Decimals: "0.001" -> "zero point zero zero one"
+    text = text.replaceAllMapped(_decimalNumberRegex, (m) {
+      final intPart = m.group(1) ?? '0';
+      final decPart = m.group(2) ?? '0';
+      return _speakNumberString('$intPart.$decPart');
+    });
+
+    // 7. Standalone integers up to 6 digits (keep 4-digit years spoken naturally)
+    text = text.replaceAllMapped(_integerRegex, (m) {
+      final raw = m.group(1) ?? '';
+      final value = int.tryParse(raw);
+      if (value == null) return raw;
+      // Years like 1995 or 2024 read better when kept natural
+      if (value >= 1900 && value <= 2099) {
+        return _yearToWords(value);
+      }
+      return integerToWords(value);
+    });
+
+    return text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  }
+
+  String _speakNumberString(String raw) {
+    var cleaned = raw.replaceAll(',', '').trim();
+    final isNeg = cleaned.startsWith('-');
+    if (isNeg) cleaned = cleaned.substring(1);
+
+    if (cleaned.contains('.')) {
+      final parts = cleaned.split('.');
+      final intVal = int.tryParse(parts[0]) ?? 0;
+      final intWords = integerToWords(intVal);
+      final fracDigits = parts[1]
+          .split('')
+          .map((d) {
+            final digit = int.tryParse(d);
+            return digit != null ? _ones[digit] : d;
+          })
+          .join(' ');
+      return '${isNeg ? 'minus ' : ''}$intWords point $fracDigits';
+    }
+
+    final val = int.tryParse(cleaned);
+    if (val == null) return raw;
+    return '${isNeg ? 'minus ' : ''}${integerToWords(val)}';
+  }
+
+  String _yearToWords(int year) {
+    if (year >= 2000 && year <= 2009) {
+      return integerToWords(year);
+    }
+    final firstTwo = year ~/ 100;
+    final lastTwo = year % 100;
+    if (lastTwo == 0) {
+      return '${integerToWords(firstTwo)} hundred';
+    }
+    if (lastTwo < 10) {
+      return '${integerToWords(firstTwo)} oh ${integerToWords(lastTwo)}';
+    }
+    return '${integerToWords(firstTwo)} ${integerToWords(lastTwo)}';
+  }
+
+  static String integerToWords(int n) {
+    if (n == 0) return 'zero';
+    if (n < 0) return 'minus ${integerToWords(-n)}';
+    if (n < 20) return _ones[n];
+    if (n < 100) {
+      final t = n ~/ 10;
+      final r = n % 10;
+      return r == 0 ? _tens[t] : '${_tens[t]}-${_ones[r]}';
+    }
+    if (n < 1000) {
+      final h = n ~/ 100;
+      final r = n % 100;
+      return r == 0
+          ? '${_ones[h]} hundred'
+          : '${_ones[h]} hundred ${integerToWords(r)}';
+    }
+    if (n < 1000000) {
+      final th = n ~/ 1000;
+      final r = n % 1000;
+      return r == 0
+          ? '${integerToWords(th)} thousand'
+          : '${integerToWords(th)} thousand ${integerToWords(r)}';
+    }
+    if (n < 1000000000) {
+      final mil = n ~/ 1000000;
+      final r = n % 1000000;
+      return r == 0
+          ? '${integerToWords(mil)} million'
+          : '${integerToWords(mil)} million ${integerToWords(r)}';
+    }
+    return n.toString();
+  }
+}
