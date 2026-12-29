@@ -193,16 +193,31 @@ class BackupService {
       }
     }
 
-    // 1. Collections (parents before children)
+    // 1. Collections (topological order: ancestors strictly before descendants)
     final colList = (data['collections'] as List<dynamic>? ?? const [])
         .map((e) => ResearchCollection.fromDbMap(e as Map<String, dynamic>))
         .toList();
-    colList.sort(
-      (a, b) =>
-          (a.parentId == null ? 0 : 1).compareTo(b.parentId == null ? 0 : 1),
-    );
-    for (final c in colList) {
-      await repository.upsertCollection(c);
+    final insertedColIds = <String>{};
+    final remainingCols = List<ResearchCollection>.from(colList);
+    while (remainingCols.isNotEmpty) {
+      var progressed = false;
+      for (var i = 0; i < remainingCols.length;) {
+        final c = remainingCols[i];
+        if (c.parentId == null || insertedColIds.contains(c.parentId)) {
+          await repository.upsertCollection(c);
+          insertedColIds.add(c.id);
+          remainingCols.removeAt(i);
+          progressed = true;
+        } else {
+          i++;
+        }
+      }
+      if (!progressed) {
+        for (final c in remainingCols) {
+          await repository.upsertCollection(c.copyWith(clearParent: true));
+        }
+        break;
+      }
     }
 
     // 2. Tags

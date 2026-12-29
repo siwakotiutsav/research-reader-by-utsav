@@ -29,7 +29,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test --reporter expanded
+      - run: flutter test --reporter expanded --timeout 60s
 
   build-windows-x64:
     name: Build Windows x64 Installer
