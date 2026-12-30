@@ -2,7 +2,7 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
-## Unreleased
+## [2.4.0] - 2026-12-29
 
 - Default to manual navigation. Follow reading and Locate use the current scale.
 - Add compact sentence controls and preview, cache text checks and column handling.
