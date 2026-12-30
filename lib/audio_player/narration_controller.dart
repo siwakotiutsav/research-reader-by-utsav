@@ -11,15 +11,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../ai_engine/android_litert_lm_service.dart';
 import '../ai_engine/android_mlkit_genai_service.dart';
 import '../ai_engine/local_gguf_llm_service.dart';
+import '../ai_engine/local_rag_qa.dart';
 import '../ai_engine/ollama_service.dart';
 import '../ai_engine/smart_narration_provider.dart';
 import '../core/models/annotation_model.dart';
 import '../core/models/app_settings.dart';
 import '../core/models/paper.dart';
 import '../core/models/parsed_document.dart';
+import '../core/models/reading_rules.dart';
 import '../core/utils/cancellation_token.dart';
 import '../document_parser/layout_models.dart';
 import '../document_parser/scientific_document_parser.dart';
+import '../reading_engine/listening_modes.dart';
 import '../reading_engine/narration_pipeline.dart';
 import '../speech_engine/model_download_manager.dart';
 import '../speech_engine/native_tts_engine.dart';
@@ -231,6 +234,183 @@ class NarrationController extends ChangeNotifier {
   bool _isDisposed = false;
   EngineWarmupState _engineWarmupState = EngineWarmupState.idle;
   int _peakParallelBakeWorkers = 0;
+
+  final LocalBm25Index _bm25Index = LocalBm25Index();
+  final GroundedQaService _qaService = GroundedQaService();
+  final List<QaAnswer> _qaHistory = [];
+  bool _qaBusy = false;
+  CancellationToken? _qaCancelToken;
+
+  List<QaAnswer> get qaHistory => List.unmodifiable(_qaHistory);
+  bool get qaBusy => _qaBusy;
+  int get indexedRagChunkCount => _bm25Index.chunkCount;
+  ListeningMode get listeningMode => _settings.listeningMode;
+
+  List<NarrationSegment> _buildQueueForActiveMode({
+    required ParsedDocument document,
+    required NarrationSettings settings,
+    ReadingMode mode = ReadingMode.fullPaper,
+    Set<String> selectedSectionIds = const {},
+    int? startFromBlockIndex,
+  }) {
+    if (mode == ReadingMode.fullPaper || mode == ReadingMode.continueReading) {
+      if (settings.listeningMode == ListeningMode.summary) {
+        return SummaryModeBuilder(pipeline: pipeline)
+            .build(document: document, settings: settings);
+      }
+      if (settings.listeningMode == ListeningMode.podcast) {
+        return PodcastModeBuilder(pipeline: pipeline)
+            .build(document: document, settings: settings);
+      }
+    }
+    return pipeline.buildQueue(
+      document: document,
+      settings: settings,
+      mode: mode == ReadingMode.continueReading ? ReadingMode.fullPaper : mode,
+      selectedSectionIds: selectedSectionIds,
+      startFromBlockIndex: startFromBlockIndex,
+    );
+  }
+
+  Future<void> setListeningMode(ListeningMode mode) async {
+    if (_settings.listeningMode == mode) return;
+    final next = _settings.copyWith(listeningMode: mode);
+    updateSettings(next);
+    if (_activeDocument != null && _queue.isNotEmpty) {
+      _currentIndex = 0;
+      notifyListeners();
+      unawaited(_refineModeSegmentsAhead());
+    }
+  }
+
+  Future<void> _refineModeSegmentsAhead() async {
+    if (_settings.listeningMode == ListeningMode.full || _queue.isEmpty) return;
+    final epoch = _cacheVoiceEpoch;
+    final token = CancellationToken();
+    for (var i = 0; i < _queue.length; i++) {
+      if (epoch != _cacheVoiceEpoch || _isDisposed || token.isCancelled) return;
+      final seg = _queue[i];
+      if (seg.isAiSummarized) continue;
+      final isModeTask =
+          seg.modeRole == 'summary_intro' ||
+          seg.modeRole == 'summary_results' ||
+          seg.modeRole == 'summary_discussion' ||
+          seg.modeRole == 'podcast_paragraph';
+      if (!isModeTask) continue;
+      try {
+        final enriched = await pipeline.enrichSegmentWithProvider(
+          segment: seg,
+          settings: _settings,
+          provider: _activeSmartNarrationProvider,
+          cancelToken: token,
+        );
+        if (epoch != _cacheVoiceEpoch || _isDisposed) return;
+        if (enriched.isAiSummarized && i < _queue.length) {
+          _queue = List<NarrationSegment>.from(_queue)..[i] = enriched;
+          _bakedChunkWavs.remove(i);
+          _prefetchRingBuffer.remove(i);
+          _prebakedIndices.remove(i);
+          _reserve.durations.remove(i);
+          notifyListeners();
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<QaAnswer> askQuestion(
+    String question, {
+    bool speakReply = true,
+  }) async {
+    _qaCancelToken?.cancel();
+    final cancel = CancellationToken();
+    _qaCancelToken = cancel;
+    _qaBusy = true;
+    notifyListeners();
+
+    try {
+      final diag = _aiDiagnostic;
+      final answer = await _qaService.ask(
+        question: question,
+        index: _bm25Index,
+        providerName: diag.isAiActive
+            ? diag.activeEngineName
+            : 'Local Extractive Retriever',
+        strictFactCheck: _settings.readingRules.strictFactCheckNumbers,
+        cancelToken: cancel,
+        generate: ({required prompt, required temperature, cancelToken}) {
+          return _activeSmartNarrationProvider.generateGrounded(
+            prompt: prompt,
+            temperature: temperature,
+            cancelToken: cancelToken,
+          );
+        },
+        onSentence: speakReply && enablePlatformAudio
+            ? (sentence) {
+                if (cancel.isCancelled || _isDisposed) return;
+                unawaited(_speakQaSentence(sentence, cancel));
+              }
+            : null,
+      );
+      _qaHistory.insert(0, answer);
+      return answer;
+    } finally {
+      _qaBusy = false;
+      _notifySafe();
+    }
+  }
+
+  Future<void> _speakQaSentence(
+    String sentence,
+    CancellationToken token,
+  ) async {
+    if (token.isCancelled || sentence.trim().isEmpty) return;
+    try {
+      final voice = VoiceCatalog.findById('kokoro-af-heart');
+      final modelDir = await voiceModelManager.getInstalledModelDirectory(
+        voice,
+      );
+      if (modelDir != null && _neuralBackend.isNativeSupported) {
+        final res = await _neuralBackend.synthesize(
+          profile: voice,
+          modelDir: modelDir,
+          text: sentence,
+          speed: _settings.playbackSpeed,
+          trailingSilenceMs: 220,
+          priority: TtsJobPriority.instant,
+          cancelToken: token,
+        );
+        if (res != null && !token.isCancelled && _audioPlayer != null) {
+          final temp = File(
+            '${Directory.systemTemp.path}/rr_qa_${DateTime.now().microsecondsSinceEpoch}.wav',
+          );
+          await temp.writeAsBytes(res.wavBytes, flush: true);
+          await _audioPlayer!.play(DeviceFileSource(temp.path));
+          return;
+        }
+      }
+      await _nativeEngine.speak(
+        text: sentence,
+        speed: _settings.playbackSpeed,
+        volume: _settings.volume,
+      );
+    } catch (_) {}
+  }
+
+  void jumpToCitation(CitationRef citation) {
+    if (_queue.isEmpty) return;
+    final idx = _queue.indexWhere((s) => s.pageNumber == citation.pageIndex);
+    if (idx >= 0) {
+      _currentIndex = idx;
+      _locateRequest++;
+      notifyListeners();
+    }
+  }
+
+  void clearQaHistory() {
+    _qaCancelToken?.cancel();
+    _qaHistory.clear();
+    notifyListeners();
+  }
 
   void _notifySafe() {
     if (!_isDisposed) notifyListeners();
@@ -1326,7 +1506,10 @@ class NarrationController extends ChangeNotifier {
         newSettings.summarizeFiguresAndTables !=
             _settings.summarizeFiguresAndTables ||
         newSettings.equationMode != _settings.equationMode ||
-        newSettings.customPronunciations != _settings.customPronunciations;
+        newSettings.customPronunciations != _settings.customPronunciations ||
+        newSettings.listeningMode != _settings.listeningMode ||
+        newSettings.readingRules.toJson().toString() !=
+            _settings.readingRules.toJson().toString();
 
     final changedMode =
         newSettings.smartPreparation != _settings.smartPreparation ||
@@ -1361,7 +1544,7 @@ class NarrationController extends ChangeNotifier {
         _activeDocument != null &&
         _activePaper != null) {
       final prevBlockIdx = currentSegment?.blockIndex ?? 0;
-      _queue = pipeline.buildQueue(
+      _queue = _buildQueueForActiveMode(
         document: _activeDocument!,
         settings: _settings,
         mode: _readingMode == ReadingMode.continueReading
@@ -1393,12 +1576,13 @@ class NarrationController extends ChangeNotifier {
     _activePaper = paper;
     _activeDocument = document;
     _readingMode = mode;
+    _bm25Index.indexDocument(document);
 
     final effectiveBuildMode = mode == ReadingMode.continueReading
         ? ReadingMode.fullPaper
         : mode;
 
-    _queue = pipeline.buildQueue(
+    _queue = _buildQueueForActiveMode(
       document: document,
       settings: _settings,
       mode: effectiveBuildMode,
@@ -1726,7 +1910,9 @@ class NarrationController extends ChangeNotifier {
       // playback behind an LLM; AI runs asynchronously in its own lane!).
       final segment = _queue[_currentIndex];
 
-      final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
+      final voice = VoiceCatalog.findById(
+        segment.voiceIdOverride ?? _settings.selectedVoiceId,
+      );
 
       // Preferred path: off-main-thread singleton Sherpa-ONNX (Kokoro / Piper)
       if (voice.engineType != VoiceEngineType.systemNative) {

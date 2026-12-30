@@ -2,6 +2,20 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [3.2.0] - 2026-12-30
+
+### Added & Upgraded
+- **Hardware-Aware Download Banner & Extension Link (`/web`):** Detects visitor OS/arch (`navigator.userAgentData` / `navigator.userAgent`), dynamically queries GitHub Releases API to link the matching `.exe`, `.dmg`, `.deb`, or `.apk` installer, provides an "Other platforms" menu, and includes an "Install Browser Extension" link with setup guide.
+- **Browser Side Panel Extension (`/extension`, Manifest V3):** Persistent Chrome / Edge / Brave right-hand sidebar reading any webpage (`@mozilla/readability`), online or local PDF (`PDF.js` 2-Pass XY-Cut + Page-1 Tall-Box Gate), or text selection via context menu, powered by Kokoro (`af_heart`) Web Worker and Chrome Built-in AI (`LanguageModel` / Gemini Nano) with optional localhost Ollama bridge.
+- **Three Distinct Listening Modes (`Full` | `Summary` | `Podcast`) + Grounded `Q&A`:**
+  - **Full Reading Mode:** Strict Page-1 `Title → First Author et al. → Abstract`, footnote skip ON, geometry superscript citation stripping, range normalization (`7–10%` → `"7 to 10 percent"`), and True Black AMOLED PDF inversion.
+  - **Summary Mode:** 5-part spoken briefing starting immediately with Title + Abstract while summarizing Intro, Results, and Discussion/Conclusion asynchronously ahead in the queue.
+  - **Podcast Mode:** Paragraph-by-paragraph streaming with Single Host (`af_heart`) or Two-Host (`af_heart` + `am_michael`) and selectable tone (`Concise`, `Conversational`, `Deep Dive`).
+  - **Grounded Q&A:** Fast in-memory Okapi BM25 retriever (top 3–5 chunks), strict `<source>` prompt at `temperature: 0.0`, instant spoken sentence streaming, and clickable citation chips highlighting exact PDF pages/bounding boxes.
+- **Anti-Hallucination Numeric Verifier:** Extracts numbers and percentages from every AI-generated Summary, Podcast paragraph, or Q&A answer and rejects/strips unverified numbers or falls back to the cleaned source text.
+- **Granular Reading Rules Screen:** Presets (`Full Paper`, `Quick Brief`, `Podcast`), Front Matter toggles, per-section `Read Verbatim | Summarize | Skip` dropdowns, Figures/Tables/Equations/Footnotes/Citations controls, and `Strict Fact-Check Numbers`.
+- **Tiny On-Device AI Option:** Added **`Llama-3.2-1B-Instruct-GGUF` (~0.77 GB)** alongside recommended **`Qwen2.5-1.5B-Instruct-GGUF` (~0.92 GB)** and optional `phi4-mini` on Desktop Ollama.
+
 ## [3.1.0] - 2026-12-30
 
 - Follow the current sentence in the player. The pill counts playable seconds up to the first gap and turns amber below ten seconds. The lighter track shows prepared audio ahead.

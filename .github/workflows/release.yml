@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.1.0)'
+        description: 'Release tag (e.g. v3.2.0)'
         required: true
-        default: 'v3.1.0'
+        default: 'v3.2.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.1.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.2.0' }}
 
 jobs:
   verify:
@@ -35,6 +35,8 @@ jobs:
           version=$(awk '/^version:/ {print $2}' pubspec.yaml)
           test "v${version%+*}" = "$RELEASE_TAG"
           test "v$(node -p "require('./web/package.json').version")" = "$RELEASE_TAG"
+          test "v$(node -p "require('./extension/package.json').version")" = "$RELEASE_TAG"
+          test "v$(node -p "require('./extension/manifest.json').version")" = "$RELEASE_TAG"
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
@@ -206,9 +208,36 @@ jobs:
           name: android
           path: dist/*
 
+  build-extension:
+    name: Build Browser Side Panel Extension (.zip)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: extension
+        run: npm install --no-audit --no-fund
+      - working-directory: extension
+        run: npm test
+      - working-directory: extension
+        run: npm run build
+      - name: Package Extension ZIP
+        run: |
+          VER="${RELEASE_TAG#v}"
+          mkdir -p dist
+          (cd extension/dist && zip -rq "../../dist/ResearchReader-${VER}-Browser-Extension.zip" .)
+          ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: error
+          name: browser-extension
+          path: dist/*.zip
+
   publish-release:
     name: Validate release packages and publish on tag
-    needs: [verify, build-windows-x64, build-macos-arm64, build-linux-x64, build-linux-arm64, build-android]
+    needs: [verify, build-windows-x64, build-macos-arm64, build-linux-x64, build-linux-arm64, build-android, build-extension]
     if: success()
     runs-on: ubuntu-latest
     permissions:
@@ -228,15 +257,15 @@ jobs:
           ls -lh
           shopt -s nullglob
           files=(ResearchReader-*)
-          if [ ${#files[@]} -ne 8 ]; then
-            echo "Expected eight release packages."
+          if [ ${#files[@]} -ne 9 ]; then
+            echo "Expected nine release packages (got ${#files[@]})."
             exit 1
           fi
-          for suffix in Windows-x64-Setup.exe macOS-AppleSilicon.dmg Ubuntu-{x64,ARM64}.deb Android-{arm64,armeabi-v7a,x64}.apk Android.aab; do
+          for suffix in Windows-x64-Setup.exe macOS-AppleSilicon.dmg Ubuntu-{x64,ARM64}.deb Android-{arm64,armeabi-v7a,x64}.apk Android.aab Browser-Extension.zip; do
             test -s "ResearchReader-${RELEASE_TAG#v}-$suffix"
           done
           for file in *.deb; do dpkg-deb --info "$file"; done
-          for file in *.apk *.aab; do unzip -tq "$file"; done
+          for file in *.apk *.aab *.zip; do unzip -tq "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -257,11 +286,11 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v3.1.0
-          - Follow the current sentence in the player. The pill counts playable seconds up to the first gap and turns amber below ten seconds. The lighter track shows prepared audio ahead.
-          - Change voice, speed, footnote skipping and PDF inversion directly from the player. AMOLED now inverts the paper itself. Switch inversion off to inspect figures in their original colors.
-          - Link local or synced folders on desktop and Android. New PDFs enter Inbox. Use the tag icon to set reading status and filter by multiple categories.
-          - Start narration with the title and first author, then the detected abstract. Skip small footnotes by default, distinguish raised citations from exponents and speak numeric ranges correctly.
+          ### What's New in v3.2.0
+          - **Hardware-Aware Download Banner & Extension Link (`/web`):** Automatically detects Windows (`.exe`), macOS (`.dmg`), Linux (`.deb`), or Android (`.apk`) with dynamic GitHub Releases matching, an "Other platforms" menu, and an "Install Browser Extension" link + setup guide.
+          - **Browser Side Panel Extension (`/extension`, Manifest V3):** Gemini-style right-hand sidebar for Chrome, Edge, and Brave using `@mozilla/readability` for HTML articles/arXiv/docs/blogs, `PDF.js` 2-Pass XY-Cut for PDFs, right-click "Read with Research Reader", Kokoro (`af_heart`) Web Worker, and Chrome Built-in AI (`LanguageModel` / Gemini Nano) / optional localhost Ollama bridge.
+          - **Three Listening Modes + Grounded Q&A:** Switch between **Full**, **Summary** (5-part spoken briefing starting immediately with Title + Abstract), **Podcast** (paragraph-by-paragraph streaming with Single Host or Two-Host `af_heart` + `am_michael`), and **Q&A** (in-memory BM25 retrieval + strict `<source>` prompt at `temperature: 0.0` + clickable page citation chips).
+          - **Anti-Hallucination Numeric Verifier & Granular Reading Rules:** Verifies every AI-emitted number/percentage against `<source>` (stripping/falling back on fabricated values), adds the tiny **Llama-3.2-1B-Instruct-GGUF** option alongside **Qwen2.5-1.5B-Instruct-GGUF**, and ships a full **Reading Rules** panel (`Full Paper`, `Quick Brief`, `Podcast` presets + per-section controls).
 
           ### Android migration from 2.3.0 and earlier
 
@@ -291,6 +320,7 @@ jobs:
           - **macOS Apple Silicon (arm64):** Open `ResearchReader-*-macOS-AppleSilicon.dmg` and drag `Research Reader.app` into `Applications`.
           - **Ubuntu / Debian (x64 or ARM64):** `sudo apt install ./ResearchReader-*-Ubuntu-*.deb`
           - **Android:** Install the matching APK (`arm64` for modern phones/tablets, `armeabi-v7a` for 32-bit ARM, `x64` for x86_64).
+          - **Browser Extension (Chrome / Edge / Brave):** Unzip `ResearchReader-*-Browser-Extension.zip`, open `chrome://extensions`, enable Developer mode, and click **Load unpacked**.
           EOF
 
           PRE_FLAG="--latest"

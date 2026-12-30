@@ -306,20 +306,28 @@ class _NarrationAiDownloadCardState extends State<NarrationAiDownloadCard> {
     await _refreshAll();
   }
 
-  Future<void> _downloadQwenGguf() async {
+  Future<void> _downloadQwenGguf({bool useTinyLlama = false}) async {
     final gguf = context.read<LocalGgufLlmService>();
     _qwenGgufCancelToken = CancellationToken();
+    final label = useTinyLlama
+        ? 'Llama-3.2-1B (~0.77 GB)'
+        : 'Qwen2.5-1.5B (~0.92 GB)';
     setState(() {
       _downloadingQwenGguf = true;
       _qwenGgufProgress = 0.02;
-      _qwenGgufStage =
-          'Starting ungated Qwen2.5-1.5B download (no token needed)...';
+      _qwenGgufStage = 'Starting ungated $label download (no token needed)...';
       _qwenGgufError = null;
     });
     _notifyBusy();
 
     try {
       final status = await gguf.downloadModel(
+        downloadUrl: useTinyLlama
+            ? LocalGgufLlmService.llama32DownloadUrl
+            : LocalGgufLlmService.qwen25DownloadUrl,
+        targetFileName: useTinyLlama
+            ? LocalGgufLlmService.llama32ModelFileName
+            : LocalGgufLlmService.defaultModelFileName,
         cancelToken: _qwenGgufCancelToken,
         onProgress: (p) {
           if (mounted) {
@@ -705,19 +713,32 @@ class _NarrationAiDownloadCardState extends State<NarrationAiDownloadCard> {
                     label: const Text('Delete Qwen2.5-1.5B (~0.92 GB)'),
                   )
                 else
-                  FilledButton.tonalIcon(
-                    onPressed: _isBusy ? null : _downloadQwenGguf,
-                    icon: Icon(
-                      _qwenGgufError != null
-                          ? Icons.refresh_rounded
-                          : Icons.download_rounded,
-                      size: 16,
-                    ),
-                    label: Text(
-                      _qwenGgufError != null
-                          ? 'Retry Qwen2.5-1.5B (~0.92 GB)'
-                          : 'Download Qwen2.5-1.5B (~0.92 GB · No Token)',
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: _isBusy ? null : () => _downloadQwenGguf(),
+                        icon: Icon(
+                          _qwenGgufError != null
+                              ? Icons.refresh_rounded
+                              : Icons.download_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          _qwenGgufError != null
+                              ? 'Retry Qwen2.5-1.5B (~0.92 GB)'
+                              : 'Download Qwen2.5-1.5B (~0.92 GB · Recommended)',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _isBusy
+                            ? null
+                            : () => _downloadQwenGguf(useTinyLlama: true),
+                        icon: const Icon(Icons.bolt_rounded, size: 16),
+                        label: const Text('Tiny: Llama-3.2-1B (~0.77 GB)'),
+                      ),
+                    ],
                   ),
                 if (_qwenGgufError != null) ...[
                   const SizedBox(height: 6),

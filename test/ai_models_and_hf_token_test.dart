@@ -33,6 +33,7 @@ class _FakeGgufRunner implements LocalGgufInferenceRunner {
     required String systemPrompt,
     required String userPrompt,
     int maxTokens = 220,
+    double temperature = 0.0,
   }) async {
     if (systemPrompt.contains('figure') || systemPrompt.contains('table')) {
       return 'Figure 1 shows ninety-four point five percent accuracy across cohorts.';

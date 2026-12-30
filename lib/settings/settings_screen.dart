@@ -23,6 +23,7 @@ import '../speech_engine/model_download_manager.dart';
 import '../speech_engine/widgets/kokoro_setup_dialog.dart';
 import '../updater/github_updater.dart';
 import '../updater/update_dialog.dart';
+import 'reading_rules_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.embeddedInTab = false});
@@ -778,6 +779,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       value: nSet.skipHeadersFooters,
                       onChanged: (v) =>
                           saveNarration(nSet.copyWith(skipHeadersFooters: v)),
+                    ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.tune_rounded),
+                      title: const Text('Granular Reading Rules'),
+                      subtitle: const Text(
+                        'Presets (Full Paper, Quick Brief, Podcast), per-section rules, safety & podcast tone',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const ReadingRulesScreen(),
+                        ),
+                      ),
                     ),
                     const Divider(),
                     ListTile(

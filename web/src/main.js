@@ -12,6 +12,22 @@ import {
   SITE_PALETTES,
 } from './palettes.js';
 import { buildSanitizedChunksFromPages } from './sanitizer.js';
+import {
+  detectVisitorPlatform,
+  fetchLatestReleaseAssets,
+  PLATFORM_SPECS,
+  RELEASES_PAGE_URL,
+} from './downloads.js';
+import {
+  createReadingRulesPreset,
+  DEFAULT_READING_RULES,
+  rulesToParserOptions,
+  SECTION_KEYS,
+  SECTION_LABELS,
+} from './reading-rules.js';
+import { askGroundedQuestion, LocalBm25Index } from './bm25.js';
+import { buildPodcastModeChunks, buildSummaryModeChunks } from './modes.js';
+import { detectBrowserLocalAi, runBrowserLocalAiPrompt } from './local-ai.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -100,6 +116,15 @@ let activePaletteId = localStorage.getItem('rr-palette') || DEFAULT_PALETTE_ID;
 let activeThemeMode = localStorage.getItem('rr-theme-mode') || DEFAULT_THEME_MODE;
 
 let extracted = [], fallbackTitle = '';
+let activeListeningMode = 'full'; // full | summary | podcast
+let activeReadingRules = DEFAULT_READING_RULES;
+try {
+  const savedRules = localStorage.getItem('rr-reading-rules-v32');
+  if (savedRules) activeReadingRules = { ...DEFAULT_READING_RULES, ...JSON.parse(savedRules) };
+} catch {}
+const bm25Index = new LocalBm25Index();
+let browserAiProvider = { kind: 'deterministic', label: 'Deterministic Sanitizer', available: false };
+void detectBrowserLocalAi().then((p) => { browserAiProvider = p; });
 const filters = document.querySelector('.filters');
 // Persist only source positions and exclusions. Never store PDF text in localStorage.
 let order = {};
@@ -188,8 +213,29 @@ review.onclick=()=>{
 
 function parsePages(pages,raw=false) {
   const options = Object.fromEntries([...filters.querySelectorAll('input')].map(el => [el.name, el.checked]));
-  const parsed=buildSanitizedChunksFromPages(pages, {fallbackTitle, ...options, footnotes:!skipNotes.checked, skipReferences: !options.references});
-  return raw?parsed:applyOrder(parsed);
+  const ruleOpts = rulesToParserOptions(activeReadingRules);
+  const parsed=buildSanitizedChunksFromPages(pages, {
+    fallbackTitle,
+    ...options,
+    figures: options.figures && ruleOpts.figures,
+    tables: options.tables && ruleOpts.tables,
+    equations: options.equations && ruleOpts.equations,
+    footnotes: !skipNotes.checked || ruleOpts.footnotes,
+    skipReferences: !options.references && ruleOpts.skipReferences,
+    appendices: options.appendices || ruleOpts.appendices,
+  });
+  const ordered = raw ? parsed : applyOrder(parsed);
+  if (raw) return ordered;
+  bm25Index.indexChunks(ordered.chunks);
+  const qaMeta = document.getElementById('qa-meta');
+  if (qaMeta) qaMeta.textContent = `${bm25Index.chunkCount} chunks indexed locally · ${browserAiProvider.label} · temp 0.0`;
+  if (activeListeningMode === 'summary') {
+    return { ...ordered, chunks: buildSummaryModeChunks(ordered.chunks) };
+  }
+  if (activeListeningMode === 'podcast') {
+    return { ...ordered, chunks: buildPodcastModeChunks(ordered.chunks, activeReadingRules) };
+  }
+  return ordered;
 }
 for(const el of filters.querySelectorAll('input')){
   const saved=localStorage.getItem('rr-filter-'+el.name);
@@ -442,7 +488,7 @@ function synthesizeChunkCached(index) {
 async function prepareChunk(chunkIndex) {
   if (chunkIndex < 0 || chunkIndex >= currentChunks.length) return null;
   const chunk = currentChunks[chunkIndex];
-  const voice = voiceSelect.value;
+  const voice = chunk.voiceIdOverride || voiceSelect.value;
   const speed = parseFloat(speedSelect.value) || 1.0;
   const key = cache.makeKey(currentPdfHash, voice, speed, chunkIndex);
 
@@ -1151,4 +1197,234 @@ dropZone.addEventListener('drop', (e) => {
   if (file && file.name.toLowerCase().endsWith('.pdf')) {
     handlePdfFile(file);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 6. Hardware-Aware Download Banner + Extension Link (v3.2.0)
+// ---------------------------------------------------------------------------
+(async function initDownloadBanner() {
+  const primaryBtn = document.getElementById('primary-download-btn');
+  const listEl = document.getElementById('other-platforms-list');
+  const extBtn = document.getElementById('extension-download-btn');
+  const extHelpBtn = document.getElementById('extension-help-btn');
+  const extDialog = document.getElementById('extension-dialog');
+  const noteEl = document.getElementById('release-status-note');
+  if (!primaryBtn || !listEl) return;
+
+  extHelpBtn?.addEventListener('click', () => extDialog?.showModal());
+
+  const platform = detectVisitorPlatform();
+  primaryBtn.textContent = PLATFORM_SPECS[platform]?.label || 'Download App';
+
+  const result = await fetchLatestReleaseAssets({ platform });
+  const { matched, fallbackUrl, tagName, ok } = result;
+  primaryBtn.href = matched.primaryAsset?.browser_download_url || fallbackUrl || RELEASES_PAGE_URL;
+  if (extBtn) {
+    extBtn.href = matched.extensionAsset?.browser_download_url || fallbackUrl || RELEASES_PAGE_URL;
+  }
+
+  listEl.replaceChildren();
+  for (const [key, spec] of Object.entries(PLATFORM_SPECS)) {
+    const asset = matched.byPlatform[key];
+    const a = document.createElement('a');
+    a.href = asset?.browser_download_url || fallbackUrl || RELEASES_PAGE_URL;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = asset ? `${spec.shortLabel} — ${asset.name}` : `${spec.shortLabel} (Releases)`;
+    listEl.appendChild(a);
+  }
+  const allLink = document.createElement('a');
+  allLink.href = fallbackUrl || RELEASES_PAGE_URL;
+  allLink.target = '_blank';
+  allLink.rel = 'noopener noreferrer';
+  allLink.textContent = 'View all GitHub Releases →';
+  listEl.appendChild(allLink);
+
+  if (noteEl) {
+    noteEl.textContent = ok && tagName
+      ? `Latest release: ${tagName}`
+      : 'Release API unavailable — links open GitHub Releases';
+  }
+})();
+
+// ---------------------------------------------------------------------------
+// 7. Listening Mode Tabs (Full | Summary | Podcast), Grounded Q&A & Rules
+// ---------------------------------------------------------------------------
+document.querySelectorAll('.mode-tab[data-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.mode;
+    if (!mode || mode === activeListeningMode) return;
+    activeListeningMode = mode;
+    document.querySelectorAll('.mode-tab[data-mode]').forEach((b) => {
+      const active = b.dataset.mode === mode;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    if (extracted.length) {
+      stopPlayback();
+      cancelWorkerQueue();
+      lookaheadBuffer.clear();
+      prebakedIndices.clear();
+      currentChunks = parsePages(extracted).chunks;
+      currentIndex = 0;
+      nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
+      renderActiveHighlight(true);
+    }
+  });
+});
+
+const qaDialog = document.getElementById('qa-dialog');
+const qaHistoryEl = document.getElementById('qa-history');
+const qaForm = document.getElementById('qa-form');
+const qaInput = document.getElementById('qa-input');
+const qaMicBtn = document.getElementById('qa-mic-btn');
+document.getElementById('open-qa-btn')?.addEventListener('click', () => {
+  qaDialog?.showModal();
+  qaInput?.focus();
+});
+
+qaMicBtn?.addEventListener('click', () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    qaInput.placeholder = 'Voice input unavailable in this browser';
+    return;
+  }
+  const rec = new SR();
+  rec.lang = 'en-US';
+  rec.onresult = (ev) => {
+    const transcript = ev.results?.[0]?.[0]?.transcript || '';
+    if (transcript) qaInput.value = transcript;
+  };
+  rec.start();
+});
+
+qaForm?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const q = qaInput.value.trim();
+  if (!q) return;
+  qaInput.value = '';
+  const askBtn = document.getElementById('qa-ask-btn');
+  if (askBtn) askBtn.disabled = true;
+  try {
+    const ans = await askGroundedQuestion({
+      question: q,
+      index: bm25Index,
+      strictFactCheck: activeReadingRules.strictFactCheckNumbers !== false,
+      providerName: browserAiProvider.label,
+      generate: browserAiProvider.available
+        ? ({ prompt, temperature }) => runBrowserLocalAiPrompt({ provider: browserAiProvider, prompt, temperature })
+        : null,
+      onSentence: (sent) => {
+        if ('speechSynthesis' in window) {
+          const u = new SpeechSynthesisUtterance(sent);
+          u.rate = parseFloat(speedSelect.value) || 1.0;
+          window.speechSynthesis.speak(u);
+        }
+      },
+    });
+    if (qaHistoryEl.querySelector('.qa-empty')) qaHistoryEl.replaceChildren();
+    const card = document.createElement('div');
+    card.className = 'qa-card';
+    const h = document.createElement('h4');
+    h.textContent = ans.question;
+    const p = document.createElement('p');
+    p.textContent = ans.answer;
+    const chips = document.createElement('div');
+    chips.className = 'qa-chips';
+    const badge = document.createElement('span');
+    badge.className = `qa-badge${ans.isVerified ? '' : ' warn'}`;
+    badge.textContent = ans.isVerified ? `Verified · ${ans.providerUsed}` : 'Unverified numbers stripped';
+    chips.appendChild(badge);
+    for (const cit of ans.citations) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'qa-chip';
+      chip.textContent = cit.label;
+      chip.onclick = () => {
+        const hitIdx = currentChunks.findIndex((c) => c.pageNumber === cit.pageIndex);
+        if (hitIdx >= 0) {
+          currentIndex = hitIdx;
+          renderActiveHighlight(true);
+        }
+        qaDialog.close();
+      };
+      chips.appendChild(chip);
+    }
+    card.append(h, p, chips);
+    qaHistoryEl.prepend(card);
+  } finally {
+    if (askBtn) askBtn.disabled = false;
+  }
+});
+
+const rulesDialog = document.getElementById('rules-dialog');
+const rulesBody = document.getElementById('rules-body');
+function renderRulesDialog() {
+  if (!rulesBody) return;
+  rulesBody.replaceChildren();
+  const makeCheck = (label, checked, onChange) => {
+    const row = document.createElement('label');
+    row.className = 'rule-row';
+    const span = document.createElement('span');
+    span.textContent = label;
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !!checked;
+    box.onchange = () => onChange(box.checked);
+    row.append(span, box);
+    rulesBody.appendChild(row);
+  };
+  const makeSelect = (label, value, options, onChange) => {
+    const row = document.createElement('label');
+    row.className = 'rule-row';
+    const span = document.createElement('span');
+    span.textContent = label;
+    const sel = document.createElement('select');
+    for (const [val, txt] of options) {
+      const o = document.createElement('option');
+      o.value = val;
+      o.textContent = txt;
+      sel.appendChild(o);
+    }
+    sel.value = value;
+    sel.onchange = () => onChange(sel.value);
+    row.append(span, sel);
+    rulesBody.appendChild(row);
+  };
+  makeCheck('Front Matter: Title', activeReadingRules.readTitle, (v) => { activeReadingRules.readTitle = v; });
+  makeCheck('Front Matter: First Author et al.', activeReadingRules.readFirstAuthorEtAl, (v) => { activeReadingRules.readFirstAuthorEtAl = v; });
+  makeCheck('Front Matter: Full Author List', activeReadingRules.readFullAuthorList, (v) => { activeReadingRules.readFullAuthorList = v; });
+  makeCheck('Front Matter: Affiliations / Emails / DOIs', activeReadingRules.readAffiliationsEmailsDois, (v) => { activeReadingRules.readAffiliationsEmailsDois = v; });
+  for (const key of SECTION_KEYS) {
+    makeSelect(
+      `Section: ${SECTION_LABELS[key]}`,
+      activeReadingRules.sectionRules[key] || 'readVerbatim',
+      [['readVerbatim', 'Read Verbatim'], ['summarize', 'Summarize'], ['skip', 'Skip']],
+      (v) => { activeReadingRules.sectionRules[key] = v; }
+    );
+  }
+  makeSelect('Figures', activeReadingRules.figureRule, [['captionOnly', 'Caption Only'], ['aiSummary', 'AI Summary'], ['skip', 'Skip']], (v) => { activeReadingRules.figureRule = v; });
+  makeSelect('Tables', activeReadingRules.tableRule, [['rangeSummary', 'Range Summary'], ['captionOnly', 'Caption Only'], ['skip', 'Skip']], (v) => { activeReadingRules.tableRule = v; });
+  makeCheck('Equations (Spoken Rule)', activeReadingRules.explainEquations, (v) => { activeReadingRules.explainEquations = v; });
+  makeCheck('Footnotes', activeReadingRules.readFootnotes, (v) => { activeReadingRules.readFootnotes = v; });
+  makeCheck('Inline & Superscript Citations', activeReadingRules.readInlineAndSuperscriptCitations, (v) => { activeReadingRules.readInlineAndSuperscriptCitations = v; });
+  makeCheck('Strict Fact-Check Numbers', activeReadingRules.strictFactCheckNumbers, (v) => { activeReadingRules.strictFactCheckNumbers = v; });
+  makeSelect('Podcast Host Mode', activeReadingRules.podcastHostMode, [['singleHost', 'Single Host'], ['twoHost', 'Two-Host']], (v) => { activeReadingRules.podcastHostMode = v; });
+  makeSelect('Podcast Tone', activeReadingRules.podcastTone, [['concise', 'Concise'], ['conversational', 'Conversational'], ['deepDive', 'Deep Dive']], (v) => { activeReadingRules.podcastTone = v; });
+}
+
+document.getElementById('open-rules-btn')?.addEventListener('click', () => {
+  renderRulesDialog();
+  rulesDialog?.showModal();
+});
+document.querySelectorAll('[data-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeReadingRules = createReadingRulesPreset(btn.dataset.preset);
+    renderRulesDialog();
+  });
+});
+document.getElementById('rules-save-btn')?.addEventListener('click', () => {
+  try { localStorage.setItem('rr-reading-rules-v32', JSON.stringify(activeReadingRules)); } catch {}
+  rulesDialog?.close();
+  if (extracted.length) filters.onchange();
 });

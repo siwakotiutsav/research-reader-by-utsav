@@ -32,6 +32,13 @@ class _StubSmartProvider implements SmartNarrationProvider {
   Future<bool> isReady() async => !throwBusy;
 
   @override
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) async => null;
+
+  @override
   Future<SmartNarrationOutput> narrateProseChunk({
     required String sanitizedChunk,
     CancellationToken? cancelToken,

@@ -55,6 +55,14 @@ abstract class SmartNarrationProvider {
     required String surroundingContext,
     CancellationToken? cancelToken,
   });
+
+  /// Runs a strictly grounded prompt at [temperature] (`0.0` for Summary/Q&A,
+  /// `0.1` for Podcast) against `<source>...</source>` delimiters.
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) async => null;
 }
 
 /// Always-on, zero-cost deterministic fallback provider.
@@ -92,6 +100,13 @@ class DeterministicSanitizerProvider implements SmartNarrationProvider {
       wasAiEnhanced: false,
     );
   }
+
+  @override
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) async => null;
 }
 
 /// Local or LAN Ollama Smart Narration provider (qwen3:8b / qwen3:4b).
@@ -168,6 +183,19 @@ class OllamaSmartNarrationProvider implements SmartNarrationProvider {
       wasAiEnhanced: false,
     );
   }
+
+  @override
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) => ollamaService.generateGrounded(
+    prompt: prompt,
+    model: model,
+    baseUrl: baseUrl,
+    temperature: temperature,
+    cancelToken: cancelToken,
+  );
 }
 
 /// Android on-device Google ML Kit GenAI provider (AICore / Gemini Nano).
@@ -239,6 +267,13 @@ class AndroidMlKitSmartNarrationProvider implements SmartNarrationProvider {
       wasAiEnhanced: false,
     );
   }
+
+  @override
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) => mlKitService.summarizeChunk(prompt, cancelToken: cancelToken);
 }
 
 /// Android on-device Google AI Edge LiteRT-LM provider (`Gemma3-1B-IT`
@@ -314,6 +349,13 @@ class AndroidLiteRtLmSmartNarrationProvider implements SmartNarrationProvider {
       wasAiEnhanced: false,
     );
   }
+
+  @override
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) => liteRtService.rewriteChunk(prompt, cancelToken: cancelToken);
 }
 
 /// Cross-platform on-device `llama.cpp` GGUF provider
@@ -381,6 +423,17 @@ class LocalGgufSmartNarrationProvider implements SmartNarrationProvider {
       wasAiEnhanced: false,
     );
   }
+
+  @override
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) => ggufService.generateGrounded(
+    prompt: prompt,
+    temperature: temperature,
+    cancelToken: cancelToken,
+  );
 }
 
 /// Platform-aware cascading SmartNarrationProvider enforcing exact priority:
@@ -547,5 +600,25 @@ class CascadingSmartNarrationProvider implements SmartNarrationProvider {
       surroundingContext: surroundingContext,
       cancelToken: cancelToken,
     );
+  }
+
+  @override
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    CancellationToken? cancelToken,
+  }) async {
+    for (final provider in providers) {
+      if (cancelToken?.isCancelled == true) break;
+      try {
+        final out = await provider.generateGrounded(
+          prompt: prompt,
+          temperature: temperature,
+          cancelToken: cancelToken,
+        );
+        if (out != null && out.trim().isNotEmpty) return out.trim();
+      } catch (_) {}
+    }
+    return null;
   }
 }

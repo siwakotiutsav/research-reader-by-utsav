@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" data-palette="prism" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Research Reader Side Panel</title>
+    <link rel="stylesheet" href="./src/sidepanel.css" />
+  </head>
+  <body>
+    <header class="ext-header">
+      <div class="ext-brand">
+        <span class="ext-badge">RR</span>
+        <strong>Research Reader</strong>
+      </div>
+      <div class="ext-theme-controls">
+        <select id="ext-palette" aria-label="Palette"></select>
+        <button type="button" id="ext-theme-btn" class="ext-btn-sm">AMOLED</button>
+      </div>
+    </header>
+
+    <div class="ext-actions">
+      <button type="button" id="ext-read-page" class="ext-btn-primary">Read Active Page</button>
+      <button type="button" id="ext-read-selection" class="ext-btn">Read Selection</button>
+      <label class="ext-btn">
+        Drop PDF
+        <input id="ext-pdf-input" type="file" accept="application/pdf" hidden />
+      </label>
+    </div>
+
+    <div class="ext-modes">
+      <button type="button" class="ext-mode-btn active" data-mode="full">Full</button>
+      <button type="button" class="ext-mode-btn" data-mode="summary">Summary</button>
+      <button type="button" class="ext-mode-btn" data-mode="podcast">Podcast</button>
+      <button type="button" class="ext-mode-btn" data-mode="qa">Q&amp;A</button>
+    </div>
+
+    <main class="ext-body">
+      <div id="ext-status" class="ext-status">Ready · Click Read Active Page or drop a PDF</div>
+      <h2 id="ext-title" class="ext-title">No source loaded</h2>
+      <p id="ext-caption" class="ext-caption">Research Reader reads articles, arXiv papers, docs, selections, and PDFs locally with Kokoro (af_heart).</p>
+
+      <section id="ext-qa-panel" class="ext-qa-panel hidden">
+        <form id="ext-qa-form" class="ext-qa-form">
+          <input id="ext-qa-input" type="text" placeholder="Ask about this page or PDF..." />
+          <button type="submit" class="ext-btn-primary">Ask</button>
+        </form>
+        <div id="ext-qa-log" class="ext-qa-log"></div>
+      </section>
+
+      <details class="ext-ai-settings">
+        <summary>Local AI Bridge (Optional Ollama)</summary>
+        <label><input type="checkbox" id="ext-ollama-toggle" /> Enable localhost Ollama</label>
+        <input id="ext-ollama-url" type="text" value="http://localhost:11434" />
+        <small>Auto-detects Chrome Built-in AI (Gemini Nano) first; always falls back safely to deterministic rules.</small>
+      </details>
+    </main>
+
+    <footer class="ext-player">
+      <button type="button" id="ext-prev-btn" class="ext-icon">⏮</button>
+      <button type="button" id="ext-play-btn" class="ext-btn-primary">Listen</button>
+      <span id="ext-ready-pill" class="ext-pill low">● 0s ready</span>
+      <button type="button" id="ext-next-btn" class="ext-icon">⏭</button>
+    </footer>
+
+    <script type="module" src="./src/sidepanel.js"></script>
+  </body>
+</html>

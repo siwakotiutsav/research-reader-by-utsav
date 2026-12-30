@@ -221,10 +221,28 @@ $rawProse
     );
   }
 
+  Future<String?> generateGrounded({
+    required String prompt,
+    required String model,
+    String baseUrl = AppConstants.defaultOllamaBaseUrl,
+    double temperature = 0.0,
+    int maxTokens = 260,
+    CancellationToken? cancelToken,
+  }) => _generate(
+    baseUrl: baseUrl,
+    model: model,
+    prompt: prompt,
+    temperature: temperature,
+    maxTokens: maxTokens,
+    cancelToken: cancelToken,
+  );
+
   Future<String?> _generate({
     required String baseUrl,
     required String model,
     required String prompt,
+    double temperature = 0.0,
+    int maxTokens = 200,
     CancellationToken? cancelToken,
   }) async {
     if (cancelToken?.isCancelled == true) return null;
@@ -244,7 +262,7 @@ $rawProse
               'prompt': prompt,
               'stream': false,
               'think': false, // Keep Qwen3 fast & non-verbose for real-time TTS
-              'options': {'temperature': 0.15, 'num_predict': 200},
+              'options': {'temperature': temperature, 'num_predict': maxTokens},
             }),
           )
           .timeout(const Duration(seconds: 25));

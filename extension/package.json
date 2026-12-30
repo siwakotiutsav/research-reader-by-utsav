@@ -1,0 +1,20 @@
+{
+  "name": "research-reader-extension",
+  "version": "3.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Manifest V3 Browser Side Panel Extension (Chrome / Edge / Brave) for Research Reader by Utsav.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test tests/extension.test.mjs"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.5.0",
+    "kokoro-js": "^1.2.1",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

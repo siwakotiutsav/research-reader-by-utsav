@@ -4,9 +4,16 @@
 
 **Research Reader by Utsav** is an offline-first, cross-platform academic paper reader and research library featuring native Desktop & Android apps (Flutter + PDFium + SQLite FTS5 + Sherpa-ONNX **Kokoro v1.0 `af_heart`** + **LiteRT-LM** & **`llama.cpp`** on-device AI) AND a **100% client-side PWA Web Companion** (`/web`, deployed via GitHub Pages).
 
-> **Current Version:** `3.1.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Current Version:** `3.2.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
 ---
+
+## New in 3.2.0
+
+- **Hardware-Aware Download Banner & Extension Link (`/web`):** Automatically highlights the right installer for Windows (`.exe`), macOS (`.dmg`), Linux (`.deb`), or Android (`.apk`) by querying GitHub Releases dynamically, alongside an **Other platforms** menu and **Install Browser Extension** button.
+- **Browser Side Panel Extension (`/extension`, Manifest V3):** Persistent Gemini-style right-hand sidebar for Chrome, Edge, and Brave reading webpages (`@mozilla/readability`), online/local PDFs (`PDF.js` 2-Pass XY-Cut), and right-click text selections with local **Kokoro (`af_heart`)** voice.
+- **Listening Modes (`Full` | `Summary` | `Podcast`) + Grounded `Q&A`:** 5-part Summary briefing, paragraph-by-paragraph Podcast streaming (Single or Two-Host `af_heart` + `am_michael`), and in-memory BM25 Grounded Q&A with clickable page citation chips.
+- **Anti-Hallucination Numeric Verifier & Granular Reading Rules:** Strict `<source>` prompting (`temp 0.0`) with deterministic number/percentage verification, plus a **Reading Rules** panel (`Full Paper`, `Quick Brief`, `Podcast` presets) and optional tiny **`Llama-3.2-1B-Instruct-GGUF`** (~0.77 GB) model.
 
 ## New in 3.1.0
 
@@ -76,24 +83,25 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 
 ### 2. Native Desktop & Android Installers
 
-For a single installer, use GitHub Releases. To download all eight 3.1.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
+For a single installer, use GitHub Releases. To download all nine 3.2.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
 
 ```sh
-oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:3.1.0
+oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:3.2.0
 sha256sum -c SHA256SUMS.txt
 ```
 
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-3.1.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-3.2.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-3.1.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-3.2.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-3.1.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-3.2.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-3.1.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-3.1.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-3.2.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-3.2.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **Browser Extension (Chrome / Edge / Brave):** Unzip `ResearchReader-3.2.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
 
 ### 3. Voice & On-Device AI Setup
 - **Kokoro (`af_heart`) Voice (All Native Platforms):** Click **Install Kokoro (`af_heart`)** in the Setup Wizard (~114 MB, Apache 2.0). Android uses INT8 + **XNNPACK CPU** tuned to performance cores by default (opt-in experimental NNAPI toggle in Settings, default OFF).

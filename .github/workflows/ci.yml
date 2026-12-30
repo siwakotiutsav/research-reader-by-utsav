@@ -54,3 +54,18 @@ jobs:
         run: npm test
       - working-directory: web
         run: npm run build
+
+  test-and-build-extension:
+    name: Test & Build Browser Extension (/extension)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: extension
+        run: npm install --no-audit --no-fund
+      - working-directory: extension
+        run: npm test
+      - working-directory: extension
+        run: npm run build

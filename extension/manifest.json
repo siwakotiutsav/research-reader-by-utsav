@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Research Reader by Utsav",
+  "version": "3.2.0",
+  "description": "Gemini-style Side Panel that reads any webpage, arXiv paper, selection, or PDF with local Kokoro (af_heart) voice, Summary, Podcast, and Grounded Q&A.",
+  "permissions": [
+    "sidePanel",
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://localhost:11434/*",
+    "http://127.0.0.1:11434/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Open Research Reader Side Panel"
+  },
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  }
+}

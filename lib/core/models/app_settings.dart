@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design_system/color_palettes.dart';
 import '../constants/app_constants.dart';
+import 'reading_rules.dart';
 
 enum EquationReadingMode { skip, announce, readSimple, explain }
 
@@ -41,6 +42,8 @@ class NarrationSettings {
     this.playbackSpeed = 1.0,
     this.volume = 1.0,
     this.customPronunciations = const {},
+    this.listeningMode = ListeningMode.full,
+    this.readingRules = const ReadingRules(),
   });
 
   /// Dedicated Research Paper Mode: Chunk 0 is strictly
@@ -94,6 +97,8 @@ class NarrationSettings {
   final double playbackSpeed;
   final double volume;
   final Map<String, String> customPronunciations;
+  final ListeningMode listeningMode;
+  final ReadingRules readingRules;
 
   NarrationSettings copyWith({
     bool? researchPaperMode,
@@ -122,6 +127,8 @@ class NarrationSettings {
     double? playbackSpeed,
     double? volume,
     Map<String, String>? customPronunciations,
+    ListeningMode? listeningMode,
+    ReadingRules? readingRules,
   }) {
     return NarrationSettings(
       researchPaperMode: researchPaperMode ?? this.researchPaperMode,
@@ -158,6 +165,8 @@ class NarrationSettings {
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
       volume: volume ?? this.volume,
       customPronunciations: customPronunciations ?? this.customPronunciations,
+      listeningMode: listeningMode ?? this.listeningMode,
+      readingRules: readingRules ?? this.readingRules,
     );
   }
 
@@ -189,6 +198,8 @@ class NarrationSettings {
     'playbackSpeed': playbackSpeed,
     'volume': volume,
     'customPronunciations': customPronunciations,
+    'listeningMode': listeningMode.name,
+    'readingRules': readingRules.toJson(),
   };
 
   factory NarrationSettings.fromJson(Map<String, dynamic> json) {
@@ -247,6 +258,13 @@ class NarrationSettings {
       playbackSpeed: (json['playbackSpeed'] as num? ?? 1.0).toDouble(),
       volume: (json['volume'] as num? ?? 1.0).toDouble(),
       customPronunciations: prons,
+      listeningMode: ListeningMode.values.firstWhere(
+        (m) => m.name == (json['listeningMode'] as String? ?? 'full'),
+        orElse: () => ListeningMode.full,
+      ),
+      readingRules: json['readingRules'] is Map<String, dynamic>
+          ? ReadingRules.fromJson(json['readingRules'] as Map<String, dynamic>)
+          : const ReadingRules(),
     );
   }
 }

@@ -51,6 +51,39 @@
     </header>
 
     <main class="workspace">
+      <section id="download-banner" class="download-banner" aria-label="Download native apps and browser extension">
+        <div class="download-banner-main">
+          <a
+            id="primary-download-btn"
+            class="btn-primary download-primary-btn"
+            href="https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Download Desktop &amp; Android App
+          </a>
+          <details id="other-platforms-menu" class="platforms-menu">
+            <summary class="btn-outline">Other platforms ▾</summary>
+            <div id="other-platforms-list" class="platforms-dropdown">
+              <a href="https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest" target="_blank" rel="noopener noreferrer">All Releases</a>
+            </div>
+          </details>
+          <a
+            id="extension-download-btn"
+            class="btn-outline"
+            href="https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Install Browser Extension
+          </a>
+          <button type="button" id="extension-help-btn" class="btn-ghost" title="How to load the Browser Side Panel Extension">
+            Setup guide
+          </button>
+        </div>
+        <span id="release-status-note" class="release-status-note">Checking latest release...</span>
+      </section>
+
       <section class="status-bar">
         <div class="status-left">
           <span id="engine-badge" class="badge">Warming Engine...</span>
@@ -121,6 +154,13 @@
       </div>
 
       <div class="player-options">
+        <div class="mode-tabs" role="tablist" aria-label="Listening mode">
+          <button type="button" class="mode-tab active" data-mode="full" role="tab" aria-selected="true">Full</button>
+          <button type="button" class="mode-tab" data-mode="summary" role="tab" aria-selected="false">Summary</button>
+          <button type="button" class="mode-tab" data-mode="podcast" role="tab" aria-selected="false">Podcast</button>
+          <button type="button" class="mode-tab" id="open-qa-btn" role="tab" aria-selected="false">Q&amp;A</button>
+        </div>
+        <button type="button" class="btn-outline" id="open-rules-btn">Reading Rules</button>
         <label><input type="checkbox" id="follow"> Follow reading</label>
         <button class="btn-outline" id="locate">Locate</button>
         <button class="btn-outline" id="expand" aria-expanded="false">Expand</button>
@@ -161,6 +201,56 @@
       <button class="btn-outline" onclick="this.closest('dialog').close()">Cancel</button>
       <button class="btn-primary" id="save-order">Apply</button>
     </dialog>
+
+    <dialog id="qa-dialog" class="rr-dialog">
+      <div class="dialog-head">
+        <div>
+          <h2>Ask This Paper (Grounded Q&amp;A)</h2>
+          <p id="qa-meta" class="dialog-sub">BM25 local index · temp 0.0 · strict number check</p>
+        </div>
+        <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
+      </div>
+      <div id="qa-history" class="qa-history">
+        <p class="qa-empty">Ask a question about the open PDF. Replies use only &lt;source&gt; passages and include clickable page chips.</p>
+      </div>
+      <form id="qa-form" class="qa-form">
+        <input id="qa-input" type="text" placeholder="Ask about methods, results, or exact numbers..." autocomplete="off" />
+        <button type="button" id="qa-mic-btn" class="icon-btn" title="Voice input (if supported by browser)">🎤</button>
+        <button type="submit" id="qa-ask-btn" class="btn-primary">Ask</button>
+      </form>
+    </dialog>
+
+    <dialog id="rules-dialog" class="rr-dialog">
+      <div class="dialog-head">
+        <h2>Reading Rules</h2>
+        <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
+      </div>
+      <div class="rules-presets">
+        <button type="button" class="btn-outline" data-preset="fullPaper">Full Paper</button>
+        <button type="button" class="btn-outline" data-preset="quickBrief">Quick Brief</button>
+        <button type="button" class="btn-outline" data-preset="podcast">Podcast</button>
+      </div>
+      <div id="rules-body" class="rules-body"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn-primary" id="rules-save-btn">Apply Rules</button>
+      </div>
+    </dialog>
+
+    <dialog id="extension-dialog" class="rr-dialog">
+      <div class="dialog-head">
+        <h2>Browser Side Panel Extension (Chrome / Edge / Brave)</h2>
+        <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
+      </div>
+      <ol class="ext-steps">
+        <li>Click <strong>Install Browser Extension</strong> to download the latest <code>ResearchReader-*-Extension.zip</code> package.</li>
+        <li>Unzip it into a permanent folder on your computer.</li>
+        <li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code> / <code>brave://extensions</code>) and enable <strong>Developer mode</strong>.</li>
+        <li>Click <strong>Load unpacked</strong> and select the unzipped folder.</li>
+        <li>Pin <strong>Research Reader</strong> and click its icon to open the persistent right-hand side panel on any webpage or PDF.</li>
+      </ol>
+      <p class="dialog-sub">Tip: While Chrome Web Store review is pending, this gives you the full Gemini-style Side Panel with Readability, PDF.js 2-Pass XY-Cut, Kokoro voice, and Grounded Q&amp;A.</p>
+    </dialog>
+
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

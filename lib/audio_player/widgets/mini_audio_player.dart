@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/models/reading_rules.dart';
 import '../../library/library_controller.dart';
 import '../../core/constants/app_constants.dart';
 import '../../speech_engine/voice_catalog.dart';
 import '../narration_controller.dart';
 import 'full_audio_player_sheet.dart';
+import 'qa_panel_sheet.dart';
 
 class MiniAudioPlayer extends StatelessWidget {
   const MiniAudioPlayer({super.key});
@@ -101,6 +103,44 @@ class MiniAudioPlayer extends StatelessWidget {
                             _SpeedChip(
                               speed: narration.settings.playbackSpeed,
                               onSelected: narration.setSpeed,
+                            ),
+                            PopupMenuButton<ListeningMode>(
+                              tooltip:
+                                  'Listening mode (Full, Summary, Podcast)',
+                              onSelected: narration.setListeningMode,
+                              initialValue: narration.listeningMode,
+                              itemBuilder: (_) => ListeningMode.values
+                                  .map(
+                                    (m) => PopupMenuItem(
+                                      value: m,
+                                      child: Text(m.label),
+                                    ),
+                                  )
+                                  .toList(),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 6,
+                                ),
+                                child: Text(
+                                  'Mode · ${narration.listeningMode.label}',
+                                  style: theme.textTheme.labelMedium,
+                                ),
+                              ),
+                            ),
+                            ActionChip(
+                              avatar: const Icon(
+                                Icons.question_answer_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Q&A'),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => showModalBottomSheet<void>(
+                                context: context,
+                                isScrollControlled: true,
+                                useSafeArea: true,
+                                builder: (_) => const QaPanelSheet(),
+                              ),
                             ),
                             PopupMenuButton<String>(
                               tooltip: 'Select voice',

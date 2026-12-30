@@ -53,6 +53,7 @@ abstract class LocalGgufInferenceRunner {
     required String systemPrompt,
     required String userPrompt,
     int maxTokens = 220,
+    double temperature = 0.0,
   });
 
   Future<void> dispose();
@@ -100,13 +101,20 @@ class LlamaDartInferenceRunner implements LocalGgufInferenceRunner {
     required String systemPrompt,
     required String userPrompt,
     int maxTokens = 220,
+    double temperature = 0.0,
   }) async {
     final engine = _engine;
     if (engine == null) return null;
-    final reply = await engine.create([
-      LlamaChatMessage.fromText(role: LlamaChatRole.system, text: systemPrompt),
-      LlamaChatMessage.fromText(role: LlamaChatRole.user, text: userPrompt),
-    ], params: GenerationParams(maxTokens: maxTokens, temp: 0.2)).text();
+    final reply = await engine.create(
+      [
+        LlamaChatMessage.fromText(
+          role: LlamaChatRole.system,
+          text: systemPrompt,
+        ),
+        LlamaChatMessage.fromText(role: LlamaChatRole.user, text: userPrompt),
+      ],
+      params: GenerationParams(maxTokens: maxTokens, temp: temperature),
+    ).text();
     final trimmed = reply.trim();
     return trimmed.isEmpty ? null : trimmed;
   }
@@ -140,9 +148,14 @@ class LocalGgufLlmService {
 
   static const String qwen25DownloadUrl =
       'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf';
+  static const String llama32DownloadUrl =
+      'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf';
   static const String defaultModelFileName =
       'qwen2.5-1.5b-instruct-q4_k_m.gguf';
+  static const String llama32ModelFileName =
+      'Llama-3.2-1B-Instruct-Q4_K_M.gguf';
   static const double estimatedModelSizeGb = 0.92;
+  static const double estimatedLlama32SizeGb = 0.77;
   static const int minValidFileSizeBytes =
       10 * 1024 * 1024; // 10 MB sanity floor
 
@@ -218,13 +231,15 @@ class LocalGgufLlmService {
   /// zero HF token required) directly into app internal storage.
   Future<LocalGgufModelStatus> downloadModel({
     String downloadUrl = qwen25DownloadUrl,
+    String? targetFileName,
     void Function(LocalGgufDownloadProgress progress)? onProgress,
     CancellationToken? cancelToken,
     bool autoInitialize = false,
   }) async {
     final token = cancelToken ?? CancellationToken();
     final dir = await _modelsDir();
-    final destFile = File(p.join(dir.path, defaultModelFileName));
+    final resolvedFileName = targetFileName ?? defaultModelFileName;
+    final destFile = File(p.join(dir.path, resolvedFileName));
     final partFile = File('${destFile.path}.part');
 
     final client = _injectedClient ?? http.Client();
@@ -393,10 +408,28 @@ class LocalGgufLlmService {
     );
   }
 
+  Future<String?> generateGrounded({
+    required String prompt,
+    double temperature = 0.0,
+    int maxTokens = 240,
+    CancellationToken? cancelToken,
+    int minBytes = minValidFileSizeBytes,
+  }) {
+    return _enqueueGenerate(
+      systemPrompt: 'You are a strictly grounded academic research assistant. Follow all <source> rules and never invent or round numbers.',
+      userPrompt: prompt,
+      maxTokens: maxTokens,
+      temperature: temperature,
+      cancelToken: cancelToken,
+      minBytes: minBytes,
+    );
+  }
+
   Future<String?> _enqueueGenerate({
     required String systemPrompt,
     required String userPrompt,
     required int maxTokens,
+    double temperature = 0.0,
     CancellationToken? cancelToken,
     int minBytes = minValidFileSizeBytes,
   }) {
@@ -424,10 +457,11 @@ class LocalGgufLlmService {
         final out = await _runner
             .generate(
               systemPrompt: systemPrompt,
-              userPrompt: userPrompt.length > 1800
-                  ? userPrompt.substring(0, 1800)
+              userPrompt: userPrompt.length > 2400
+                  ? userPrompt.substring(0, 2400)
                   : userPrompt,
               maxTokens: maxTokens,
+              temperature: temperature,
             )
             .timeout(const Duration(seconds: 35));
         completer.complete(cancelToken?.isCancelled == true ? null : out);

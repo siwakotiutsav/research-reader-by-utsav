@@ -38,8 +38,8 @@ jobs:
         run: |
           gh release download "$RELEASE_TAG" -D downloads
           cd downloads
-          test "$(ls -1 | wc -l)" = 9
-          test "$(ls ResearchReader-* | wc -l)" = 8
+          test "$(ls -1 | wc -l)" = 10
+          test "$(ls ResearchReader-* | wc -l)" = 9
           sha256sum ResearchReader-* | diff - SHA256SUMS.txt
           echo "$GH_TOKEN" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
           ref="ghcr.io/$GH_REPO:${RELEASE_TAG#v}"

@@ -50,3 +50,7 @@ app.*.map.json
 # Web Companion (Vite)
 /web/node_modules/
 /web/dist/
+
+# Browser Extension (Vite)
+/extension/node_modules/
+/extension/dist/

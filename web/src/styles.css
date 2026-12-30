@@ -399,3 +399,139 @@ body > header, .palette-stripe { flex: none; }
 #position { appearance:none; display:block; height:6px; margin:7px 0 10px; border-radius:6px; background:linear-gradient(to right,var(--primary) var(--played,0%),color-mix(in srgb,var(--primary) 34%,transparent) var(--played,0%) var(--ready,0%),var(--border) var(--ready,0%)); }
 #position::-webkit-slider-thumb { appearance:none; width:12px; height:12px; border-radius:50%; background:var(--primary); }
 @media(max-width:720px) { #ready-pill{font-size:11px;padding:6px;} .player-bar .now-sub{font-size:14px;} .player-options select{max-width:160px;} }
+
+/* v3.2.0 Hardware-aware Download Banner, Mode Tabs, Q&A & Reading Rules */
+.download-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.download-banner-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.platforms-menu { position: relative; }
+.platforms-menu summary { list-style: none; }
+.platforms-menu summary::-webkit-details-marker { display: none; }
+.platforms-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 220px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.platforms-dropdown a {
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+.platforms-dropdown a:hover { background: var(--surface-alt); }
+.release-status-note { font-size: 12px; color: var(--text-muted); }
+
+.mode-tabs {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--surface-alt);
+}
+.mode-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.mode-tab.active {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.rr-dialog {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  width: min(92vw, 660px);
+  max-height: 85dvh;
+  padding: 18px;
+}
+.rr-dialog::backdrop { background: rgba(17, 24, 39, 0.55); }
+.dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+.dialog-head h2 { margin: 0; font-size: 18px; }
+.dialog-sub { margin: 4px 0 0; font-size: 12px; color: var(--text-muted); }
+.qa-history { max-height: 46dvh; overflow: auto; display: grid; gap: 10px; margin: 10px 0; }
+.qa-empty { color: var(--text-muted); font-size: 13px; text-align: center; padding: 18px 8px; }
+.qa-card {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+.qa-card h4 { margin: 0 0 6px; font-size: 13px; color: var(--primary); }
+.qa-card p { margin: 0 0 8px; font-size: 14px; line-height: 1.45; }
+.qa-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.qa-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--primary);
+  cursor: pointer;
+}
+.qa-badge { font-size: 11px; color: var(--secondary); font-weight: 600; }
+.qa-badge.warn { color: #b45309; }
+.qa-form { display: flex; gap: 6px; }
+.qa-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+}
+.rules-presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.rules-body { max-height: 48dvh; overflow: auto; display: grid; gap: 8px; margin-bottom: 12px; }
+.rule-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.rule-row select {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+}
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ext-steps { line-height: 1.6; font-size: 14px; padding-left: 20px; }
