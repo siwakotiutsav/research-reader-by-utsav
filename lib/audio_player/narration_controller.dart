@@ -176,6 +176,7 @@ class NarrationController extends ChangeNotifier {
   /// and never stops early mid-paper.
   final Set<int> _prebakedIndices = <int>{};
   final Map<int, File> _bakedChunkWavs = <int, File>{};
+  int _cacheVoiceEpoch = 0;
   CancellationToken? _prebakeCancelToken;
   bool _isPrebaking = false;
   bool _isDisposed = false;
@@ -408,6 +409,7 @@ class NarrationController extends ChangeNotifier {
     }
     _prefetchRingBuffer.clear();
     if (clearPrebake) {
+      _cacheVoiceEpoch++;
       _prebakedIndices.clear();
       _bakedChunkWavs.clear();
     }
@@ -428,12 +430,25 @@ class NarrationController extends ChangeNotifier {
     if (_activePaper == null || _queue.isEmpty) return;
     final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
     if (voice.engineType == VoiceEngineType.systemNative) return;
+    final expectedEpoch = _cacheVoiceEpoch;
+    final expectedPaperId = _activePaper!.id;
+    final expectedVoiceId = voice.id;
+    final expectedSpeed = _settings.playbackSpeed;
+
     final manifest = await audioCache.loadPaperManifest(
       pdfSha256: _activePaperHashKey(),
-      voiceId: voice.id,
-      expectedSpeed: _settings.playbackSpeed,
+      voiceId: expectedVoiceId,
+      expectedSpeed: expectedSpeed,
     );
-    if (manifest == null || manifest.chunks.isEmpty || _isDisposed) return;
+    if (manifest == null ||
+        manifest.chunks.isEmpty ||
+        _isDisposed ||
+        _cacheVoiceEpoch != expectedEpoch ||
+        _activePaper?.id != expectedPaperId ||
+        _settings.selectedVoiceId != expectedVoiceId ||
+        (_settings.playbackSpeed - expectedSpeed).abs() > 0.015) {
+      return;
+    }
 
     final updatedQueue = List<NarrationSegment>.from(_queue);
     var queueChanged = false;
@@ -443,6 +458,12 @@ class NarrationController extends ChangeNotifier {
       if (idx < 0 || idx >= updatedQueue.length) continue;
       final wavFile = File(cached.audioPath);
       if (!await wavFile.exists()) continue;
+      if (_isDisposed ||
+          _cacheVoiceEpoch != expectedEpoch ||
+          _activePaper?.id != expectedPaperId ||
+          _settings.selectedVoiceId != expectedVoiceId) {
+        return;
+      }
       _prebakedIndices.add(idx);
       _bakedChunkWavs[idx] = wavFile;
       if (cached.isAiSummarized &&
@@ -455,7 +476,7 @@ class NarrationController extends ChangeNotifier {
         queueChanged = true;
       }
     }
-    if (queueChanged) {
+    if (queueChanged && _cacheVoiceEpoch == expectedEpoch) {
       _queue = updatedQueue;
     }
     _notifySafe();
@@ -488,6 +509,7 @@ class NarrationController extends ChangeNotifier {
     final paperId = _activePaper!.id;
     final voiceId = voice.id;
     final speedSnapshot = _settings.playbackSpeed;
+    final expectedEpoch = _cacheVoiceEpoch;
     _isPrebaking = true;
     _notifySafe();
 
@@ -499,6 +521,7 @@ class NarrationController extends ChangeNotifier {
         if (modelDir == null ||
             token.isCancelled ||
             _isDisposed ||
+            _cacheVoiceEpoch != expectedEpoch ||
             _activePaper?.id != paperId) {
           _isPrebaking = false;
           _notifySafe();
@@ -507,7 +530,10 @@ class NarrationController extends ChangeNotifier {
 
         // Hydrate any already-baked chunks on disk first (instant reopen)
         await _hydrateFromPersistentPaperCache();
-        if (token.isCancelled || _isDisposed || _activePaper?.id != paperId) {
+        if (token.isCancelled ||
+            _isDisposed ||
+            _cacheVoiceEpoch != expectedEpoch ||
+            _activePaper?.id != paperId) {
           return;
         }
 
@@ -516,6 +542,7 @@ class NarrationController extends ChangeNotifier {
         var pass = 0;
         while (!token.isCancelled &&
             !_isDisposed &&
+            _cacheVoiceEpoch == expectedEpoch &&
             _activePaper?.id == paperId &&
             _settings.selectedVoiceId == voiceId &&
             (_settings.playbackSpeed - speedSnapshot).abs() < 0.015 &&
@@ -533,6 +560,7 @@ class NarrationController extends ChangeNotifier {
           for (final i in order) {
             if (token.isCancelled ||
                 _isDisposed ||
+                _cacheVoiceEpoch != expectedEpoch ||
                 _activePaper?.id != paperId ||
                 _settings.selectedVoiceId != voiceId ||
                 i >= _queue.length) {
@@ -554,6 +582,7 @@ class NarrationController extends ChangeNotifier {
                 );
                 if (token.isCancelled ||
                     _isDisposed ||
+                    _cacheVoiceEpoch != expectedEpoch ||
                     _activePaper?.id != paperId) {
                   break;
                 }
@@ -572,7 +601,9 @@ class NarrationController extends ChangeNotifier {
               if (wav != null &&
                   !token.isCancelled &&
                   !_isDisposed &&
-                  _activePaper?.id == paperId) {
+                  _cacheVoiceEpoch == expectedEpoch &&
+                  _activePaper?.id == paperId &&
+                  _settings.selectedVoiceId == voiceId) {
                 _prebakedIndices.add(i);
                 _bakedChunkWavs[i] = wav;
                 bakedAnyInPass = true;
@@ -738,6 +769,7 @@ class NarrationController extends ChangeNotifier {
 
     _status = PlaybackStatus.idle;
     _statusMessage = null;
+    _cacheVoiceEpoch++;
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
     await _hydrateFromPersistentPaperCache();
@@ -769,6 +801,7 @@ class NarrationController extends ChangeNotifier {
       mode: ReadingMode.fullPaper,
     );
     _currentIndex = 0;
+    _cacheVoiceEpoch++;
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
     _status = PlaybackStatus.idle;
