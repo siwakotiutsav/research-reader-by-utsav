@@ -1497,8 +1497,9 @@ class ScientificDocumentParser {
     }
 
     final authors = <String>[];
+    // Require mixed-case person names so ALL-CAPS affiliations (e.g. MIT CSAIL, NASA JPL) are never misclassified as authors
     final namePattern = RegExp(
-      r'^[A-Z][a-zA-Z\-]+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-zA-Z\-]+)+$',
+      r"^[A-Z][a-z\-']+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z\-']+)+$",
     );
     for (final line in candidateLines) {
       final cleaned = line

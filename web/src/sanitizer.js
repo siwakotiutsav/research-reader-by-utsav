@@ -384,7 +384,7 @@ export function buildSanitizedChunksFromPages(
       .split(/[,;]/);
     for (const part of parts) {
       const name = part.replace(/\s+/g, ' ').trim();
-      if (/^[A-Z][a-zA-Z\-]+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-zA-Z\-]+)+$/.test(name)) {
+      if (/^[A-Z][a-z\-']+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z\-']+)+$/.test(name)) {
         detectedAuthors.push(name);
       }
     }
