@@ -350,6 +350,168 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
+  bool _showOrder = false;
+
+  Future<void> _paperOrder(ParsedDocument doc, {bool rebuild = false}) async {
+    final library = context.read<LibraryController>();
+    final player = context.read<NarrationController>();
+    ParsedDocument updated;
+    if (rebuild) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Reanalyze this paper?'),
+          content: const Text(
+            'Replace saved reading order and text corrections with a fresh local analysis. Your PDF stays unchanged.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Reanalyze'),
+            ),
+          ],
+        ),
+      );
+      if (yes != true || !mounted) return;
+      setState(() => _isParsing = true);
+      try {
+        final layout = await const PdfLayoutExtractor().extractFromFile(
+          widget.paper.filePath,
+          passwordProvider: _promptPdfPassword,
+        );
+        updated = await const ScientificDocumentParser().parseInBackground(
+          paperId: widget.paper.id,
+          layout: layout,
+          fallbackTitle: widget.paper.title,
+        );
+        if (updated.blocks.isEmpty) throw StateError('No text');
+      } catch (_) {
+        if (mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'No readable text found. Kept the previous analysis.',
+              ),
+            ),
+          );
+        return;
+      } finally {
+        if (mounted) setState(() => _isParsing = false);
+      }
+    } else {
+      final blocks = [...doc.blocks];
+      final indices = [
+        for (var i = 0; i < blocks.length; i++)
+          if (blocks[i].pageNumber == _currentPage) i,
+      ];
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, refresh) => AlertDialog(
+            title: Text('Reading order · Page $_currentPage'),
+            content: SizedBox(
+              width: 550,
+              height: 460,
+              child: ListView.builder(
+                itemCount: indices.length,
+                itemBuilder: (context, n) {
+                  final i = indices[n], b = blocks[i];
+                  bool canMove(int j) =>
+                      j >= 0 &&
+                      j < blocks.length &&
+                      !b.isHeading &&
+                      !blocks[j].isHeading &&
+                      b.sectionId == blocks[j].sectionId &&
+                      b.pageNumber == blocks[j].pageNumber;
+                  void move(int j) => refresh(() {
+                    blocks[i] = blocks[j].copyWith(index: i);
+                    blocks[j] = b.copyWith(index: j);
+                  });
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text('#${i + 1}'),
+                          Expanded(
+                            child: Text(
+                              ' · ${b.type.name}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Earlier',
+                            icon: const Icon(Icons.arrow_upward),
+                            onPressed: canMove(i - 1)
+                                ? () => move(i - 1)
+                                : null,
+                          ),
+                          IconButton(
+                            tooltip: 'Later',
+                            icon: const Icon(Icons.arrow_downward),
+                            onPressed: canMove(i + 1)
+                                ? () => move(i + 1)
+                                : null,
+                          ),
+                          IconButton(
+                            tooltip: b.muted ? 'Restore' : 'Exclude',
+                            icon: Icon(
+                              b.muted ? Icons.volume_off : Icons.volume_up,
+                            ),
+                            onPressed: () => refresh(
+                              () => blocks[i] = b.copyWith(muted: !b.muted),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        b.effectiveText,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          decoration: b.muted
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                      const Divider(),
+                    ],
+                  );
+                },
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Save order'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) return;
+      updated = doc.copyWith(blocks: blocks);
+    }
+    if (!mounted) return;
+    await library.saveParsedDocumentEdits(updated);
+    if (!mounted) return;
+    setState(() => _parsedDoc = updated);
+    await player.loadPaper(
+      paper: widget.paper,
+      document: updated,
+      mode: ReadingMode.continueReading,
+      autoPlay: false,
+    );
+  }
+
   Future<void> _editExtractedBlock(DocumentBlock block) async {
     final doc = _parsedDoc;
     if (doc == null) return;
@@ -591,6 +753,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   onSelected: (value) async {
                     final doc = _parsedDoc;
                     if (doc == null) return;
+                    if (value == 'preview') {
+                      setState(() => _showOrder = !_showOrder);
+                      return;
+                    }
+                    if (value == 'order' || value == 'rebuild') {
+                      if (!_isParsing)
+                        await _paperOrder(doc, rebuild: value == 'rebuild');
+                      return;
+                    }
                     if (value == 'full') {
                       await narration.loadPaper(
                         paper: widget.paper,
@@ -617,6 +788,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     }
                   },
                   itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'preview',
+                      child: Text('Show / hide PDF order numbers'),
+                    ),
+                    PopupMenuItem(
+                      value: 'order',
+                      child: Text('Edit page order & exclusions'),
+                    ),
+                    PopupMenuItem(
+                      value: 'rebuild',
+                      child: Text('Reanalyze paper offline'),
+                    ),
                     PopupMenuItem(
                       value: 'continue',
                       child: Text('Continue Listening'),
@@ -779,6 +962,25 @@ class _ReaderScreenState extends State<ReaderScreen> {
             },
             pageOverlaysBuilder: (context, pageRect, page) {
               final overlays = <Widget>[
+                if (_showOrder)
+                  for (final b in _parsedDoc?.blocks ?? const <DocumentBlock>[])
+                    if (b.pageNumber == page.pageNumber && b.bounds != null)
+                      Positioned(
+                        left: b.bounds!.left * pageRect.width,
+                        top: b.bounds!.top * pageRect.height,
+                        child: IgnorePointer(
+                          child: ColoredBox(
+                            color: b.muted ? Colors.grey : Colors.indigo,
+                            child: Text(
+                              ' ${b.index + 1} ',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                 // Accurate column-aware tap-to-read hit layer over the PDF page
                 Positioned.fill(
                   child: GestureDetector(

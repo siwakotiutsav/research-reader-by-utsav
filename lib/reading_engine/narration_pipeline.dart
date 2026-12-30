@@ -1,3 +1,5 @@
+import 'table_summary.dart';
+
 import 'dart:math' as math;
 
 import '../ai_engine/smart_narration_provider.dart';
@@ -239,6 +241,7 @@ class NarrationPipeline {
         if (block.index < startFromBlockIndex) continue;
       }
 
+      if (block.muted) continue;
       // Always drop metadata / affiliations / emails / ORCIDs / copyrights / watermarks
       if (block.type == DocumentBlockType.authorsMetadata ||
           block.type == DocumentBlockType.publisherNotice) {
@@ -275,6 +278,8 @@ class NarrationPipeline {
           continue;
         }
 
+        if (isFigure ? settings.skipFigureCaptions : settings.skipTables)
+          continue;
         if (settings.summarizeFiguresAndTables &&
             (isFigure || isTableCaption)) {
           final captionClean = prepareDisplayText(
@@ -283,10 +288,22 @@ class NarrationPipeline {
             settings: settings,
           );
           if (captionClean.isEmpty) continue;
-          final fallbackAnnouncement = _buildStageAFigureTableAnnouncement(
-            captionClean,
-            isTable: !isFigure,
-          );
+          final rows = <String>[];
+          for (var j = i + 1; !isFigure && j < document.blocks.length; j++) {
+            final row = document.blocks[j];
+            if (row.muted ||
+                row.pageNumber != block.pageNumber ||
+                row.type != DocumentBlockType.table ||
+                _tableCaptionPrefix.hasMatch(row.effectiveText))
+              break;
+            rows.add(row.effectiveText);
+          }
+          final fallbackAnnouncement =
+              _buildStageAFigureTableAnnouncement(
+                captionClean,
+                isTable: !isFigure,
+              ) +
+              tableRange(rows);
           final spoken = prepareSpokenText(
             fallbackAnnouncement,
             blockType: DocumentBlockType.bodyParagraph,
@@ -313,9 +330,6 @@ class NarrationPipeline {
           );
           continue;
         }
-
-        if (isFigure && settings.skipFigureCaptions) continue;
-        if (!isFigure && settings.skipTables) continue;
       }
 
       // Mandatory Chunk 0: "<Title>. By <First Author> et al." (or "<Title>. By <First Author>.")

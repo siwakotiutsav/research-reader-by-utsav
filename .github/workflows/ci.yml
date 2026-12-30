@@ -2,7 +2,7 @@ name: CI — Analyze & Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/paper-aware-3]
   pull_request:
     branches: [main]
 

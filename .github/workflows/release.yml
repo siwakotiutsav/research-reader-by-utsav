@@ -2,21 +2,21 @@ name: Build & Publish Release
 
 on:
   push:
-    branches: [codex/smart-preparation-2.5]
+    branches: [codex/paper-aware-3]
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.5.0)'
+        description: 'Release tag (e.g. v3.0.0)'
         required: true
-        default: 'v2.5.0'
+        default: 'v3.0.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v2.5.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.0.0' }}
 
 jobs:
   verify:
@@ -258,7 +258,7 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v2.5.0
+          ### What's New in v3.0.0
           - Smart preparation begins on paper open without autoplay. Listen starts once a reserve is ready, or use Play now.
           - Adaptive lookahead uses measured audio duration and synthesis speed. Turn off Smart preparation for instant streaming.
           - Keep prepared speech across transitions and give upcoming speech priority over optional AI.

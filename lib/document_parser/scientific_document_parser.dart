@@ -162,7 +162,7 @@ class ScientificDocumentParser {
     var twoColumnPages = 0;
 
     for (final page in layout.pages) {
-      final rawLines = _buildLinesForPage(page);
+      final rawLines = _gridRows(_buildLinesForPage(page));
       final ordered = _orderPageLinesTwoPassXyCut(
         rawLines,
         pageNumber: page.pageNumber,
@@ -870,7 +870,7 @@ class ScientificDocumentParser {
         // Cap word spacing so a narrow gutter survives line grouping.
         final gap = span.left - ref.right;
         final maxInlineGap = math.min(
-          page.pageWidth * 0.026,
+          page.pageWidth * 0.016,
           ref.estimatedFontSize * 1.5,
         );
         if (gap >= -ref.estimatedFontSize * 0.8 && gap <= maxInlineGap) {
@@ -936,6 +936,133 @@ class ScientificDocumentParser {
     return lines;
   }
 
+  // Reconstruct explicit table grids before looking for newspaper columns.
+  List<_TextLine> _gridRows(List<_TextLine> lines) {
+    final ordered = _orderRowMajorLines(lines);
+    final result = <_TextLine>[];
+    var inTable = false;
+    for (var i = 0; i < ordered.length; i++) {
+      final first = ordered[i];
+      if (_tableCaptionRegex.hasMatch(first.text)) {
+        inTable = true;
+      } else if (inTable) {
+        var end = i + 1;
+        while (end < ordered.length &&
+            (ordered[end].top - first.top).abs() < first.height * .55 &&
+            ordered[end].left >= ordered[end - 1].right) {
+          end++;
+        }
+        final cells = ordered.sublist(i, end);
+        if (cells.length >= 2 &&
+            cells.every((c) => c.text.length <= 42) &&
+            (result.last.bottom - first.top) > -first.height * 2.5 &&
+            (cells.skip(1).any((c) => RegExp(r'^[+-]?\d').hasMatch(c.text)) ||
+                (_tableCaptionRegex.hasMatch(result.last.text) &&
+                    end < ordered.length &&
+                    ordered
+                        .skip(end)
+                        .take(cells.length)
+                        .any((c) => RegExp(r'^[+-]?\d').hasMatch(c.text))))) {
+          result.add(
+            _TextLine(
+              text: '|${cells.map((c) => c.text).join('|')}|',
+              left: first.left,
+              right: cells.last.right,
+              top: first.top,
+              bottom: cells.map((c) => c.bottom).reduce(math.max),
+              fontSize: first.fontSize,
+              pageNumber: first.pageNumber,
+              pageWidth: first.pageWidth,
+              pageHeight: first.pageHeight,
+            ),
+          );
+          i = end - 1;
+          continue;
+        }
+        inTable = first.text.contains('|');
+      }
+      result.add(first);
+    }
+    return result;
+  }
+
+  // Look for repeated gutters separately above and below spanning material.
+  // Recursing into either side handles asymmetric three-column layouts.
+  List<_TextLine>? _regionalOrder(List<_TextLine> input) {
+    final rows = _orderRowMajorLines(input);
+    var detected = false;
+    List<_TextLine> split(List<_TextLine> band, int depth) {
+      if (depth >= 2 || band.length < 6) return band;
+      final prose = band
+          .where(
+            (l) =>
+                l.widthRatio >= .10 &&
+                l.text.length >= 5 &&
+                !l.text.contains('|'),
+          )
+          .toList();
+      double? cut;
+      var score = 0;
+      for (var k = 18; k <= 82; k++) {
+        final x = k / 100;
+        if (band.any((l) => l.leftRatio < x - .002 && l.rightRatio > x + .002))
+          continue;
+        final left = prose.where((l) => l.rightRatio <= x + .002).toList();
+        final right = prose.where((l) => l.leftRatio >= x - .002).toList();
+        final support = math.min(left.length, right.length);
+        if (support < 3 || support <= score) continue;
+        if (math.min(left.last.bottomRatio, right.last.bottomRatio) -
+                math.max(left.first.topRatio, right.first.topRatio) <
+            .035)
+          continue;
+        cut = x;
+        score = support;
+      }
+      if (cut == null) return band;
+      detected = true;
+      final a = split(
+        band.where((l) => l.rightRatio <= cut! + .002).toList(),
+        depth + 1,
+      );
+      final b = split(
+        band.where((l) => l.rightRatio > cut! + .002).toList(),
+        depth + 1,
+      );
+      final offset = a.map((l) => math.max(1, l.columnIndex)).reduce(math.max);
+      _TextLine mark(_TextLine l, int start) => _TextLine(
+        text: l.text,
+        left: l.left,
+        right: l.right,
+        top: l.top,
+        bottom: l.bottom,
+        fontSize: l.fontSize,
+        pageNumber: l.pageNumber,
+        pageWidth: l.pageWidth,
+        pageHeight: l.pageHeight,
+        columnIndex: start + math.max(1, l.columnIndex),
+      );
+      return [...a.map((l) => mark(l, 0)), ...b.map((l) => mark(l, offset))];
+    }
+
+    final result = <_TextLine>[], band = <_TextLine>[];
+    for (final l in rows) {
+      if (l.widthRatio > .69 ||
+          (l.leftRatio < .39 &&
+              l.rightRatio > .61 &&
+              (_figureCaptionRegex.hasMatch(l.text) ||
+                  _tableCaptionRegex.hasMatch(l.text) ||
+                  l.text.contains('|')))) {
+        result.addAll(split(band, 0));
+        band.clear();
+        result.add(l);
+      } else {
+        band.add(l);
+      }
+    }
+    result.addAll(split(band, 0));
+    return detected ? result : null;
+  }
+
   /// 2-Pass XY-Cut + Tall-Box Gate multi-column layout ordering:
   /// - **Page 1 Front-Matter Tall-Box Gate:** Keeps Title & author/affiliation
   ///   grids above Abstract / first body section strictly in row-major order so
@@ -973,6 +1100,12 @@ class ScientificDocumentParser {
 
     final orderedFront = _orderRowMajorLines(frontMatterLines);
 
+    final regional = _regionalOrder(bodyCandidateLines);
+    if (regional != null)
+      return (
+        lines: [...orderedFront, ...regional],
+        isTwoColumn: !regional.any((l) => l.columnIndex > 2),
+      );
     final thirds = _orderThreeColumns(bodyCandidateLines);
     if (thirds != null) {
       // Keep the legacy document flag specific to two-column layouts.

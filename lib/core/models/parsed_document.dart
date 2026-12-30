@@ -113,6 +113,7 @@ class DocumentBlock {
     this.bounds,
     this.lineRects = const [],
     this.includeInDefaultNarration = true,
+    this.muted = false,
     this.userEditedText,
   });
 
@@ -129,6 +130,7 @@ class DocumentBlock {
   final NormalizedRect? bounds;
   final List<TextLineRect> lineRects;
   final bool includeInDefaultNarration;
+  final bool muted;
   final String? userEditedText;
 
   String get effectiveText =>
@@ -157,6 +159,7 @@ class DocumentBlock {
     NormalizedRect? bounds,
     List<TextLineRect>? lineRects,
     bool? includeInDefaultNarration,
+    bool? muted,
     String? userEditedText,
   }) {
     return DocumentBlock(
@@ -174,6 +177,7 @@ class DocumentBlock {
       lineRects: lineRects ?? this.lineRects,
       includeInDefaultNarration:
           includeInDefaultNarration ?? this.includeInDefaultNarration,
+      muted: muted ?? this.muted,
       userEditedText: userEditedText ?? this.userEditedText,
     );
   }
@@ -193,6 +197,7 @@ class DocumentBlock {
     if (lineRects.isNotEmpty)
       'lineRects': lineRects.map((r) => r.toJson()).toList(),
     'includeInDefaultNarration': includeInDefaultNarration,
+    'muted': muted,
     'userEditedText': userEditedText,
   };
 
@@ -220,6 +225,7 @@ class DocumentBlock {
           .toList(),
       includeInDefaultNarration:
           json['includeInDefaultNarration'] as bool? ?? true,
+      muted: json['muted'] == true,
       userEditedText: json['userEditedText'] as String?,
     );
   }

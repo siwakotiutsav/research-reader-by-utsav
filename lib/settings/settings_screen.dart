@@ -699,9 +699,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           saveNarration(nSet.copyWith(researchPaperMode: v)),
                     ),
                     SwitchListTile(
-                      title: const Text('Figure & Table Spoken Summaries'),
+                      title: const Text('Read figure captions'),
                       subtitle: const Text(
-                        'Skips raw table cells, highlights figure/table bounding boxes in the PDF, and speaks concise caption/AI summaries',
+                        'Use the authors’ words without interpreting the image.',
+                      ),
+                      value: !nSet.skipFigureCaptions,
+                      onChanged: (v) =>
+                          saveNarration(nSet.copyWith(skipFigureCaptions: !v)),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Read table captions'),
+                      value: !nSet.skipTables,
+                      onChanged: (v) =>
+                          saveNarration(nSet.copyWith(skipTables: !v)),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Brief table summaries'),
+                      subtitle: const Text(
+                        'Add the range of a clearly labelled numeric column when available. Never read raw cells.',
                       ),
                       value: nSet.summarizeFiguresAndTables,
                       onChanged: (v) => saveNarration(
@@ -748,28 +763,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const Divider(),
                     ListTile(
-                      title: const Text('Equation Handling Mode'),
+                      title: const Text('Equations · Explain uses local rules'),
                       subtitle: Padding(
                         padding: const EdgeInsets.only(top: 8),
-                        child: SegmentedButton<EquationReadingMode>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(
-                              value: EquationReadingMode.skip,
-                              label: Text('Skip'),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: SegmentedButton<EquationReadingMode>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(
+                                value: EquationReadingMode.explain,
+                                label: Text('Explain'),
+                              ),
+                              ButtonSegment(
+                                value: EquationReadingMode.skip,
+                                label: Text('Skip'),
+                              ),
+                              ButtonSegment(
+                                value: EquationReadingMode.announce,
+                                label: Text('Announce'),
+                              ),
+                              ButtonSegment(
+                                value: EquationReadingMode.readSimple,
+                                label: Text('Read Simple'),
+                              ),
+                            ],
+                            selected: {nSet.equationMode},
+                            onSelectionChanged: (s) => saveNarration(
+                              nSet.copyWith(equationMode: s.first),
                             ),
-                            ButtonSegment(
-                              value: EquationReadingMode.announce,
-                              label: Text('Announce'),
-                            ),
-                            ButtonSegment(
-                              value: EquationReadingMode.readSimple,
-                              label: Text('Read Simple'),
-                            ),
-                          ],
-                          selected: {nSet.equationMode},
-                          onSelectionChanged: (s) => saveNarration(
-                            nSet.copyWith(equationMode: s.first),
                           ),
                         ),
                       ),

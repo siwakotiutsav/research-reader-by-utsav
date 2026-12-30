@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design_system/color_palettes.dart';
 import '../constants/app_constants.dart';
 
-enum EquationReadingMode { skip, announce, readSimple }
+enum EquationReadingMode { skip, announce, readSimple, explain }
 
 enum ReadingMode {
   fullPaper,
@@ -19,8 +19,8 @@ class NarrationSettings {
     this.skipCitations = true,
     this.skipReferencesSection = true,
     this.skipTrailingBoilerplateSections = true,
-    this.skipFigureCaptions = true,
-    this.skipTables = true,
+    this.skipFigureCaptions = false,
+    this.skipTables = false,
     this.skipFootnotes = true,
     this.skipHeadersFooters = true,
     this.summarizeFiguresAndTables = true,
@@ -33,7 +33,7 @@ class NarrationSettings {
     this.downloadFullAudioForOffline = false,
     this.parallelSynthesisWorkers = 0,
     this.useAdvancedDesktopLayout = false,
-    this.equationMode = EquationReadingMode.skip,
+    this.equationMode = EquationReadingMode.explain,
     this.sentencePauseMs = 240,
     this.paragraphPauseMs = 560,
     this.sectionPauseMs = 880,
@@ -166,6 +166,7 @@ class NarrationSettings {
     'skipCitations': skipCitations,
     'skipReferencesSection': skipReferencesSection,
     'skipTrailingBoilerplateSections': skipTrailingBoilerplateSections,
+    'paperAware': true,
     'skipFigureCaptions': skipFigureCaptions,
     'skipTables': skipTables,
     'skipFootnotes': skipFootnotes,
@@ -209,8 +210,14 @@ class NarrationSettings {
       skipReferencesSection: json['skipReferencesSection'] as bool? ?? true,
       skipTrailingBoilerplateSections:
           json['skipTrailingBoilerplateSections'] as bool? ?? true,
-      skipFigureCaptions: json['skipFigureCaptions'] as bool? ?? true,
-      skipTables: json['skipTables'] as bool? ?? true,
+      skipFigureCaptions: json['paperAware'] == true
+          ? json['skipFigureCaptions'] == true
+          : json['summarizeFiguresAndTables'] == false &&
+                json['skipFigureCaptions'] != false,
+      skipTables: json['paperAware'] == true
+          ? json['skipTables'] == true
+          : json['summarizeFiguresAndTables'] == false &&
+                json['skipTables'] != false,
       skipFootnotes: json['skipFootnotes'] as bool? ?? true,
       skipHeadersFooters: json['skipHeadersFooters'] as bool? ?? true,
       summarizeFiguresAndTables:
@@ -230,7 +237,7 @@ class NarrationSettings {
       useAdvancedDesktopLayout:
           json['useAdvancedDesktopLayout'] as bool? ?? false,
       equationMode: EquationReadingMode.values.firstWhere(
-        (m) => m.name == (json['equationMode'] as String? ?? 'skip'),
+        (m) => m.name == (json['equationMode'] as String? ?? 'explain'),
         orElse: () => EquationReadingMode.skip,
       ),
       sentencePauseMs: json['sentencePauseMs'] as int? ?? 240,
