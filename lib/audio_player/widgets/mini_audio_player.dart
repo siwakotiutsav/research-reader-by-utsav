@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../library/library_controller.dart';
 import '../../core/constants/app_constants.dart';
 import '../../speech_engine/voice_catalog.dart';
 import '../narration_controller.dart';
@@ -21,6 +22,8 @@ class MiniAudioPlayer extends StatelessWidget {
         final theme = Theme.of(context);
         final paper = narration.activePaper;
         final seg = narration.currentSegment;
+        final library = context.watch<LibraryController?>();
+        final dark = theme.brightness == Brightness.dark;
 
         return Semantics(
           label:
@@ -44,20 +47,9 @@ class MiniAudioPlayer extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    LinearProgressIndicator(
-                      value:
-                          (narration.isSynthesizing ||
-                              narration.status == PlaybackStatus.loadingPdf ||
-                              narration.status ==
-                                  PlaybackStatus.downloadingVoice)
-                          ? null
-                          : narration.overallProgress,
-                      minHeight: 2.5,
-                      backgroundColor:
-                          theme.colorScheme.surfaceContainerHighest,
-                      valueColor: AlwaysStoppedAnimation(
-                        theme.colorScheme.secondary,
-                      ),
+                    PaperProgress(
+                      played: narration.playedFraction,
+                      ready: narration.readyFraction,
                     ),
                     LayoutBuilder(
                       builder: (context, constraints) {
@@ -91,6 +83,10 @@ class MiniAudioPlayer extends StatelessWidget {
                                     : Icons.play_arrow_rounded,
                               ),
                             ),
+                            ReadyPill(
+                              ms: narration.readyAheadMs,
+                              offline: narration.isFullPaperCached,
+                            ),
                             IconButton(
                               tooltip: 'Next sentence',
                               icon: const Icon(Icons.skip_next_rounded),
@@ -108,9 +104,6 @@ class MiniAudioPlayer extends StatelessWidget {
                             ),
                             PopupMenuButton<String>(
                               tooltip: 'Select voice',
-                              icon: const Icon(
-                                Icons.record_voice_over_outlined,
-                              ),
                               onSelected: narration.setVoice,
                               initialValue: narration.settings.selectedVoiceId,
                               itemBuilder: (_) => [
@@ -120,7 +113,36 @@ class MiniAudioPlayer extends StatelessWidget {
                                     child: Text(voice.displayName),
                                   ),
                               ],
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Text(
+                                  'Voice · ${narration.settings.selectedVoiceId.replaceFirst("kokoro-", "").replaceAll("-", "_")}',
+                                ),
+                              ),
                             ),
+                            FilterChip(
+                              label: const Text('Skip Footnotes'),
+                              selected: narration.settings.skipFootnotes,
+                              onSelected: (v) {
+                                final next = narration.settings.copyWith(
+                                  skipFootnotes: v,
+                                );
+                                narration.updateSettings(next);
+                                if (library != null) {
+                                  library.updateSettings(
+                                    library.settings.copyWith(narration: next),
+                                  );
+                                }
+                              },
+                            ),
+                            if (library != null)
+                              FilterChip(
+                                label: const Text('Invert PDF'),
+                                selected: library.settings.invertPdf(dark),
+                                onSelected: (v) => library.updateSettings(
+                                  library.settings.withInversion(dark, v),
+                                ),
+                              ),
                             IconButton(
                               tooltip: 'Follow reading',
                               isSelected: narration.followReading,
@@ -163,28 +185,37 @@ class MiniAudioPlayer extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall,
                               ),
-                              Text(
-                                narration.statusMessage ??
-                                    seg?.displayText ??
-                                    '',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 140),
+                                child: Text(
+                                  seg?.displayText ??
+                                      narration.statusMessage ??
+                                      '',
+                                  key: ValueKey(seg?.displayText),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyLarge,
+                                ),
                               ),
                             ],
                           ),
                         );
-                        return constraints.maxWidth >= 700 &&
-                                MediaQuery.textScalerOf(context).scale(12) < 20
-                            ? Row(
-                                children: [
-                                  Expanded(child: preview),
-                                  controls,
-                                ],
-                              )
-                            : Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [preview, controls],
-                              );
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            preview,
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: constraints.maxWidth,
+                                ),
+                                child: Center(child: controls),
+                              ),
+                            ),
+                          ],
+                        );
                       },
                     ),
                   ],
@@ -224,6 +255,65 @@ class _SpeedChip extends StatelessWidget {
               ?.copyWith(fontSize: 12),
         ),
       ),
+    );
+  }
+}
+
+class ReadyPill extends StatelessWidget {
+  const ReadyPill({required this.ms, required this.offline, super.key});
+  final int ms;
+  final bool offline;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = offline || ms >= 10000
+        ? theme.colorScheme.primary
+        : theme.brightness == Brightness.dark
+        ? Colors.amber
+        : Colors.amber.shade900;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Text(
+          offline ? '● Offline Ready' : '● ${ms ~/ 1000}s ready',
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: color,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PaperProgress extends StatelessWidget {
+  const PaperProgress({required this.played, required this.ready, super.key});
+  final double played;
+  final double ready;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Stack(
+      children: [
+        LinearProgressIndicator(
+          key: const ValueKey('ready-track'),
+          value: ready,
+          minHeight: 5,
+          backgroundColor: colors.surfaceContainerHighest,
+          color: colors.primary.withValues(alpha: .3),
+        ),
+        LinearProgressIndicator(
+          key: const ValueKey('play-track'),
+          value: played,
+          minHeight: 5,
+          backgroundColor: Colors.transparent,
+          color: colors.primary,
+        ),
+      ],
     );
   }
 }

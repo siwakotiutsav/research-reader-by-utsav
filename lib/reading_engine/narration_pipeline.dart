@@ -154,7 +154,11 @@ class NarrationPipeline {
     if (cleanFirst.isEmpty) {
       return '$cleanTitle.';
     }
-    if (authors.length > 1) {
+    if (authors.length > 1 ||
+        RegExp(
+          r'[,;&]|\band\b|\bet al\b',
+          caseSensitive: false,
+        ).hasMatch(authors.first)) {
       return '$cleanTitle. By $cleanFirst et al.';
     }
     return '$cleanTitle. By $cleanFirst.';
@@ -167,7 +171,7 @@ class NarrationPipeline {
     var first = authors.first.trim();
     if (first.isEmpty) return '';
     first = first
-        .split(RegExp(r',|;|\band\b|\b&\b', caseSensitive: false))
+        .split(RegExp(r'[,;&]|\band\b|\bet al\b', caseSensitive: false))
         .first
         .replaceAll(RegExp(r'\b\S+@\S+\b'), '')
         .replaceAll(RegExp(r'[*†‡§∗\d¹²³⁴⁵⁶⁷⁸⁹⁰]+'), '')
@@ -197,6 +201,12 @@ class NarrationPipeline {
     for (var i = 0; i < document.blocks.length; i++) {
       final block = document.blocks[i];
 
+      if (firstBodyStartIndex != null &&
+          block.index < firstBodyStartIndex &&
+          block.type != DocumentBlockType.title &&
+          mode != ReadingMode.readFromHere) {
+        continue;
+      }
       // References / Bibliography boundary
       if (block.type == DocumentBlockType.referencesHeading ||
           block.type == DocumentBlockType.referenceEntry) {
@@ -344,12 +354,10 @@ class NarrationPipeline {
           settings: settings,
         );
         if (titleDisplay.isNotEmpty) {
-          final chunk0Display = settings.researchPaperMode
-              ? formatTitleAndAuthorChunk(
-                  title: titleDisplay,
-                  authors: document.detectedAuthors,
-                )
-              : titleDisplay;
+          final chunk0Display = formatTitleAndAuthorChunk(
+            title: titleDisplay,
+            authors: document.detectedAuthors,
+          );
           segments.add(
             NarrationSegment(
               segmentIndex: segments.length,

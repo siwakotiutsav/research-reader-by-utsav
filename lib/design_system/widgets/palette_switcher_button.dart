@@ -85,50 +85,63 @@ class PaletteSwitcherButton extends StatelessWidget {
         PopupMenuButton<String>(
           tooltip: 'Color Palette: ${active.label} (from siwakotiutsav.com.np)',
           onSelected: (paletteId) {
+            if (paletteId == 'invert') {
+              library.updateSettings(
+                settings.withInversion(isDark, !settings.invertPdf(isDark)),
+              );
+              return;
+            }
             library.updateSettings(
               settings.copyWith(colorPaletteId: paletteId),
             );
           },
-          itemBuilder: (_) => SiteColorPalettes.all.map((palette) {
-            final selected = palette.id == active.id;
-            return PopupMenuItem<String>(
-              value: palette.id,
-              child: Row(
-                children: [
-                  PaletteSwatchDot(palette: palette, size: 16),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          palette.label,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: selected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
+          itemBuilder: (_) => [
+            CheckedPopupMenuItem<String>(
+              value: "invert",
+              checked: settings.invertPdf(isDark),
+              child: const Text("Invert PDF Page"),
+            ),
+            ...SiteColorPalettes.all.map((palette) {
+              final selected = palette.id == active.id;
+              return PopupMenuItem<String>(
+                value: palette.id,
+                child: Row(
+                  children: [
+                    PaletteSwatchDot(palette: palette, size: 16),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            palette.label,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
                           ),
-                        ),
-                        Text(
-                          palette.subtitle,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontSize: 11,
+                          Text(
+                            palette.subtitle,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 11,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  if (selected)
-                    Icon(
-                      Icons.check_rounded,
-                      size: 16,
-                      color: theme.colorScheme.primary,
-                    ),
-                ],
-              ),
-            );
-          }).toList(),
+                    if (selected)
+                      Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: theme.colorScheme.primary,
+                      ),
+                  ],
+                ),
+              );
+            }),
+          ],
           child: Container(
             padding: EdgeInsets.symmetric(
               horizontal: compact ? 8 : 10,

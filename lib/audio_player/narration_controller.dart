@@ -283,6 +283,39 @@ class NarrationController extends ChangeNotifier {
     _queue.length,
     _bakedChunkWavs.containsKey,
   );
+  // Chunk coordinates keep the playhead stable while future durations are unknown.
+  double get playedFraction {
+    if (_queue.isEmpty) return 0;
+    final total = _segmentDuration.inMilliseconds;
+    final part = total > 0
+        ? (_segmentPosition.inMilliseconds / total).clamp(0.0, 1.0)
+        : 0.0;
+    return ((_currentIndex + part) / _queue.length).clamp(0.0, 1.0);
+  }
+
+  int get firstAhead =>
+      _currentIndex +
+      ((isPlaying || isPaused && _segmentDuration.inMilliseconds > 0) ? 1 : 0);
+  int get readyAheadMs => _reserve.contiguousMs(
+    firstAhead,
+    _queue.length,
+    _bakedChunkWavs.containsKey,
+  );
+  double get readyFraction {
+    if (_queue.isEmpty) return 0;
+    if (isFullPaperCached) return 1;
+    var i = firstAhead;
+    while (i < _queue.length &&
+        i < firstAhead + SpeechBuffer.maxSegments &&
+        _bakedChunkWavs.containsKey(i) &&
+        (_reserve.durations[i] ?? 0) > 0) {
+      i++;
+    }
+    return i == firstAhead
+        ? playedFraction
+        : (i / _queue.length).clamp(playedFraction, 1.0);
+  }
+
   double? get synthesisRatio => _reserve.realTimeFactor;
   int get bufferMisses => _reserve.misses;
 

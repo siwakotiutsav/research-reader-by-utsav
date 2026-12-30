@@ -253,6 +253,8 @@ class NarrationSettings {
 
 class AppSettings {
   const AppSettings({
+    this.invertDark = true,
+    this.invertLight = false,
     this.themeMode = ThemeMode.light,
     this.colorPaletteId = SiteColorPalettes.defaultPaletteId,
     this.highContrast = false,
@@ -265,6 +267,10 @@ class AppSettings {
     this.lastOpenedPaperId,
   });
 
+  final bool invertDark, invertLight;
+  bool invertPdf(bool dark) => dark ? invertDark : invertLight;
+  AppSettings withInversion(bool dark, bool enabled) =>
+      dark ? copyWith(invertDark: enabled) : copyWith(invertLight: enabled);
   final ThemeMode themeMode;
   final String colorPaletteId;
   final bool highContrast;
@@ -277,6 +283,8 @@ class AppSettings {
   final String? lastOpenedPaperId;
 
   AppSettings copyWith({
+    bool? invertDark,
+    bool? invertLight,
     ThemeMode? themeMode,
     String? colorPaletteId,
     bool? highContrast,
@@ -289,6 +297,8 @@ class AppSettings {
     String? lastOpenedPaperId,
   }) {
     return AppSettings(
+      invertDark: invertDark ?? this.invertDark,
+      invertLight: invertLight ?? this.invertLight,
       themeMode: themeMode ?? this.themeMode,
       colorPaletteId: colorPaletteId ?? this.colorPaletteId,
       highContrast: highContrast ?? this.highContrast,
@@ -303,6 +313,8 @@ class AppSettings {
   }
 
   Map<String, dynamic> toJson() => {
+    'invertDark': invertDark,
+    'invertLight': invertLight,
     'themeMode': themeMode.name,
     'colorPaletteId': colorPaletteId,
     'highContrast': highContrast,
@@ -317,6 +329,8 @@ class AppSettings {
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     return AppSettings(
+      invertDark: json["invertDark"] != false,
+      invertLight: json["invertLight"] == true,
       themeMode: ThemeMode.values.firstWhere(
         (m) => m.name == (json['themeMode'] as String? ?? 'light'),
         orElse: () => ThemeMode.light,

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:pdfrx/pdfrx.dart';
 
@@ -55,21 +56,28 @@ class PdfLayoutExtractor {
   Future<ExtractedDocumentLayout> extractFromFile(
     String filePath, {
     PdfPasswordProvider? passwordProvider,
+    Uint8List? bytes,
     void Function(int currentPage, int totalPages)? onProgress,
     void Function(ExtractedPageLayout pageOne, int totalPages)? onPageOneReady,
     bool Function()? isCancelled,
   }) async {
     final file = File(filePath);
-    if (!await file.exists()) {
+    if (bytes == null && !await file.exists()) {
       throw FileSystemException('PDF file not found', filePath);
     }
-
     PdfDocument? document;
     try {
-      document = await PdfDocument.openFile(
-        filePath,
-        passwordProvider: passwordProvider,
-      );
+      document = bytes != null
+          ? await PdfDocument.openData(
+              bytes,
+              allowDataOwnershipTransfer: false,
+              sourceName: filePath,
+              passwordProvider: passwordProvider,
+            )
+          : await PdfDocument.openFile(
+              filePath,
+              passwordProvider: passwordProvider,
+            );
 
       final pages = <ExtractedPageLayout>[];
       final totalPages = document.pages.length;

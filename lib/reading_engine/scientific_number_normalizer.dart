@@ -100,6 +100,22 @@ class ScientificNumberNormalizer {
   /// spoken prose.
   String normalizeForSpeech(String input) {
     if (input.trim().isEmpty) return input;
+    // Keep range endpoints intact before any punctuation or number rewrites.
+    final ranges = RegExp(
+      r'(?<![\w^])(\d+(?:\.\d+)?)\s*[-–—−]\s*(\d+(?:\.\d+)?)(\s*%)?',
+    );
+    return input
+        .splitMapJoin(
+          ranges,
+          onMatch: (m) => '${m[1]} to ${m[2]}${m[3] == null ? '' : ' percent'}',
+          onNonMatch: _normalizePart,
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  String _normalizePart(String input) {
+    if (input.isEmpty) return '';
     var text = input;
 
     // 1. Expand units containing micro symbol BEFORE Greek μ replacement
@@ -149,6 +165,24 @@ class ScientificNumberNormalizer {
       return '$spokenCoeff times ten to the ${isNeg ? 'minus ' : ''}$spokenExp';
     });
 
+    text = text.replaceAllMapped(
+      RegExp(r'(\b[A-Za-z]{1,3}|\d+)(?:\^([−+-]?\d+)|([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))'),
+      (m) {
+        final exponent = (m[2] ?? m[3]!)
+            .replaceAllMapped(
+              RegExp('[⁰¹²³⁴⁵⁶⁷⁸⁹]'),
+              (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d[0]!).toString(),
+            )
+            .replaceAll(RegExp('[⁻−-]'), 'minus ')
+            .replaceAll('⁺', 'plus ');
+        final power = exponent == '2'
+            ? 'squared'
+            : exponent == '3'
+            ? 'cubed'
+            : 'to the power of $exponent';
+        return '${m[1]} $power';
+      },
+    );
     // 4. Units attached to numbers
     _unitExpansions.forEach((regex, replacement) {
       text = text.replaceAllMapped(regex, (m) {
@@ -189,7 +223,7 @@ class ScientificNumberNormalizer {
       return integerToWords(value);
     });
 
-    return text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    return text;
   }
 
   String _speakNumberString(String raw) {

@@ -19,9 +19,33 @@ import '../document_parser/layout_models.dart';
 import '../document_parser/pdf_layout_extractor.dart';
 import '../document_parser/scientific_document_parser.dart';
 import '../library/library_controller.dart';
+import '../documents/watch_folders.dart';
 import '../reading_engine/narration_pipeline.dart';
 
 enum ReaderViewMode { pdf, clean, split }
+
+const paperInversion = ColorFilter.matrix(<double>[
+  -.95,
+  0,
+  0,
+  0,
+  242.25,
+  0,
+  -.95,
+  0,
+  0,
+  242.25,
+  0,
+  0,
+  -.95,
+  0,
+  242.25,
+  0,
+  0,
+  0,
+  1,
+  0,
+]);
 
 class ReaderScreen extends StatefulWidget {
   const ReaderScreen({
@@ -88,10 +112,29 @@ class _ReaderScreenState extends State<ReaderScreen> {
     super.dispose();
   }
 
+  Uint8List? _treeBytes;
+  String? _treeError;
   Future<void> _loadDocumentAndMeta() async {
     final library = context.read<LibraryController>();
     final narration = context.read<NarrationController>();
 
+    if (widget.paper.filePath.startsWith('content://')) {
+      try {
+        final data = await watchChannel.invokeMethod<Uint8List>(
+          'read',
+          widget.paper.filePath,
+        );
+        if (!mounted) return;
+        if (data == null) throw StateError('Missing file');
+        setState(() => _treeBytes = data);
+      } catch (_) {
+        if (mounted)
+          setState(
+            () => _treeError = 'PDF unavailable. Reconnect the folder or download it for offline use.',
+          );
+        return;
+      }
+    }
     // If narration is already streaming Page 1 of this newly imported PDF,
     // bind immediately to its parsed document without interrupting audio!
     var parsed =
@@ -99,7 +142,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
             narration.activeDocument != null)
         ? narration.activeDocument
         : await library.loadParsedDocument(widget.paper.id);
-    if (parsed == null && File(widget.paper.filePath).existsSync()) {
+    if (parsed == null &&
+        (_treeBytes != null || File(widget.paper.filePath).existsSync())) {
       setState(() => _isParsing = true);
       narration.setLoadingPdfState(true);
       try {
@@ -107,6 +151,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         const parser = ScientificDocumentParser();
         final layout = await extractor.extractFromFile(
           widget.paper.filePath,
+          bytes: _treeBytes,
           passwordProvider: _promptPdfPassword,
           onPageOneReady: (pageOne, totalPages) {
             // Instant Page-1 parse if opening an unparsed PDF directly
@@ -381,6 +426,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       try {
         final layout = await const PdfLayoutExtractor().extractFromFile(
           widget.paper.filePath,
+          bytes: _treeBytes,
           passwordProvider: _promptPdfPassword,
         );
         updated = await const ScientificDocumentParser().parseInBackground(
@@ -933,7 +979,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   Widget _buildPdfView(BuildContext context, NarrationSegment? activeSeg) {
     final file = File(widget.paper.filePath);
-    if (!file.existsSync()) {
+    if (_treeError != null) return Center(child: Text(_treeError!));
+    if (_treeBytes == null && widget.paper.filePath.startsWith('content://'))
+      return const Center(child: CircularProgressIndicator());
+    if (_treeBytes == null && !file.existsSync()) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -945,150 +994,173 @@ class _ReaderScreenState extends State<ReaderScreen> {
       );
     }
 
-    return Stack(
-      children: [
-        PdfViewer.file(
-          widget.paper.filePath,
-          controller: _pdfController,
-          initialPageNumber: _currentPage,
-          passwordProvider: _promptPdfPassword,
-          params: PdfViewerParams(
-            sizeDelegateProvider: const PdfViewerSizeDelegateProviderSmart(),
-            onPageChanged: (pageNumber) {
-              if (pageNumber != null && pageNumber != _currentPage) {
-                setState(() => _currentPage = pageNumber);
-              }
-            },
-            onViewerReady: (document, controller) {
-              _textSearcher ??= PdfTextSearcher(controller);
-            },
-            pageOverlaysBuilder: (context, pageRect, page) {
-              final overlays = <Widget>[
-                if (_showOrder)
-                  for (final b in _parsedDoc?.blocks ?? const <DocumentBlock>[])
-                    if (b.pageNumber == page.pageNumber && b.bounds != null)
-                      Positioned(
-                        left: b.bounds!.left * pageRect.width,
-                        top: b.bounds!.top * pageRect.height,
-                        child: IgnorePointer(
-                          child: ColoredBox(
-                            color: b.muted ? Colors.grey : Colors.indigo,
-                            child: Text(
-                              ' ${b.index + 1} ',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                // Accurate column-aware tap-to-read hit layer over the PDF page
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTapUp: (details) {
-                      if (pageRect.width <= 0 || pageRect.height <= 0) return;
-                      final nx = (details.localPosition.dx / pageRect.width)
-                          .clamp(0.0, 1.0);
-                      final ny = (details.localPosition.dy / pageRect.height)
-                          .clamp(0.0, 1.0);
-                      context.read<NarrationController>().playFromPdfTap(
-                        pageNumber: page.pageNumber,
-                        normalizedX: nx,
-                        normalizedY: ny,
-                      );
-                    },
-                  ),
-                ),
-              ];
-              if (activeSeg != null) {
-                final paletteExt = Theme.of(context)
-                    .extension<SitePaletteThemeExtension>();
-                final isFigOrTable = activeSeg.isFigureOrTableHighlight;
-                final fillColor = isFigOrTable
-                    ? (paletteExt?.pdfFigureHighlightFill ??
-                          const Color(0xFF1E8E3E).withValues(alpha: 0.22))
-                    : (paletteExt?.pdfSentenceHighlightFill ??
-                          const Color(0xFF1A73E8).withValues(alpha: 0.22));
-                final borderColor = isFigOrTable
-                    ? (paletteExt?.pdfFigureHighlightBorder ??
-                          const Color(0xFF1E8E3E))
-                    : (paletteExt?.pdfSentenceHighlightBorder ??
-                          const Color(0xFF1A73E8));
-
-                final pageRects = activeSeg.effectiveHighlightRects
-                    .where((r) => r.pageNumber == page.pageNumber)
-                    .toList();
-
-                for (var idx = 0; idx < pageRects.length; idx++) {
-                  final b = pageRects[idx].bounds;
-                  final leftPx = (b.left * pageRect.width - 2).clamp(
-                    0.0,
-                    pageRect.width,
-                  );
-                  final topPx = (b.top * pageRect.height - 1.5).clamp(
-                    0.0,
-                    pageRect.height,
-                  );
-                  final widthPx = ((b.right - b.left) * pageRect.width + 4)
-                      .clamp(20.0, pageRect.width - leftPx);
-                  final heightPx = ((b.bottom - b.top) * pageRect.height + 3)
-                      .clamp(14.0, pageRect.height - topPx);
-
-                  overlays.add(
-                    Positioned(
-                      left: leftPx,
-                      top: topPx,
-                      width: widthPx,
-                      height: heightPx,
-                      child: IgnorePointer(
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          decoration: BoxDecoration(
-                            color: fillColor,
-                            border: Border.all(
-                              color: borderColor,
-                              width: isFigOrTable ? 2.2 : 1.4,
-                            ),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: isFigOrTable && idx == 0
-                              ? Align(
-                                  alignment: Alignment.topRight,
-                                  child: Container(
-                                    margin: const EdgeInsets.all(3),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: borderColor,
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      activeSeg.isAiSummarized
-                                          ? 'AI Summary'
-                                          : 'Figure / Table',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              : null,
+    final invert = context.watch<LibraryController>().settings.invertPdf(
+      Theme.of(context).brightness == Brightness.dark,
+    );
+    final params = PdfViewerParams(
+      pageImageColorFilter: invert ? paperInversion : null,
+      sizeDelegateProvider: const PdfViewerSizeDelegateProviderSmart(),
+      onPageChanged: (pageNumber) {
+        if (pageNumber != null && pageNumber != _currentPage) {
+          setState(() => _currentPage = pageNumber);
+        }
+      },
+      onViewerReady: (document, controller) {
+        _textSearcher ??= PdfTextSearcher(controller);
+      },
+      pageOverlaysBuilder: (context, pageRect, page) {
+        final overlays = <Widget>[
+          if (_showOrder)
+            for (final b in _parsedDoc?.blocks ?? const <DocumentBlock>[])
+              if (b.pageNumber == page.pageNumber && b.bounds != null)
+                Positioned(
+                  left: b.bounds!.left * pageRect.width,
+                  top: b.bounds!.top * pageRect.height,
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      color: b.muted ? Colors.grey : Colors.indigo,
+                      child: Text(
+                        ' ${b.index + 1} ',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
                         ),
                       ),
                     ),
-                  );
-                }
-              }
-              return overlays;
-            },
+                  ),
+                ),
+          // Accurate column-aware tap-to-read hit layer over the PDF page
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTapUp: (details) {
+                if (pageRect.width <= 0 || pageRect.height <= 0) return;
+                final nx = (details.localPosition.dx / pageRect.width).clamp(
+                  0.0,
+                  1.0,
+                );
+                final ny = (details.localPosition.dy / pageRect.height).clamp(
+                  0.0,
+                  1.0,
+                );
+                context.read<NarrationController>().playFromPdfTap(
+                  pageNumber: page.pageNumber,
+                  normalizedX: nx,
+                  normalizedY: ny,
+                );
+              },
+            ),
           ),
-        ),
+        ];
+        if (activeSeg != null) {
+          final paletteExt = Theme.of(context)
+              .extension<SitePaletteThemeExtension>();
+          final isFigOrTable = activeSeg.isFigureOrTableHighlight;
+          final fillColor = isFigOrTable
+              ? (paletteExt?.pdfFigureHighlightFill ??
+                    const Color(0xFF1E8E3E).withValues(alpha: 0.22))
+              : (paletteExt?.pdfSentenceHighlightFill ??
+                    const Color(0xFF1A73E8).withValues(alpha: 0.22));
+          final borderColor = isFigOrTable
+              ? (paletteExt?.pdfFigureHighlightBorder ??
+                    const Color(0xFF1E8E3E))
+              : (paletteExt?.pdfSentenceHighlightBorder ??
+                    const Color(0xFF1A73E8));
+
+          final pageRects = activeSeg.effectiveHighlightRects
+              .where((r) => r.pageNumber == page.pageNumber)
+              .toList();
+
+          for (var idx = 0; idx < pageRects.length; idx++) {
+            final b = pageRects[idx].bounds;
+            final leftPx = (b.left * pageRect.width - 2).clamp(
+              0.0,
+              pageRect.width,
+            );
+            final topPx = (b.top * pageRect.height - 1.5).clamp(
+              0.0,
+              pageRect.height,
+            );
+            final widthPx = ((b.right - b.left) * pageRect.width + 4).clamp(
+              20.0,
+              pageRect.width - leftPx,
+            );
+            final heightPx = ((b.bottom - b.top) * pageRect.height + 3).clamp(
+              14.0,
+              pageRect.height - topPx,
+            );
+
+            overlays.add(
+              Positioned(
+                left: leftPx,
+                top: topPx,
+                width: widthPx,
+                height: heightPx,
+                child: IgnorePointer(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    decoration: BoxDecoration(
+                      color: fillColor,
+                      border: Border.all(
+                        color: borderColor,
+                        width: isFigOrTable ? 2.2 : 1.4,
+                      ),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: isFigOrTable && idx == 0
+                        ? Align(
+                            alignment: Alignment.topRight,
+                            child: Container(
+                              margin: const EdgeInsets.all(3),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: borderColor,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                activeSeg.isAiSummarized
+                                    ? 'AI Summary'
+                                    : 'Figure / Table',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            );
+          }
+        }
+        return overlays;
+      },
+    );
+    return Stack(
+      children: [
+        if (_treeBytes != null)
+          PdfViewer.data(
+            _treeBytes!,
+            sourceName: widget.paper.filePath,
+            controller: _pdfController,
+            initialPageNumber: _currentPage,
+            passwordProvider: _promptPdfPassword,
+            params: params,
+          )
+        else
+          PdfViewer.file(
+            widget.paper.filePath,
+            controller: _pdfController,
+            initialPageNumber: _currentPage,
+            passwordProvider: _promptPdfPassword,
+            params: params,
+          ),
         // Floating PDF zoom controls
         Positioned(
           right: 14,

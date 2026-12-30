@@ -86,7 +86,7 @@ class ScientificDocumentParser {
     caseSensitive: false,
   );
   static final RegExp _inlineAbstractRegex = RegExp(
-    r'^(?:abstract|summary)\s*[:.\-—–]+\s*(.+)$',
+    r'^(?:abstract|summary)(?:\s*[:.\-—–]+\s*|\s+)(.+)$',
     caseSensitive: false,
   );
   static final RegExp _figureCaptionRegex = RegExp(
@@ -708,9 +708,7 @@ class ScientificDocumentParser {
         }
 
         // Footnotes (small font near bottom of page)
-        if (line.bottomRatio > 0.82 &&
-            line.fontSize < bodyFontSize * 0.85 &&
-            RegExp(r'^(?:\d+|[*†‡§])\s+').hasMatch(trimmed)) {
+        if (line.bottomRatio > 0.82 && line.fontSize < bodyFontSize * 0.88) {
           flushParagraph();
           blocks.add(
             DocumentBlock(
@@ -846,7 +844,7 @@ class ScientificDocumentParser {
   List<_TextLine> _buildLinesForPage(ExtractedPageLayout page) {
     if (page.spans.isEmpty) return const [];
 
-    final sorted = List<ExtractedTextSpan>.from(page.spans)
+    final sorted = cleanRaisedSpans(page.spans)
       ..sort((a, b) {
         final dy = a.centerY - b.centerY;
         if (dy.abs() > 3.5) return dy.compareTo(0);
@@ -1625,6 +1623,10 @@ class ScientificDocumentParser {
         continue;
       }
       if (l.text.trim().length < 4) continue;
+      if (_abstractHeadingRegex.hasMatch(l.text) ||
+          _inlineAbstractRegex.hasMatch(l.text)) {
+        break;
+      }
       if (l.fontSize > maxFont) {
         maxFont = l.fontSize;
       }
@@ -1729,7 +1731,7 @@ class ScientificDocumentParser {
       final cleaned = line
           .replaceAll(RegExp(r'\b\S+@\S+\b'), '')
           .replaceAll(RegExp(r'[*†‡§∗\d¹²³⁴⁵⁶⁷⁸⁹⁰]+'), '')
-          .replaceAll(RegExp(r'\band\b', caseSensitive: false), ',');
+          .replaceAll(RegExp(r'\band\b|&', caseSensitive: false), ',');
       for (final part in cleaned.split(RegExp(r'[,;]'))) {
         final name = part.replaceAll(RegExp(r'\s+'), ' ').trim();
         if (namePattern.hasMatch(name) && name.length <= 50) {

@@ -699,6 +699,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           saveNarration(nSet.copyWith(researchPaperMode: v)),
                     ),
                     SwitchListTile(
+                      title: const Text('Invert PDF Page'),
+                      value: settings.invertPdf(
+                        Theme.of(context).brightness == Brightness.dark,
+                      ),
+                      onChanged: (v) => library.updateSettings(
+                        settings.withInversion(
+                          Theme.of(context).brightness == Brightness.dark,
+                          v,
+                        ),
+                      ),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Skip Footnotes'),
+                      value: nSet.skipFootnotes,
+                      onChanged: (v) =>
+                          saveNarration(nSet.copyWith(skipFootnotes: v)),
+                    ),
+                    SwitchListTile(
                       title: const Text('Read figure captions'),
                       subtitle: const Text(
                         'Use the authors’ words without interpreting the image.',

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../../documents/watch_folders.dart';
+
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -43,6 +45,164 @@ class _PaperListPanelState extends State<PaperListPanel> {
     _searchCtrl.dispose();
     super.dispose();
   }
+
+  Future<void> _tags(LibraryController library, Paper paper) async {
+    final entry = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Consumer<LibraryController>(
+        builder: (ctx, model, _) {
+          final current = model.allPapers.firstWhere(
+            (p) => p.id == paper.id,
+            orElse: () => paper,
+          );
+          return AlertDialog(
+            title: const Text('Status & categories'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final name in statuses)
+                        ChoiceChip(
+                          label: Text(name),
+                          selected: model.statusOf(current) == name,
+                          onSelected: (_) =>
+                              model.setWorkflow(current.id, name),
+                        ),
+                    ],
+                  ),
+                  const Divider(),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final tag in model.tags)
+                        FilterChip(
+                          label: Text(tag.name),
+                          selected: current.tagIds.contains(tag.id),
+                          onSelected: (yes) =>
+                              model.togglePaperTag(current.id, tag.id, !yes),
+                        ),
+                    ],
+                  ),
+                  TextField(
+                    controller: entry,
+                    decoration: InputDecoration(
+                      labelText: 'New category',
+                      suffixIcon: IconButton(
+                        icon: const Icon(Icons.add),
+                        onPressed: () async {
+                          final name = entry.text.trim();
+                          if (name.isEmpty) return;
+                          entry.clear();
+                          final matches = model.tags.where(
+                            (t) => t.name.toLowerCase() == name.toLowerCase(),
+                          );
+                          final tag = matches.isEmpty
+                              ? await model.createTag(name, '#2563EB')
+                              : matches.first;
+                          if (!current.tagIds.contains(tag.id))
+                            await model.togglePaperTag(
+                              current.id,
+                              tag.id,
+                              false,
+                            );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Done'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _watchBar(LibraryController model) => SizedBox(
+    height: 48,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      children: [
+        TextButton.icon(
+          icon: const Icon(Icons.folder_open),
+          label: const Text('Link Watch Folder'),
+          onPressed: model.scanning
+              ? null
+              : () async {
+                  try {
+                    final path = Platform.isAndroid
+                        ? await watchChannel.invokeMethod<String>('pick')
+                        : await FilePicker.platform.getDirectoryPath();
+                    if (path != null) {
+                      await model.watches.link(path);
+                      await model.scanFolders();
+                    }
+                  } catch (_) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Could not link folder. Check folder permissions.',
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                },
+        ),
+        IconButton(
+          tooltip: model.scanMessage,
+          icon: Icon(model.scanning ? Icons.hourglass_empty : Icons.refresh),
+          onPressed: model.scanning ? null : () => model.scanFolders(),
+        ),
+        if (model.scanMessage.contains('unavailable'))
+          Center(child: Text(model.scanMessage)),
+        if (model.roots.isNotEmpty)
+          PopupMenuButton<String>(
+            tooltip: 'Stop watching a folder',
+            icon: const Icon(Icons.folder_off_outlined),
+            onSelected: (root) async {
+              await model.watches.unlink(root);
+              await model.scanFolders();
+            },
+            itemBuilder: (_) => [
+              for (final root in model.roots)
+                PopupMenuItem(value: root, child: Text('Stop watching $root')),
+            ],
+          ),
+        for (final name in statuses)
+          Padding(
+            padding: const EdgeInsets.only(right: 5),
+            child: FilterChip(
+              label: Text(name),
+              selected: model.workflowFilter == name,
+              onSelected: (v) => model.filterWorkflow(v ? name : null),
+            ),
+          ),
+        for (final tag in model.tags)
+          Padding(
+            padding: const EdgeInsets.only(right: 5),
+            child: FilterChip(
+              label: Text(tag.name),
+              selected: model.categoryFilters.contains(tag.id),
+              onSelected: (_) => model.filterCategory(tag.id),
+            ),
+          ),
+      ],
+    ),
+  );
 
   Future<void> _pickAndImportPdfs(LibraryController library) async {
     final res = await FilePicker.platform.pickFiles(
@@ -173,6 +333,7 @@ class _PaperListPanelState extends State<PaperListPanel> {
 
         Widget content = Column(
           children: [
+            _watchBar(library),
             // Search & toolbar header
             Container(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -525,6 +686,12 @@ class _PaperListPanelState extends State<PaperListPanel> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  IconButton(
+                    tooltip:
+                        '${library.statusOf(paper)} · Edit status & categories',
+                    onPressed: () => _tags(library, paper),
+                    icon: const Icon(Icons.label_outline),
+                  ),
                   if (library.bulkSelectedIds.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),

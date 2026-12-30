@@ -53,3 +53,57 @@ class ExtractedDocumentLayout {
 
   int get pageCount => pages.length;
 }
+
+/// Remove raised references before baseline grouping. Attach true powers to
+/// their base, preserving the original PDF box for the base word.
+List<ExtractedTextSpan> cleanRaisedSpans(List<ExtractedTextSpan> source) {
+  final items = [...source]..sort((a, b) => a.left.compareTo(b.left));
+  final powers = <ExtractedTextSpan, String>{};
+  final removed = <ExtractedTextSpan>{};
+  for (var i = 0; i < items.length; i++) {
+    final mark = items[i];
+    final token = mark.text.trim();
+    if (!RegExp(r'^[+−-]?\d+(?:\s*[,–—−-]\s*\d+)*$').hasMatch(token)) continue;
+    ExtractedTextSpan? base;
+    for (var j = i - 1; j >= 0; j--) {
+      final candidate = items[j];
+      final size = candidate.estimatedFontSize;
+      final gap = mark.left - candidate.right;
+      final rise = candidate.bottom - mark.bottom;
+      if (gap < -size * .15 ||
+          gap > size * .6 ||
+          rise < size * .15 ||
+          rise > size * .85 ||
+          mark.estimatedFontSize >= size * .78)
+        continue;
+      if (base == null || candidate.right > base.right) {
+        base = candidate;
+      }
+    }
+    if (base == null) continue;
+    final prev = base.text.trimRight();
+    final power =
+        RegExp(r'(?:\b(?:[a-zA-Z]|cm|mm|km|nm|µm|kg|mol)|\d|\))$')
+            .hasMatch(prev) &&
+        RegExp(r'^[+−-]?\d+$').hasMatch(token);
+    if (power) {
+      powers[base] = '^$token';
+    }
+    removed.add(mark);
+  }
+  return [
+    for (final s in source)
+      if (!removed.contains(s))
+        if (powers.containsKey(s))
+          ExtractedTextSpan(
+            text: s.text.trimRight() + powers[s]!,
+            left: s.left,
+            right: s.right,
+            top: s.top,
+            bottom: s.bottom,
+            fontSize: s.fontSize,
+          )
+        else
+          s,
+  ];
+}

@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import '../documents/watch_folders.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -37,6 +41,64 @@ class LibraryController extends ChangeNotifier {
   final ResearchRepository repository;
   final DocumentImportService importService;
   final _uuid = const Uuid();
+
+  late final watches = WatchFolders(repository);
+  Map<String, String> workflow = {};
+  String? workflowFilter;
+  final categoryFilters = <String>{};
+  bool scanning = false;
+  String scanMessage = 'Rescan watch folders';
+  List<String> roots = [];
+  Timer? _timer;
+  bool _closed = false;
+  @override
+  void dispose() {
+    _closed = true;
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String statusOf(Paper paper) => workflow[paper.id] ?? 'Inbox';
+  void filterWorkflow(String? name) {
+    workflowFilter = name;
+    notifyListeners();
+  }
+
+  void filterCategory(String id) {
+    if (!categoryFilters.remove(id)) {
+      categoryFilters.add(id);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setWorkflow(String id, String label) async {
+    await watches.setStatus(id, label);
+    workflow[id] = label;
+    notifyListeners();
+  }
+
+  Future<void> scanFolders() async {
+    if (scanning || _closed) return;
+    scanning = true;
+    notifyListeners();
+    try {
+      roots = await watches.roots();
+      final report = await watches.scan();
+      scanMessage = report.errors > 0
+          ? '${report.errors} unavailable'
+          : 'Rescan · ${report.changed} updated';
+      if (report.changed > 0 && !_closed) {
+        await reloadAll();
+      }
+    } catch (_) {
+      scanMessage = 'Folder unavailable';
+    } finally {
+      scanning = false;
+      if (!_closed) {
+        notifyListeners();
+      }
+    }
+  }
 
   List<Paper> _papers = [];
   List<ResearchCollection> _collections = [];
@@ -120,17 +182,25 @@ class LibraryController extends ChangeNotifier {
       }
     }
 
+    await watches.detect();
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(minutes: 5), (_) => scanFolders());
+    unawaited(scanFolders());
     _isLoading = false;
     notifyListeners();
   }
 
   Future<void> reloadAll() async {
+    workflow = await watches.labels();
     _papers = await repository.getAllPapers(includeTrashed: true);
     _collections = await repository.getAllCollections();
     _tags = await repository.getAllTags();
     _smartCollections = await repository.getSmartCollections();
     _settings = await repository.loadSettings();
-    notifyListeners();
+    categoryFilters.removeWhere((id) => !_tags.any((t) => t.id == id));
+    if (!_closed) {
+      notifyListeners();
+    }
   }
 
   /// Returns filtered and sorted papers for the active navigation panel selection.
@@ -183,6 +253,11 @@ class LibraryController extends ChangeNotifier {
         }
     }
 
+    list = list.where(
+      (p) =>
+          (workflowFilter == null || statusOf(p) == workflowFilter) &&
+          categoryFilters.every(p.tagIds.contains),
+    );
     // Apply search query (SQLite FTS5 + metadata/tag matching)
     if (_searchQuery.trim().isNotEmpty) {
       final q = _searchQuery.trim().toLowerCase();

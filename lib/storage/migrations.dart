@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 2;
+  static const int currentVersion = 3;
 
   static Future<void> onCreate(Database db, int version) async {
     await db.transaction((txn) async {
@@ -11,6 +11,7 @@ class DatabaseMigrations {
       if (version >= 2) {
         await _applyV2(txn);
       }
+      if (version >= 3) await _watch(txn);
     });
   }
 
@@ -20,10 +21,23 @@ class DatabaseMigrations {
     int newVersion,
   ) async {
     await db.transaction((txn) async {
+      if (oldVersion < 3 && newVersion >= 3) await _watch(txn);
       if (oldVersion < 2 && newVersion >= 2) {
         await _applyV2(txn);
       }
     });
+  }
+
+  static Future<void> _watch(Transaction txn) async {
+    await txn.execute(
+      'CREATE TABLE watch_roots(root TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1)',
+    );
+    await txn.execute(
+      'CREATE TABLE watch_files(source TEXT PRIMARY KEY, root TEXT NOT NULL, size INTEGER, modified INTEGER, sha256 TEXT NOT NULL, paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE)',
+    );
+    await txn.execute(
+      'CREATE TABLE workflow(paper_id TEXT PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE, status TEXT NOT NULL)',
+    );
   }
 
   static Future<void> _applyV1(Transaction txn) async {

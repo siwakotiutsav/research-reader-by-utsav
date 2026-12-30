@@ -96,22 +96,15 @@ def extract_pdf(pdf_path):
             if blk.get("type", 0) != 0:
                 continue
             for line in blk.get("lines", []):
-                line_text = "".join(sp.get("text", "") for sp in line.get("spans", [])).strip()
-                if not line_text:
-                    continue
-                bbox = line.get("bbox", [0, 0, pw, 0])
-                sizes = [float(sp.get("size", 10.0)) for sp in line.get("spans", [])]
-                font_size = max(sizes) if sizes else 10.0
-                spans.append(
-                    {
-                        "text": line_text,
-                        "left": max(0.0, min(pw, float(bbox[0]))),
-                        "top": max(0.0, min(ph, float(bbox[1]))),
-                        "right": max(0.0, min(pw, float(bbox[2]))),
-                        "bottom": max(0.0, min(ph, float(bbox[3]))),
-                        "fontSize": font_size,
-                    }
-                )
+                # Keep individual glyph runs for the shared baseline filter.
+                for sp in line.get("spans", []):
+                    text = sp.get("text", "")
+                    if not text.strip():
+                        continue
+                    x0, y0, x1, y1 = sp.get("bbox", line.get("bbox", [0, 0, pw, 0]))
+                    spans.append({"text": text, "left": max(0, x0), "top": max(0, y0),
+                                  "right": min(pw, x1), "bottom": min(ph, y1),
+                                  "fontSize": float(sp.get("size", 10))})
         if idx == 0:
             spans = apply_page_one_tall_box_gate(spans, ph)
         pages_out.append(

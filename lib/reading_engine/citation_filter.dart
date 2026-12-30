@@ -101,9 +101,9 @@ class CitationFilter {
 
     // 7. Repair spacing and punctuation cleanly
     text = text
-        .replaceAll(RegExp(r'\s+([,.;:!?])'), r'$1')
-        .replaceAll(RegExp(r'([(\[])\s+'), r'$1')
-        .replaceAll(RegExp(r'\s+([)\]])'), r'$1')
+        .replaceAllMapped(RegExp(r'\s+([,.;:!?])'), (m) => m[1]!)
+        .replaceAllMapped(RegExp(r'([(\[])\s+'), (m) => m[1]!)
+        .replaceAllMapped(RegExp(r'\s+([)\]])'), (m) => m[1]!)
         .replaceAll(RegExp(r',\s*,'), ',')
         .replaceAll(RegExp(r'\(\s*\)'), '')
         .replaceAll(RegExp(r'\[\s*\]'), '')
