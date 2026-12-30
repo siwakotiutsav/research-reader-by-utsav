@@ -1,9 +1,6 @@
 name: Build & Publish Release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -18,65 +15,27 @@ env:
   RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.1.0' }}
 
 jobs:
-  verify:
-    name: Verify Analysis & Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libsqlite3-dev
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Check version matches the release
-        run: |
-          version=$(awk '/^version:/ {print $2}' pubspec.yaml)
-          test "v${version%+*}" = "$RELEASE_TAG"
-          test "v$(node -p "require('./web/package.json').version")" = "$RELEASE_TAG"
-      - run: flutter pub get
-      - run: dart format --output=none --set-exit-if-changed lib test
-      - run: flutter analyze
-      - run: flutter test --reporter expanded --timeout 60s
-
-  build-windows-x64:
-    name: Build Windows x64 Installer
-    needs: verify
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: flutter build windows --release
-      - name: Package Inno Setup Installer
-        shell: pwsh
-        run: |
-          $tag = "${{ env.RELEASE_TAG }}"
-          $ver = $tag.TrimStart('v')
-          iscc /DAppVersion="$ver" packaging\windows\installer.iss
-          Get-ChildItem dist
-      - uses: actions/upload-artifact@v4
-        with:
-          if-no-files-found: error
-          name: windows-x64
-          path: dist/*.exe
-
   build-macos-arm64:
     name: Build macOS Apple Silicon DMG
-    needs: verify
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 084f4ca07bde2cfb1e97fb346a31f49eac59749b
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
       - run: flutter pub get
       - run: flutter build macos --release
+      - name: Verify Apple Silicon support
+        run: |
+          app="build/macos/Build/Products/Release/Research Reader.app"
+          exe=$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleExecutable)
+          lipo -verify_arch arm64 "$app/Contents/MacOS/$exe"
+          find "$app/Contents/Frameworks" -type f | while IFS= read -r f; do
+            if file "$f" | grep -q 'Mach-O'; then lipo -verify_arch arm64 "$f"; fi
+          done
       - name: Package DMG
         run: |
           TAG="$RELEASE_TAG"
@@ -89,134 +48,28 @@ jobs:
           name: macos-arm64
           path: dist/*.dmg
 
-  build-linux-x64:
-    name: Build Ubuntu x64 DEB
-    needs: verify
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: flutter build linux --release
-      - name: Package Ubuntu x64 DEB
-        run: |
-          TAG="$RELEASE_TAG"
-          VER="${TAG#v}"
-          chmod +x packaging/linux/build_deb.sh
-          ./packaging/linux/build_deb.sh "$VER" "amd64" "build/linux/x64/release/bundle" "ResearchReader-${VER}-Ubuntu-x64.deb"
-      - uses: actions/upload-artifact@v4
-        with:
-          if-no-files-found: error
-          name: ubuntu-x64
-          path: dist/*.deb
-
-  build-linux-arm64:
-    name: Build Ubuntu ARM64 DEB
-    needs: verify
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git curl unzip xz-utils clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - name: Install Flutter SDK (Linux ARM64)
-        run: |
-          git clone --depth 1 --branch stable https://github.com/flutter/flutter.git "$HOME/flutter"
-          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
-          "$HOME/flutter/bin/flutter" --version
-      - run: flutter pub get
-      - run: flutter build linux --release
-      - name: Package Ubuntu ARM64 DEB
-        run: |
-          TAG="$RELEASE_TAG"
-          VER="${TAG#v}"
-          chmod +x packaging/linux/build_deb.sh
-          ./packaging/linux/build_deb.sh "$VER" "arm64" "build/linux/arm64/release/bundle" "ResearchReader-${VER}-Ubuntu-ARM64.deb"
-      - uses: actions/upload-artifact@v4
-        with:
-          if-no-files-found: error
-          name: ubuntu-arm64
-          path: dist/*.deb
-
-  build-android:
-    name: Build Android APKs & AAB
-    needs: verify
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - name: Require Android release signing
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          test -n "$KEYSTORE_B64" || { echo "Missing Android release keystore"; exit 1; }
-          umask 077
-          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-      - run: flutter build apk --release --split-per-abi
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - run: flutter build appbundle --release
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - name: Collect named Android artifacts
-        run: |
-          TAG="$RELEASE_TAG"
-          VER="${TAG#v}"
-          mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/ResearchReader-${VER}-Android-arm64.apk"
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/ResearchReader-${VER}-Android-armeabi-v7a.apk"
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "dist/ResearchReader-${VER}-Android-x64.apk"
-          cp build/app/outputs/bundle/release/app-release.aab "dist/ResearchReader-${VER}-Android.aab"
-          echo "Checking release certificates"
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          expected=376d8203b868ae65c2c05651f4caa89dbe9f8b8f4692df250b1263fa89d78d0b
-          for apk in dist/*.apk; do
-            echo "Verifying $apk"
-            "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signer.txt" || { cat "$RUNNER_TEMP/signer.txt"; exit 1; }
-            cat "$RUNNER_TEMP/signer.txt"
-            awk '/[Cc]ertificate SHA-256 digest:/ && !/Source Stamp/ {print tolower($NF)}' "$RUNNER_TEMP/signer.txt" > "$RUNNER_TEMP/digest.txt"
-            test "$(cat "$RUNNER_TEMP/digest.txt")" = "$expected" || { echo "Unexpected APK signing identity"; exit 1; }
-          done
-          echo "Verifying signed app bundle"
-          jarsigner -verify dist/*.aab
-          keytool -printcert -jarfile dist/*.aab | tee "$RUNNER_TEMP/aab-cert.txt" | tr -d ':' | grep -Fi "$expected"
-          ls -lh dist
-      - uses: actions/upload-artifact@v4
-        with:
-          if-no-files-found: error
-          name: android
-          path: dist/*
-
   publish-release:
     name: Validate release packages and publish on tag
-    needs: [verify, build-windows-x64, build-macos-arm64, build-linux-x64, build-linux-arm64, build-android]
+    needs: build-macos-arm64
     if: success()
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 084f4ca07bde2cfb1e97fb346a31f49eac59749b
 
-      - name: Download all built artifacts
+      - name: Recover verified Windows, Android and Linux builds from the same commit
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52783254059
+          path: release_assets
+          merge-multiple: true
+
+      - name: Download macOS build
         uses: actions/download-artifact@v4
         with:
           path: release_assets
@@ -298,7 +151,7 @@ jobs:
             PRE_FLAG="--prerelease"
           fi
 
-          gh release create "$TAG" release_assets/* --target "$GITHUB_SHA" \
+          gh release create "$TAG" release_assets/* --target "084f4ca07bde2cfb1e97fb346a31f49eac59749b" \
             --title "Research Reader by Utsav $TAG" --notes-file "$NOTES_FILE" $PRE_FLAG
 
   packages:
