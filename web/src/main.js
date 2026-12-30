@@ -189,10 +189,35 @@ async function synthesizeChunkCached(chunkIndex) {
   });
 
   if (!res || res.cancelled || !res.ok || !res.wavBuffer) return null;
-  await cache.put(key, res.wavBuffer);
+  await cache.saveBakedChunk({
+    pdfSha256: currentPdfHash,
+    voiceId: voice,
+    speed,
+    totalChunks: currentChunks.length,
+    chunkId: chunkIndex,
+    chunk,
+    wavBuffer: res.wavBuffer,
+  });
   prebakedIndices.add(chunkIndex);
   updatePrebakeBadge();
   return res.wavBuffer;
+}
+
+async function hydrateCachedPaperFromManifest() {
+  if (!currentPdfHash || currentChunks.length === 0) return;
+  const voice = voiceSelect.value;
+  const speed = parseFloat(speedSelect.value) || 1.0;
+  const manifest = await cache.getManifest(currentPdfHash, voice, speed);
+  if (!manifest || !manifest.chunks) return;
+  for (const keyStr of Object.keys(manifest.chunks)) {
+    const idx = Number(keyStr);
+    if (!Number.isNaN(idx) && idx >= 0 && idx < currentChunks.length) {
+      const audioKey = cache.makeKey(currentPdfHash, voice, speed, idx);
+      const buf = await cache.get(audioKey);
+      if (buf) prebakedIndices.add(idx);
+    }
+  }
+  updatePrebakeBadge();
 }
 
 function updatePrebakeBadge() {
@@ -201,29 +226,42 @@ function updatePrebakeBadge() {
     return;
   }
   prebakeBadge.classList.remove('hidden');
-  if (prebakedIndices.size >= currentChunks.length) {
-    prebakeBadge.textContent = 'Listen Ready';
-  } else if (prebakedIndices.has(0)) {
-    const pct = Math.min(99, Math.max(1, Math.round((prebakedIndices.size / currentChunks.length) * 100)));
-    prebakeBadge.textContent = `Ready to listen · ${pct}% cached`;
+  const done = prebakedIndices.size;
+  const total = currentChunks.length;
+  if (done >= total) {
+    prebakeBadge.textContent = 'Full Paper Cached · Ready Offline';
   } else {
-    prebakeBadge.textContent = 'Preparing audio...';
+    const pct = Math.min(99, Math.max(0, Math.round((done / total) * 100)));
+    prebakeBadge.textContent = `Preparing full paper: ${done}/${total} chunks (${pct}%)`;
   }
 }
 
+let prebakeRunId = 0;
+
 async function startBackgroundPrebake(startFrom = 0) {
   prebakeCancelled = false;
+  const myRunId = ++prebakeRunId;
   updatePrebakeBadge();
-  const total = currentChunks.length;
-  const order = [];
-  for (let i = startFrom; i < total; i++) order.push(i);
-  for (let i = 0; i < startFrom; i++) order.push(i);
 
-  for (const idx of order) {
-    if (prebakeCancelled || idx >= currentChunks.length) break;
-    if (prebakedIndices.has(idx)) continue;
-    await synthesizeChunkCached(idx);
+  // Loop until 100% of currentChunks are baked into IndexedDB — never stop early!
+  while (!prebakeCancelled && myRunId === prebakeRunId) {
+    const total = currentChunks.length;
+    if (total === 0 || prebakedIndices.size >= total) break;
+    const clampedStart = Math.max(0, Math.min(total - 1, startFrom));
+    const order = [];
+    for (let i = clampedStart; i < total; i++) order.push(i);
+    for (let i = 0; i < clampedStart; i++) order.push(i);
+
+    let bakedAny = false;
+    for (const idx of order) {
+      if (prebakeCancelled || myRunId !== prebakeRunId || idx >= currentChunks.length) break;
+      if (prebakedIndices.has(idx)) continue;
+      const wav = await synthesizeChunkCached(idx);
+      if (wav) bakedAny = true;
+    }
+    if (!bakedAny || prebakedIndices.size >= currentChunks.length) break;
   }
+  updatePrebakeBadge();
 }
 
 // ---------------------------------------------------------------------------
@@ -393,6 +431,7 @@ async function handlePdfFile(file) {
   nowTitleEl.textContent = quickParsed.title;
   nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
   renderActiveHighlight();
+  await hydrateCachedPaperFromManifest();
   startBackgroundPrebake(0);
 
   // 2. Render & extract remaining pages 2..N in background without blocking UI
@@ -406,6 +445,7 @@ async function handlePdfFile(file) {
   const fullParsed = buildSanitizedChunksFromPages(allPages, { fallbackTitle });
   currentChunks = fullParsed.chunks;
   nowTitleEl.textContent = fullParsed.title;
+  await hydrateCachedPaperFromManifest();
   updatePrebakeBadge();
   startBackgroundPrebake(currentIndex);
 }
@@ -471,14 +511,19 @@ async function playCurrentChunk() {
   };
   await currentAudio.play();
 
-  // Resume background pre-baking from next sentence
-  startBackgroundPrebake(currentIndex + 1);
+  // Resume full-paper background baking from next sentence if not yet 100% cached
+  if (prebakedIndices.size < currentChunks.length) {
+    startBackgroundPrebake(currentIndex + 1);
+  }
 }
 
 function jumpAndPlay(targetIndex) {
-  prebakeCancelled = true;
-  cancelWorkerQueue();
-  currentIndex = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
+  const clamped = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
+  if (!prebakedIndices.has(clamped)) {
+    prebakeCancelled = true;
+    cancelWorkerQueue();
+  }
+  currentIndex = clamped;
   playCurrentChunk();
 }
 

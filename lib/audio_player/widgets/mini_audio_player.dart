@@ -98,8 +98,8 @@ class MiniAudioPlayer extends StatelessWidget {
                                       ),
                                     ),
                                     const SizedBox(width: 6),
-                                    if (narration.prebakeStatusLabel != null &&
-                                        !narration.isPlaying) ...[
+                                    if (narration.prebakeStatusLabel !=
+                                        null) ...[
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 6,

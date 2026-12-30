@@ -8,6 +8,7 @@ class MainActivity : AudioServiceActivity() {
     private var mlKitGenAiBridge: MlKitGenAiBridge? = null
     private var liteRtLmBridge: LiteRtLmBridge? = null
     private var apkInstallerBridge: ApkInstallerBridge? = null
+    private var secureTokenBridge: SecureTokenBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -25,6 +26,10 @@ class MainActivity : AudioServiceActivity() {
             MethodChannel(messenger, "com.utsav.research_reader/apk_installer")
                 .setMethodCallHandler(bridge)
         }
+        secureTokenBridge = SecureTokenBridge(applicationContext).also { bridge ->
+            MethodChannel(messenger, "com.utsav.research_reader/secure_storage")
+                .setMethodCallHandler(bridge)
+        }
     }
 
     override fun onDestroy() {
@@ -33,6 +38,7 @@ class MainActivity : AudioServiceActivity() {
         liteRtLmBridge?.dispose()
         liteRtLmBridge = null
         apkInstallerBridge = null
+        secureTokenBridge = null
         super.onDestroy()
     }
 }

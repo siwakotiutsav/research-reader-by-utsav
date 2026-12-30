@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../core/utils/cancellation_token.dart';
+import 'secure_token_storage.dart';
 
 class LiteRtModelStatus {
   const LiteRtModelStatus({
@@ -41,10 +42,15 @@ class LiteRtDownloadProgress {
 /// quantized `.litertlm`, ~529–626 MB) running on-demand in `context.filesDir`
 /// for non-AICore Android devices such as Samsung Galaxy Tab S10 FE.
 class AndroidLiteRtLmService {
-  AndroidLiteRtLmService({MethodChannel? channel, http.Client? httpClient})
-    : _channel =
-          channel ?? const MethodChannel('com.utsav.research_reader/litert_lm'),
-      _injectedClient = httpClient;
+  AndroidLiteRtLmService({
+    MethodChannel? channel,
+    http.Client? httpClient,
+    SecureTokenStorage? tokenStorage,
+  }) : _channel =
+           channel ??
+           const MethodChannel('com.utsav.research_reader/litert_lm'),
+       _injectedClient = httpClient,
+       _tokenStorage = tokenStorage ?? SecureTokenStorage();
 
   static const String gemma3DownloadUrl =
       'https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm';
@@ -53,6 +59,7 @@ class AndroidLiteRtLmService {
 
   final MethodChannel _channel;
   final http.Client? _injectedClient;
+  final SecureTokenStorage _tokenStorage;
 
   bool get isSupportedPlatform => !kIsWeb && Platform.isAndroid;
 
@@ -150,15 +157,20 @@ class AndroidLiteRtLmService {
           stage: 'Connecting to Gemma 3 1B (LiteRT-LM) download...',
         ),
       );
+      final resolvedToken =
+          (huggingFaceToken != null && huggingFaceToken.trim().isNotEmpty)
+          ? huggingFaceToken.trim()
+          : (await _tokenStorage.readHuggingFaceToken())?.trim();
+
       final req = http.Request('GET', Uri.parse(downloadUrl));
-      req.headers['User-Agent'] = 'ResearchReaderByUtsav/2.0';
-      if (huggingFaceToken != null && huggingFaceToken.trim().isNotEmpty) {
-        req.headers['Authorization'] = 'Bearer ${huggingFaceToken.trim()}';
+      req.headers['User-Agent'] = 'ResearchReaderByUtsav/2.1';
+      if (resolvedToken != null && resolvedToken.isNotEmpty) {
+        req.headers['Authorization'] = 'Bearer $resolvedToken';
       }
       final resp = await client.send(req);
       if (resp.statusCode == 401 || resp.statusCode == 403) {
         throw HttpException(
-          'Hugging Face requires accepting the Gemma 3 license and providing a free HF token (HTTP ${resp.statusCode}), or you can import a locally downloaded .litertlm file.',
+          'Gemma 3 1B requires accepting the license at ${SecureTokenStorage.gemma3RepoUrl} and entering a free local Hugging Face token from ${SecureTokenStorage.hfTokensHelpUrl} (HTTP ${resp.statusCode}). Or download ungated Qwen2.5-1.5B with zero token.',
         );
       }
       if (resp.statusCode != 200) {

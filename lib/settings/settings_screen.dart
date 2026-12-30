@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../ai_engine/android_litert_lm_service.dart';
 import '../ai_engine/android_mlkit_genai_service.dart';
 import '../ai_engine/ollama_service.dart';
+import '../ai_engine/widgets/narration_ai_download_card.dart';
 import '../audio_player/audio_cache_manager.dart';
 import '../audio_player/narration_controller.dart';
 import '../backup/backup_service.dart';
@@ -814,6 +815,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         saveNarration(nSet.copyWith(enableAiSmartReading: v));
                         await narration.warmupPlatformAi();
                       },
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(14, 4, 14, 12),
+                      child: NarrationAiDownloadCard(),
                     ),
                     if (_isAndroid) ...[
                       Padding(

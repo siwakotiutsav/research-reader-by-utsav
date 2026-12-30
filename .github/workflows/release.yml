@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.0.0)'
+        description: 'Release tag (e.g. v2.1.0)'
         required: true
-        default: 'v2.0.0'
+        default: 'v2.1.0'
 
 permissions:
   contents: read
@@ -225,21 +225,20 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v2.0.0 (Final Production Release + Web Companion)
-          - **Pure White (`#FFFFFF`) Default + True Black AMOLED (`#000000`) + 10 Palettes from `siwakotiutsav.com.np`:**
-            - Maximum reading clarity in Pure White (`#FFFFFF`) light mode, True Black AMOLED (`#000000`) dark mode for OLED displays, and all 10 palettes (**Prism** [default], **Classic**, **Imperial**, **Nebula**, **Forest**, **Ember**, **Arctic**, **Amber**, **Aurora**, **Sakura**) shared across native apps and the `/web` companion.
-          - **Background "Pre-Bake" Caching & Instant Listen on Import:**
-            - Immediately opens the visual PDF viewer on import and launches non-blocking background pre-phrasing and **Kokoro (`af_heart`)** pre-synthesis into local cache (`"Ready to listen · 42% cached"` → `"Listen Ready"`), so clicking **Listen** plays with zero wait.
-            - Preserves exact per-sentence & full figure/table bounding boxes with live palette-tinted highlighting, smooth auto-scroll, and instant click/tap-to-read.
-          - **Cross-Platform Smart Narration AI + Explicit AI Status Badge:**
-            - **Desktop:** Auto-detects Ollama (`http://localhost:11434`) with `qwen3:8b` / `qwen3:4b`.
-            - **Android Flagship (Pixel 10 Pro):** Google ML Kit GenAI (`Summarization` / `Rewriting`) backed by system **AICore / Gemini Nano**.
-            - **Android Non-AICore (Samsung Galaxy Tab S10 FE & others):** Google AI Edge **LiteRT-LM** (`Gemma3-1B-IT` quantized `.litertlm`, ~555 MB) downloaded on-demand into `context.filesDir` with GPU / XNNPACK CPU auto-detection + optional Wi-Fi LAN Ollama URL.
-            - Always displays an explicit **AI Status badge** in Settings (never fails silently) and falls back cleanly to the deterministic academic sanitizer.
-          - **100% Client-Side `/web` PWA Companion (GitHub Pages):**
-            - Try instantly in any browser at **https://siwakotiutsav.com.np/research-reader-by-utsav/** — `PDF.js` column-aware extraction + `Kokoro-82M-v1.0-ONNX` (WebGPU with WASM fallback) running strictly in-browser with Ephemeral clear-on-close mode and manual Clear Local Cache.
-          - **Fixed GitHub Auto-Updater & Android FileProvider APK Installer:**
-            - Dynamic OS/extension asset matching (`.exe`/`.msi`, `.dmg`/`.pkg`, `.AppImage`/`.deb`, `.apk`), explicit HTTP & matching diagnostics, SHA-256 checksum verification, and Android `REQUEST_INSTALL_PACKAGES` + `FileProvider` APK self-installation.
+          ### What's New in v2.1.0 (Full-Paper Persistent Bake Cache + Gemma 3 1B HF Token + Ungated Qwen2.5-1.5B GGUF)
+          - **Full-Paper Background Synthesis & Persistent Offline Cache (NO Stopping Early):**
+            - Immediately on PDF import, synthesizes Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 for ~1s playback start AND continues baking **100% of the entire paper** into persistent local cache (`appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` + `chunk_XXXX.wav` on native; IndexedDB `manifests` + `chunks` on `/web`).
+            - Real-time progress badge: `"Preparing full paper: X/Y chunks (Z%)"` → `"Full Paper Cached · Ready Offline"`.
+            - Reopening any previously baked PDF loads the full cached narration instantaneously with zero re-synthesis; jumping to an uncached chunk prioritizes synthesizing it immediately and resumes full-paper baking from there.
+          - **Downloadable On-Device Narration AI (Right Beside Kokoro `af_heart` Setup):**
+            - **Local-Only Hugging Face Token (`hf_...`):** Private on-device storage using Android KeyStore AES-256-GCM / OS local storage (never committed to git or uploaded), with inline links to `huggingface.co/settings/tokens` and `huggingface.co/litert-community/Gemma3-1B-IT`.
+            - **Option 1 — Gemma 3 1B IT (LiteRT-LM, ~555 MB, gated):** Authenticated download with your local HF token, running on background threads via LiteRT-LM on Pixel 10 Pro, Samsung Galaxy Tab S10 FE, and any Android device without needing AICore.
+            - **Option 2 — Qwen2.5-1.5B-Instruct-GGUF (Apache-2.0, ~0.92 GB, ungated — ZERO token needed):** Direct download of `qwen2.5-1.5b-instruct-q4_k_m.gguf` running offline via `llama.cpp` (`llamadart`) on background threads across Android & Desktop.
+            - AI phrasing & figure/table summarization runs asynchronously **ahead of Kokoro** in the background full-paper bake queue without ever delaying Chunk 0, plus optional Android AICore / Desktop Ollama (`qwen3:8b` / `qwen3:4b`) upgrades and always-on deterministic fallback.
+          - **Pure White (`#FFFFFF`) Default + True Black AMOLED (`#000000`) + 10 Palettes (`siwakotiutsav.com.np`):**
+            - Shared identically across Desktop, Android, and the live **100% Client-Side `/web` PWA Companion** at **https://siwakotiutsav.com.np/research-reader-by-utsav/**.
+          - **Built-In GitHub Auto-Updater & Android FileProvider APK Installer:**
+            - Dynamic OS/extension asset matching, SemVer comparison, SHA-256 verification, explicit HTTP & matching diagnostics, and Android `REQUEST_INSTALL_PACKAGES` + `FileProvider` APK self-installation.
 
           ## Attached Verified Installers & Packages
 

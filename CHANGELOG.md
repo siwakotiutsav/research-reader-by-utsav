@@ -2,6 +2,19 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [2.1.0] - 2026-12-29
+
+### Added & Upgraded
+- **Full-Paper Persistent Background Synthesis Cache (NO Stopping Early):**
+  - Immediately on PDF import, synthesizes Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 for ~1s startup and continues baking **100% of the entire paper** into persistent local cache keyed by `(pdf_sha256, voice_id)`:
+    - Native: `appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` + `chunk_XXXX.wav`.
+    - Web (`/web`): Browser IndexedDB (`manifests` + `chunks` stores; never uploaded to GitHub).
+  - Real-time progress badge (`"Preparing full paper: X/Y chunks (Z%)"` → `"Full Paper Cached · Ready Offline"`), instant reload on reopening a previously cached PDF with zero re-synthesis, and instant priority jump-to-chunk synthesis.
+- **Downloadable On-Device Narration AI (Gemma 3 1B with Local HF Token + Ungated Qwen2.5-1.5B-Instruct-GGUF):**
+  - Added secure local-only **Hugging Face Token (`hf_...`)** storage (`SecureTokenStorage` + Android KeyStore AES-256-GCM `SecureTokenBridge.kt`) with inline links to `huggingface.co/settings/tokens` and `huggingface.co/litert-community/Gemma3-1B-IT` — never hardcoded or committed to git.
+  - Added ungated Apache-2.0 **Qwen2.5-1.5B-Instruct-GGUF** (`qwen2.5-1.5b-instruct-q4_k_m.gguf`, ~0.92 GB, zero token required) running offline via **`llama.cpp` (`llamadart`)** on background threads across Android & Desktop (`LocalGgufLlmService`).
+  - Added unified **Narration AI Download Card** right beside Kokoro (`af_heart`) Voice Setup in both the First-Run Setup Wizard and Settings → Narration AI, running AI phrasing/summarization asynchronously ahead of Kokoro inside the background full-paper bake queue without delaying Chunk 0.
+
 ## [2.0.0] - 2026-12-29
 
 ### Added & Upgraded

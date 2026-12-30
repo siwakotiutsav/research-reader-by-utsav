@@ -95,7 +95,7 @@ test('Web Academic Sanitizer enforces Chunk 0 rule, strips citations/hyphens/tab
   assert.ok(Math.abs(tblChunk.rects[0].bottom - 0.36) < 0.001);
 });
 
-test('WebAudioCache defaults to Ephemeral Mode (clear on close) and clears local cache cleanly', async () => {
+test('WebAudioCache saves full-paper manifest + audio chunks, restores on reopen, and respects Clear-on-Close mode', async () => {
   const fakeStorage = new Map();
   const storageShim = {
     getItem: (k) => (fakeStorage.has(k) ? fakeStorage.get(k) : null),
@@ -104,11 +104,36 @@ test('WebAudioCache defaults to Ephemeral Mode (clear on close) and clears local
   const cache = new WebAudioCache({ storage: storageShim, useIndexedDb: false });
 
   assert.equal(cache.ephemeralMode, true);
-  const key = cache.makeKey('abc123', 'af_heart', 1.0, 0);
   const wav = new Uint8Array([82, 73, 70, 70]).buffer;
-  await cache.put(key, wav);
+
+  // Save full-paper manifest + baked audio chunks
+  const manifest = await cache.saveBakedChunk({
+    pdfSha256: 'abc123',
+    voiceId: 'af_heart',
+    speed: 1.0,
+    totalChunks: 2,
+    chunkId: 0,
+    chunk: {
+      spokenText: 'Deep Sleep Models. By Utsav Siwakoti et al.',
+      displayText: 'Deep Sleep Models. By Utsav Siwakoti et al.',
+      rects: [{ pageNumber: 1, left: 0.1, top: 0.06, right: 0.9, bottom: 0.1 }],
+      isFigureOrTable: false,
+    },
+    wavBuffer: wav,
+  });
+  assert.equal(manifest.completed_chunks, 1);
+  assert.equal(manifest.total_chunks, 2);
+  assert.equal(manifest.chunks[0].page_index, 1);
+
+  const loadedManifest = await cache.getManifest('abc123', 'af_heart', 1.0);
+  assert.ok(loadedManifest);
+  assert.equal(loadedManifest.chunks[0].phrased_text, 'Deep Sleep Models. By Utsav Siwakoti et al.');
+
+  const key = cache.makeKey('abc123', 'af_heart', 1.0, 0);
   assert.ok(await cache.get(key));
 
+  // Clear-on-close wipes both audio chunks and manifest
   await cache.clearPdfAndAudioOnly();
   assert.equal(await cache.get(key), null);
+  assert.equal(await cache.getManifest('abc123', 'af_heart', 1.0), null);
 });

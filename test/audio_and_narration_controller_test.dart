@@ -543,22 +543,32 @@ void main() {
     expect(controller.currentSegment?.bounds?.top, closeTo(0.27, 0.001));
   });
 
-  test('background pre-bake on import caches chunks before Listen is pressed for zero-wait playback', () async {
+  test('full-paper background bake caches 100% of paper into appCacheDir/papers/<sha>/<voice>/manifest.json and reloads instantaneously on reopen', () async {
     final paper = Paper(
       id: 'p_prebake',
       title: 'Pre-Bake Instant Listen Paper',
       fileName: 'prebake.pdf',
       filePath: '/tmp/prebake.pdf',
-      fileHash: 'hash_prebake_001',
+      fileHash: 'sha256_fullpaper_001',
       importedAt: DateTime.now(),
     );
     await repo.upsertPaper(paper);
 
+    // 7-chunk paper (> 3 chunks!) to prove full-paper bake does NOT stop early
     final doc = ParsedDocument(
       paperId: paper.id,
       detectedTitle: paper.title,
       detectedAuthors: const ['Utsav Siwakoti', 'Ada Lovelace'],
-      sections: const [],
+      sections: const [
+        DocumentSection(
+          id: 's1',
+          title: '1. Introduction',
+          level: 1,
+          startBlockIndex: 3,
+          endBlockIndex: 6,
+          pageNumber: 1,
+        ),
+      ],
       blocks: const [
         DocumentBlock(
           id: 'pb0',
@@ -584,6 +594,48 @@ void main() {
           cleanText: 'Pre-baked chunks play immediately without waiting.',
           pageNumber: 1,
         ),
+        DocumentBlock(
+          id: 'pb3',
+          index: 3,
+          type: DocumentBlockType.sectionHeading,
+          rawText: '1. Introduction',
+          cleanText: '1. Introduction',
+          pageNumber: 1,
+          sectionId: 's1',
+          sectionTitle: '1. Introduction',
+        ),
+        DocumentBlock(
+          id: 'pb4',
+          index: 4,
+          type: DocumentBlockType.bodyParagraph,
+          rawText: 'First body paragraph continues baking automatically.',
+          cleanText: 'First body paragraph continues baking automatically.',
+          pageNumber: 1,
+          sectionId: 's1',
+          sectionTitle: '1. Introduction',
+        ),
+        DocumentBlock(
+          id: 'pb5',
+          index: 5,
+          type: DocumentBlockType.bodyParagraph,
+          rawText: 'Second body paragraph on page two is also pre-baked.',
+          cleanText: 'Second body paragraph on page two is also pre-baked.',
+          pageNumber: 2,
+          sectionId: 's1',
+          sectionTitle: '1. Introduction',
+        ),
+        DocumentBlock(
+          id: 'pb6',
+          index: 6,
+          type: DocumentBlockType.bodyParagraph,
+          rawText:
+              'Final conclusion paragraph finishes full paper offline cache.',
+          cleanText:
+              'Final conclusion paragraph finishes full paper offline cache.',
+          pageNumber: 2,
+          sectionId: 's1',
+          sectionTitle: '1. Introduction',
+        ),
       ],
       parsedAt: DateTime.now(),
     );
@@ -596,18 +648,48 @@ void main() {
     );
     expect(controller.isPlaying, isFalse);
 
-    // Wait for background pre-bake to cache all 3 chunks
-    for (var i = 0; i < 40; i++) {
-      if (controller.prebakeStatusLabel == 'Listen Ready') break;
+    // Wait for FULL-PAPER background bake to cache ALL 7 chunks (never stopping at 3!)
+    for (var i = 0; i < 60; i++) {
+      if (controller.isFullPaperCached) break;
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    expect(controller.prebakedChunkCount, 3);
-    expect(controller.prebakeStatusLabel, 'Listen Ready');
+    expect(controller.prebakedChunkCount, 7);
+    expect(controller.prebakeTotalChunks, 7);
+    expect(controller.isFullPaperCached, isTrue);
+    expect(controller.prebakeStatusLabel, 'Full Paper Cached · Ready Offline');
+
+    // Verify persistent directory layout: appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json
+    final manifest = await cacheManager.loadPaperManifest(
+      pdfSha256: 'sha256_fullpaper_001',
+      voiceId: VoiceCatalog.defaultVoiceId,
+      expectedSpeed: 1.0,
+    );
+    expect(manifest, isNotNull);
+    expect(manifest!.isComplete, isTrue);
+    expect(manifest.completedChunks, 7);
+    expect(manifest.chunks[0]?.audioPath, contains('papers'));
+    expect(manifest.chunks[0]?.audioPath, contains('sha256_fullpaper_001'));
+    expect(manifest.chunks[6]?.pageIndex, 2);
 
     // Pressing Listen plays directly from cache with 0 additional TTS calls!
     final synthCallsBeforeListen = fakeBackend.synthesizedTexts.length;
     await controller.resume();
     expect(controller.isPlaying, isTrue);
     expect(fakeBackend.synthesizedTexts.length, synthCallsBeforeListen);
+
+    // Reopening the same paper in a fresh NarrationController hydrates 100%
+    // instantaneously from manifest.json with ZERO re-synthesis!
+    final reopened = NarrationController(
+      repository: repo,
+      audioCache: cacheManager,
+      voiceModelManager: voiceManager,
+      neuralBackend: fakeBackend,
+      enablePlatformAudio: false,
+    );
+    await reopened.loadPaper(paper: paper, document: doc, autoPlay: true);
+    expect(reopened.isFullPaperCached, isTrue);
+    expect(reopened.prebakeStatusLabel, 'Full Paper Cached · Ready Offline');
+    expect(fakeBackend.synthesizedTexts.length, synthCallsBeforeListen);
+    reopened.dispose();
   });
 }

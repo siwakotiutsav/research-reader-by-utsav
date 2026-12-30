@@ -6,6 +6,7 @@ import '../core/models/app_settings.dart';
 import '../core/utils/cancellation_token.dart';
 import 'android_litert_lm_service.dart';
 import 'android_mlkit_genai_service.dart';
+import 'local_gguf_llm_service.dart';
 import 'ollama_service.dart';
 
 class AiEngineDiagnostic {
@@ -315,10 +316,79 @@ class AndroidLiteRtLmSmartNarrationProvider implements SmartNarrationProvider {
   }
 }
 
+/// Cross-platform on-device `llama.cpp` GGUF provider
+/// (`Qwen2.5-1.5B-Instruct-GGUF`, Apache-2.0, ungated — zero HF token required).
+class LocalGgufSmartNarrationProvider implements SmartNarrationProvider {
+  LocalGgufSmartNarrationProvider(this.ggufService);
+
+  final LocalGgufLlmService ggufService;
+
+  @override
+  String get providerName => 'Qwen2.5-1.5B GGUF (llama.cpp)';
+
+  @override
+  Future<bool> isReady() async {
+    final status = await ggufService.getStatus();
+    return status.installed;
+  }
+
+  @override
+  Future<SmartNarrationOutput> narrateProseChunk({
+    required String sanitizedChunk,
+    CancellationToken? cancelToken,
+  }) async {
+    final rewritten = await ggufService.rewriteChunk(
+      sanitizedChunk,
+      cancelToken: cancelToken,
+    );
+    if (rewritten != null && rewritten.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: rewritten,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedChunk,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+
+  @override
+  Future<SmartNarrationOutput> summarizeFigureOrTable({
+    required bool isTable,
+    required String sanitizedCaption,
+    required String surroundingContext,
+    CancellationToken? cancelToken,
+  }) async {
+    final summary = await ggufService.summarizeFigureOrTable(
+      isTable: isTable,
+      caption: sanitizedCaption,
+      surroundingContext: surroundingContext,
+      cancelToken: cancelToken,
+    );
+    if (summary != null && summary.isNotEmpty) {
+      return SmartNarrationOutput(
+        text: summary,
+        providerUsed: providerName,
+        wasAiEnhanced: true,
+      );
+    }
+    return SmartNarrationOutput(
+      text: sanitizedCaption,
+      providerUsed: 'Deterministic Sanitizer',
+      wasAiEnhanced: false,
+    );
+  }
+}
+
 /// Platform-aware cascading SmartNarrationProvider enforcing exact priority:
-/// - Desktop: Ollama (`qwen3:8b` / `qwen3:4b`) -> Deterministic Sanitizer
+/// - Desktop: Ollama (`qwen3:8b` / `qwen3:4b`) -> Local GGUF (`Qwen2.5-1.5B`)
+///            -> Deterministic Sanitizer
 /// - Android: ML Kit GenAI (AICore / Gemini Nano) -> LiteRT-LM (`Gemma 3 1B`)
-///            -> Optional LAN Ollama -> Deterministic Sanitizer
+///            -> Local GGUF (`Qwen2.5-1.5B`, ungated) -> Optional LAN Ollama
+///            -> Deterministic Sanitizer
 class CascadingSmartNarrationProvider implements SmartNarrationProvider {
   CascadingSmartNarrationProvider({
     required this.providers,
@@ -333,6 +403,7 @@ class CascadingSmartNarrationProvider implements SmartNarrationProvider {
     required OllamaAiService ollamaService,
     required AndroidMlKitGenAiService mlKitService,
     AndroidLiteRtLmService? liteRtService,
+    LocalGgufLlmService? ggufService,
     bool? isAndroidOverride,
   }) {
     if (!settings.enableAiSmartReading) {
@@ -349,6 +420,9 @@ class CascadingSmartNarrationProvider implements SmartNarrationProvider {
           liteRtService ?? AndroidLiteRtLmService(),
         ),
       );
+      if (ggufService != null) {
+        chain.add(LocalGgufSmartNarrationProvider(ggufService));
+      }
       if (settings.androidLanOllamaUrl.trim().isNotEmpty) {
         chain.add(
           OllamaSmartNarrationProvider(
@@ -366,6 +440,9 @@ class CascadingSmartNarrationProvider implements SmartNarrationProvider {
           model: settings.ollamaModel,
         ),
       );
+      if (ggufService != null) {
+        chain.add(LocalGgufSmartNarrationProvider(ggufService));
+      }
     }
 
     return CascadingSmartNarrationProvider(providers: chain);

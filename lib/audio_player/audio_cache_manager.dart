@@ -1,28 +1,361 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/models/parsed_document.dart';
 import '../core/utils/hash_utils.dart';
 import '../storage/repositories/research_repository.dart';
 
-/// Local WAV audio cache that avoids regenerating unchanged paragraph narration.
+/// Persisted metadata for a single baked chunk inside
+/// `appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json`.
+class PaperCachedChunkEntry {
+  const PaperCachedChunkEntry({
+    required this.chunkId,
+    required this.blockId,
+    required this.blockIndex,
+    required this.phrasedText,
+    required this.displayText,
+    required this.pageIndex,
+    required this.bboxes,
+    required this.audioPath,
+    this.sectionTitle,
+    this.durationMs = 0,
+    this.isAiSummarized = false,
+    this.isFigureOrTable = false,
+  });
+
+  final int chunkId;
+  final String blockId;
+  final int blockIndex;
+  final String? sectionTitle;
+  final String phrasedText;
+  final String displayText;
+  final int pageIndex; // 1-indexed page number
+  final List<PageHighlightRect> bboxes;
+  final String audioPath;
+  final int durationMs;
+  final bool isAiSummarized;
+  final bool isFigureOrTable;
+
+  Map<String, dynamic> toJson() => {
+    'chunk_id': chunkId,
+    'block_id': blockId,
+    'block_index': blockIndex,
+    if (sectionTitle != null) 'section_title': sectionTitle,
+    'phrased_text': phrasedText,
+    'display_text': displayText,
+    'page_index': pageIndex,
+    'bboxes': bboxes
+        .map(
+          (r) => {
+            'page_index': r.pageNumber,
+            'x0': r.bounds.left,
+            'y0': r.bounds.top,
+            'x1': r.bounds.right,
+            'y1': r.bounds.bottom,
+          },
+        )
+        .toList(),
+    'audio_path': audioPath,
+    'duration_ms': durationMs,
+    'is_ai_summarized': isAiSummarized,
+    'is_figure_or_table': isFigureOrTable,
+  };
+
+  factory PaperCachedChunkEntry.fromJson(Map<String, dynamic> json) {
+    final rawBoxes = (json['bboxes'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (b) => PageHighlightRect(
+            pageNumber:
+                (b['page_index'] as num? ?? json['page_index'] as num? ?? 1)
+                    .toInt(),
+            bounds: NormalizedRect(
+              left: (b['x0'] as num? ?? 0).toDouble(),
+              top: (b['y0'] as num? ?? 0).toDouble(),
+              right: (b['x1'] as num? ?? 1).toDouble(),
+              bottom: (b['y1'] as num? ?? 0).toDouble(),
+            ),
+          ),
+        )
+        .toList();
+    return PaperCachedChunkEntry(
+      chunkId: (json['chunk_id'] as num? ?? 0).toInt(),
+      blockId: json['block_id'] as String? ?? '',
+      blockIndex: (json['block_index'] as num? ?? 0).toInt(),
+      sectionTitle: json['section_title'] as String?,
+      phrasedText: json['phrased_text'] as String? ?? '',
+      displayText: json['display_text'] as String? ?? '',
+      pageIndex: (json['page_index'] as num? ?? 1).toInt(),
+      bboxes: rawBoxes,
+      audioPath: json['audio_path'] as String? ?? '',
+      durationMs: (json['duration_ms'] as num? ?? 0).toInt(),
+      isAiSummarized: json['is_ai_summarized'] as bool? ?? false,
+      isFigureOrTable: json['is_figure_or_table'] as bool? ?? false,
+    );
+  }
+}
+
+/// Full-paper persistent bake manifest stored at:
+/// `appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json`
+class PaperAudioManifest {
+  const PaperAudioManifest({
+    required this.pdfSha256,
+    required this.voiceId,
+    required this.speed,
+    required this.totalChunks,
+    required this.chunks,
+    required this.updatedAt,
+  });
+
+  final String pdfSha256;
+  final String voiceId;
+  final double speed;
+  final int totalChunks;
+  final Map<int, PaperCachedChunkEntry> chunks;
+  final DateTime updatedAt;
+
+  int get completedChunks => chunks.length;
+  bool get isComplete => totalChunks > 0 && chunks.length >= totalChunks;
+
+  Map<String, dynamic> toJson() => {
+    'pdf_sha256': pdfSha256,
+    'voice_id': voiceId,
+    'speed': double.parse(speed.toStringAsFixed(2)),
+    'total_chunks': totalChunks,
+    'completed_chunks': chunks.length,
+    'updated_at': updatedAt.toIso8601String(),
+    'chunks':
+        (chunks.values.toList()..sort((a, b) => a.chunkId.compareTo(b.chunkId)))
+            .map((c) => c.toJson())
+            .toList(),
+  };
+
+  factory PaperAudioManifest.fromJson(Map<String, dynamic> json) {
+    final map = <int, PaperCachedChunkEntry>{};
+    for (final raw in (json['chunks'] as List<dynamic>? ?? const [])) {
+      if (raw is Map<String, dynamic>) {
+        final entry = PaperCachedChunkEntry.fromJson(raw);
+        map[entry.chunkId] = entry;
+      }
+    }
+    return PaperAudioManifest(
+      pdfSha256: json['pdf_sha256'] as String? ?? '',
+      voiceId: json['voice_id'] as String? ?? '',
+      speed: (json['speed'] as num? ?? 1.0).toDouble(),
+      totalChunks: (json['total_chunks'] as num? ?? map.length).toInt(),
+      chunks: map,
+      updatedAt:
+          DateTime.tryParse(json['updated_at'] as String? ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+/// Persistent local WAV audio cache supporting both flat keyed lookups and
+/// full-paper baked bundles at `appCacheDir/papers/<pdf_sha256>/<voice_id>/`
+/// with `manifest.json` + `chunk_XXXX.wav` files.
 class AudioCacheManager {
   AudioCacheManager(this.repository, {this.customCacheDir});
 
   final ResearchRepository repository;
   final String? customCacheDir;
 
-  Future<Directory> _cacheDir() async {
+  Future<Directory> _rootCacheDir() async {
     final dirPath =
         customCacheDir ??
-        p.join((await getApplicationSupportDirectory()).path, 'audio_cache');
+        p.join((await getApplicationCacheDirectory()).path, 'audio_cache');
     final dir = Directory(dirPath);
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
     return dir;
+  }
+
+  String _safeSegment(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    return cleaned.isEmpty ? 'default' : cleaned;
+  }
+
+  /// Resolves `appCacheDir/papers/<pdf_sha256>/<voice_id>/`.
+  Future<Directory> paperVoiceCacheDir({
+    required String pdfSha256,
+    required String voiceId,
+    bool create = true,
+  }) async {
+    final root = await _rootCacheDir();
+    final dir = Directory(
+      p.join(
+        root.path,
+        'papers',
+        _safeSegment(pdfSha256),
+        _safeSegment(voiceId),
+      ),
+    );
+    if (create && !await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  String _chunkFileName(int chunkId) =>
+      'chunk_${chunkId.toString().padLeft(4, '0')}.wav';
+
+  /// Loads `appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` and
+  /// filters out any chunk whose `.wav` file is missing or corrupt.
+  Future<PaperAudioManifest?> loadPaperManifest({
+    required String pdfSha256,
+    required String voiceId,
+    double? expectedSpeed,
+  }) async {
+    if (pdfSha256.trim().isEmpty) return null;
+    final dir = await paperVoiceCacheDir(
+      pdfSha256: pdfSha256,
+      voiceId: voiceId,
+      create: false,
+    );
+    final manifestFile = File(p.join(dir.path, 'manifest.json'));
+    if (!await manifestFile.exists()) return null;
+    try {
+      final raw = await manifestFile.readAsString();
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final parsed = PaperAudioManifest.fromJson(decoded);
+      if (expectedSpeed != null &&
+          (parsed.speed - expectedSpeed).abs() > 0.015) {
+        return null;
+      }
+      final validChunks = <int, PaperCachedChunkEntry>{};
+      for (final entry in parsed.chunks.entries) {
+        final f = File(entry.value.audioPath);
+        if (await f.exists() && await f.length() > 44) {
+          validChunks[entry.key] = entry.value;
+        }
+      }
+      return PaperAudioManifest(
+        pdfSha256: parsed.pdfSha256,
+        voiceId: parsed.voiceId,
+        speed: parsed.speed,
+        totalChunks: parsed.totalChunks,
+        chunks: validChunks,
+        updatedAt: parsed.updatedAt,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Checks whether `chunk_XXXX.wav` already exists inside
+  /// `appCacheDir/papers/<pdf_sha256>/<voice_id>/`.
+  Future<File?> getPaperChunkWav({
+    required String pdfSha256,
+    required String voiceId,
+    required int chunkId,
+    double? expectedSpeed,
+  }) async {
+    if (pdfSha256.trim().isEmpty) return null;
+    final manifest = await loadPaperManifest(
+      pdfSha256: pdfSha256,
+      voiceId: voiceId,
+      expectedSpeed: expectedSpeed,
+    );
+    final entry = manifest?.chunks[chunkId];
+    if (entry != null) {
+      final f = File(entry.audioPath);
+      if (await f.exists() && await f.length() > 44) {
+        return f;
+      }
+    }
+    return null;
+  }
+
+  /// Saves `chunk_XXXX.wav` inside `appCacheDir/papers/<pdf_sha256>/<voice_id>/`
+  /// and atomically updates `manifest.json` with `(chunk_id, phrased_text,
+  /// page_index, bboxes, audio_path)`.
+  Future<File> savePaperChunk({
+    required String pdfSha256,
+    required String paperId,
+    required String voiceId,
+    required double speed,
+    required int totalChunks,
+    required int chunkId,
+    required String blockId,
+    required int blockIndex,
+    required String? sectionTitle,
+    required String phrasedText,
+    required String displayText,
+    required int pageIndex,
+    required List<PageHighlightRect> bboxes,
+    required Uint8List wavBytes,
+    required String cacheKey,
+    int durationMs = 0,
+    bool isAiSummarized = false,
+    bool isFigureOrTable = false,
+  }) async {
+    final dir = await paperVoiceCacheDir(
+      pdfSha256: pdfSha256,
+      voiceId: voiceId,
+      create: true,
+    );
+    final wavFile = File(p.join(dir.path, _chunkFileName(chunkId)));
+    await wavFile.writeAsBytes(wavBytes, flush: true);
+
+    final existing = await loadPaperManifest(
+      pdfSha256: pdfSha256,
+      voiceId: voiceId,
+      expectedSpeed: speed,
+    );
+    final merged = Map<int, PaperCachedChunkEntry>.from(
+      existing?.chunks ?? const {},
+    );
+    merged[chunkId] = PaperCachedChunkEntry(
+      chunkId: chunkId,
+      blockId: blockId,
+      blockIndex: blockIndex,
+      sectionTitle: sectionTitle,
+      phrasedText: phrasedText,
+      displayText: displayText,
+      pageIndex: pageIndex,
+      bboxes: bboxes,
+      audioPath: wavFile.path,
+      durationMs: durationMs,
+      isAiSummarized: isAiSummarized,
+      isFigureOrTable: isFigureOrTable,
+    );
+
+    final updatedManifest = PaperAudioManifest(
+      pdfSha256: pdfSha256,
+      voiceId: voiceId,
+      speed: speed,
+      totalChunks: totalChunks,
+      chunks: merged,
+      updatedAt: DateTime.now(),
+    );
+
+    final manifestFile = File(p.join(dir.path, 'manifest.json'));
+    final tmpFile = File('${manifestFile.path}.tmp');
+    await tmpFile.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(updatedManifest.toJson()),
+      flush: true,
+    );
+    if (await manifestFile.exists()) {
+      await manifestFile.delete();
+    }
+    await tmpFile.rename(manifestFile.path);
+
+    await repository.saveCachedAudioEntry(
+      cacheKey: cacheKey,
+      paperId: paperId,
+      blockId: blockId,
+      voiceId: voiceId,
+      speed: speed,
+      filePath: wavFile.path,
+      durationMs: durationMs,
+    );
+
+    return wavFile;
   }
 
   String computeKey({
@@ -45,7 +378,7 @@ class AudioCacheManager {
         return f;
       }
     }
-    final dir = await _cacheDir();
+    final dir = await _rootCacheDir();
     final direct = File(p.join(dir.path, '$cacheKey.wav'));
     if (await direct.exists() && await direct.length() > 44) {
       return direct;
@@ -62,7 +395,7 @@ class AudioCacheManager {
     required Uint8List wavBytes,
     int durationMs = 0,
   }) async {
-    final dir = await _cacheDir();
+    final dir = await _rootCacheDir();
     final file = File(p.join(dir.path, '$cacheKey.wav'));
     await file.writeAsBytes(wavBytes, flush: true);
     await repository.saveCachedAudioEntry(
@@ -78,10 +411,10 @@ class AudioCacheManager {
   }
 
   Future<int> getTotalCacheSizeBytes() async {
-    final dir = await _cacheDir();
+    final dir = await _rootCacheDir();
     if (!await dir.exists()) return 0;
     var total = 0;
-    await for (final entity in dir.list()) {
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
       if (entity is File) {
         total += await entity.length();
       }
@@ -90,12 +423,12 @@ class AudioCacheManager {
   }
 
   Future<void> clearAll() async {
-    final dir = await _cacheDir();
+    final dir = await _rootCacheDir();
     if (await dir.exists()) {
-      await for (final entity in dir.list()) {
-        if (entity is File) {
-          await entity.delete();
-        }
+      await for (final entity in dir.list(followLinks: false)) {
+        try {
+          await entity.delete(recursive: true);
+        } catch (_) {}
       }
     }
     await repository.clearAudioCacheEntries();
