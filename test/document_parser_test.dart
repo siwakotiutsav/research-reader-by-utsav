@@ -385,5 +385,232 @@ void main() {
       expect(watermark.isNotEmpty, isTrue);
       expect(watermark.first.includeInDefaultNarration, isFalse);
     });
+
+    test('Page-1 Tall-Box Gate keeps 2x2 author/affiliation grid row-major (First Author never scrambled) while 2-Pass XY-Cut handles spanning tables & footnotes', () {
+      final page1 = ExtractedPageLayout(
+        pageNumber: 1,
+        pageWidth: 612,
+        pageHeight: 792,
+        spans: const [
+          // Full-width Title
+          ExtractedTextSpan(
+            text: 'Foundation Models for Multi-Modal Sleep Physiology',
+            left: 72,
+            top: 52,
+            right: 540,
+            bottom: 72,
+            fontSize: 18,
+          ),
+          // 2x2 Author/Affiliation Grid (would scramble if vertically split!)
+          // Row 1: Top-Left = First Author (Utsav Siwakoti), Top-Right = Jane Doe
+          ExtractedTextSpan(
+            text: 'Utsav Siwakoti1*',
+            left: 90,
+            top: 86,
+            right: 250,
+            bottom: 98,
+            fontSize: 11,
+          ),
+          ExtractedTextSpan(
+            text: 'Jane Doe2',
+            left: 350,
+            top: 86,
+            right: 490,
+            bottom: 98,
+            fontSize: 11,
+          ),
+          ExtractedTextSpan(
+            text: 'University of Kansas',
+            left: 90,
+            top: 102,
+            right: 250,
+            bottom: 112,
+            fontSize: 9,
+          ),
+          ExtractedTextSpan(
+            text: 'MIT CSAIL',
+            left: 350,
+            top: 102,
+            right: 490,
+            bottom: 112,
+            fontSize: 9,
+          ),
+          // Row 2: Bottom-Left = Alex Chen, Bottom-Right = Maria Garcia
+          ExtractedTextSpan(
+            text: 'Alex Chen1',
+            left: 90,
+            top: 118,
+            right: 250,
+            bottom: 130,
+            fontSize: 11,
+          ),
+          ExtractedTextSpan(
+            text: 'Maria Garcia2',
+            left: 350,
+            top: 118,
+            right: 490,
+            bottom: 130,
+            fontSize: 11,
+          ),
+          // Two-column body ABOVE a spanning table
+          ExtractedTextSpan(
+            text: 'Abstract',
+            left: 54,
+            top: 160,
+            right: 160,
+            bottom: 173,
+            fontSize: 12,
+          ),
+          ExtractedTextSpan(
+            text: 'Upper left column abstract sentence one.',
+            left: 54,
+            top: 180,
+            right: 288,
+            bottom: 192,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: 'Upper left column abstract sentence two.',
+            left: 54,
+            top: 198,
+            right: 288,
+            bottom: 210,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: 'Upper left column abstract sentence three.',
+            left: 54,
+            top: 216,
+            right: 288,
+            bottom: 228,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: '1. Introduction',
+            left: 320,
+            top: 160,
+            right: 470,
+            bottom: 173,
+            fontSize: 12,
+          ),
+          ExtractedTextSpan(
+            text: 'Upper right column intro sentence one.',
+            left: 320,
+            top: 180,
+            right: 556,
+            bottom: 192,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: 'Upper right column intro sentence two.',
+            left: 320,
+            top: 198,
+            right: 556,
+            bottom: 210,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: 'Upper right column intro sentence three.',
+            left: 320,
+            top: 216,
+            right: 556,
+            bottom: 228,
+            fontSize: 10,
+          ),
+          // Spanning Table Banner across both columns (horizontal XY-cut!)
+          ExtractedTextSpan(
+            text: 'Table 1: Cross-cohort sleep staging F1 benchmark across five datasets.',
+            left: 60,
+            top: 320,
+            right: 550,
+            bottom: 332,
+            fontSize: 10,
+          ),
+          // Two-column body BELOW spanning table
+          ExtractedTextSpan(
+            text: 'Lower left column methods sentence one.',
+            left: 54,
+            top: 420,
+            right: 288,
+            bottom: 432,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: 'Lower left column methods sentence two.',
+            left: 54,
+            top: 438,
+            right: 288,
+            bottom: 450,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: 'Lower right column results sentence one.',
+            left: 320,
+            top: 420,
+            right: 556,
+            bottom: 432,
+            fontSize: 10,
+          ),
+          ExtractedTextSpan(
+            text: 'Lower right column results sentence two.',
+            left: 320,
+            top: 438,
+            right: 556,
+            bottom: 450,
+            fontSize: 10,
+          ),
+          // Bottom footnote (isolated from column 1 -> column 2 flow)
+          ExtractedTextSpan(
+            text: '1 Corresponding author email archived at university portal.',
+            left: 54,
+            top: 710,
+            right: 360,
+            bottom: 720,
+            fontSize: 8.0,
+          ),
+        ],
+      );
+
+      final doc = parser.parse(
+        paperId: 'p_xycut',
+        layout: ExtractedDocumentLayout(pages: [page1]),
+      );
+
+      expect(doc.isTwoColumn, isTrue);
+      // Tall-Box Gate kept 2x2 author grid strictly row-major:
+      // Utsav Siwakoti (Row 1 Col 1) -> Jane Doe (Row 1 Col 2) -> Alex Chen (Row 2 Col 1) -> Maria Garcia (Row 2 Col 2)
+      expect(doc.detectedAuthors.first, 'Utsav Siwakoti');
+      expect(doc.detectedAuthors, [
+        'Utsav Siwakoti',
+        'Jane Doe',
+        'Alex Chen',
+        'Maria Garcia',
+      ]);
+
+      final texts = doc.blocks.map((b) => b.cleanText).toList();
+      final upperLeftIdx = texts.indexWhere(
+        (t) => t.contains('Upper left column'),
+      );
+      final upperRightIdx = texts.indexWhere(
+        (t) => t.contains('Upper right column'),
+      );
+      final spanningTableIdx = texts.indexWhere(
+        (t) => t.contains('Table 1: Cross-cohort'),
+      );
+      final lowerLeftIdx = texts.indexWhere(
+        (t) => t.contains('Lower left column'),
+      );
+      final lowerRightIdx = texts.indexWhere(
+        (t) => t.contains('Lower right column'),
+      );
+
+      // Exact 2-Pass XY-Cut reading order:
+      // Upper Left -> Upper Right -> Spanning Table -> Lower Left -> Lower Right
+      expect(upperLeftIdx, greaterThan(-1));
+      expect(upperRightIdx, greaterThan(upperLeftIdx));
+      expect(spanningTableIdx, greaterThan(upperRightIdx));
+      expect(lowerLeftIdx, greaterThan(spanningTableIdx));
+      expect(lowerRightIdx, greaterThan(lowerLeftIdx));
+    });
   });
 }

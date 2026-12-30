@@ -163,21 +163,17 @@ class ScientificDocumentParser {
 
     for (final page in layout.pages) {
       final rawLines = _buildLinesForPage(page);
-      final gutterX = _detectColumnGutterX(rawLines, page.pageWidth);
-      if (gutterX != null) {
+      final ordered = _orderPageLinesTwoPassXyCut(
+        rawLines,
+        pageNumber: page.pageNumber,
+        pageWidth: page.pageWidth,
+        pageHeight: page.pageHeight,
+      );
+      if (ordered.isTwoColumn) {
         twoColumnPages++;
-        final ordered = _orderTwoColumnLines(
-          rawLines,
-          page.pageWidth,
-          gutterX: gutterX,
-        );
-        linesByPage[page.pageNumber] = ordered;
-        allLines.addAll(ordered);
-      } else {
-        final ordered = _orderSingleColumnLines(rawLines);
-        linesByPage[page.pageNumber] = ordered;
-        allLines.addAll(ordered);
       }
+      linesByPage[page.pageNumber] = ordered.lines;
+      allLines.addAll(ordered.lines);
     }
 
     final isDocumentTwoColumn =
@@ -940,23 +936,181 @@ class ScientificDocumentParser {
     return lines;
   }
 
-  /// Dynamically detects the vertical column gutter X position via 1D X-projection
-  /// across the middle [35%..65%] band of the page. Returns `null` if single-column.
-  double? _detectColumnGutterX(List<_TextLine> lines, double pageWidth) {
-    if (lines.length < 6 || pageWidth <= 0) return null;
+  /// 2-Pass XY-Cut + Tall-Box Gate multi-column layout ordering:
+  /// - **Page 1 Front-Matter Tall-Box Gate:** Keeps Title & author/affiliation
+  ///   grids above Abstract / first body section strictly in row-major order so
+  ///   the **first author** is never scrambled behind later columns/rows.
+  /// - **Pass 1 (Tall-Box Vertical Gutter Gate):** Only splits into vertical
+  ///   columns when left & right blocks actually span substantial overlapping
+  ///   vertical height (ignoring short title-page grids and figure captions).
+  /// - **Pass 2 (Horizontal XY-Cut Bands + Footnote Isolation):** Splits around
+  ///   full-width spanning banners (Title, Abstract, spanning Figures/Tables),
+  ///   reads each true column completely top-to-bottom before advancing, and
+  ///   keeps bottom footnotes isolated from body column continuity.
+  ({List<_TextLine> lines, bool isTwoColumn}) _orderPageLinesTwoPassXyCut(
+    List<_TextLine> rawLines, {
+    required int pageNumber,
+    required double pageWidth,
+    required double pageHeight,
+  }) {
+    if (rawLines.isEmpty) return (lines: const [], isTwoColumn: false);
+
+    // On Page 1, detect where body columns start (Abstract / Section 1) so
+    // Title + multi-column author/affiliation grids stay strictly row-major!
+    final frontMatterCutoffY = pageNumber == 1
+        ? _detectPageOneFrontMatterCutoffY(rawLines, pageHeight)
+        : 0.0;
+
+    final frontMatterLines = <_TextLine>[];
+    final bodyCandidateLines = <_TextLine>[];
+    for (final l in rawLines) {
+      if (frontMatterCutoffY > 0 && l.bottom <= frontMatterCutoffY + 2.0) {
+        frontMatterLines.add(l);
+      } else {
+        bodyCandidateLines.add(l);
+      }
+    }
+
+    final orderedFront = _orderRowMajorLines(frontMatterLines);
+
+    // Pass 1: Detect genuine vertical gutter passing the Tall-Box Gate
+    final gutterX = _detectColumnGutterWithTallBoxGate(
+      bodyCandidateLines,
+      pageWidth: pageWidth,
+      pageHeight: pageHeight,
+      isPageOne: pageNumber == 1,
+    );
+
+    if (gutterX == null) {
+      return (
+        lines: [...orderedFront, ..._orderRowMajorLines(bodyCandidateLines)],
+        isTwoColumn: false,
+      );
+    }
+
+    // Pass 2: Horizontal XY-Cut around full-width spanning elements + footnote isolation
+    final orderedBody = _orderTwoColumnLinesXyCut(
+      bodyCandidateLines,
+      pageWidth: pageWidth,
+      pageHeight: pageHeight,
+      gutterX: gutterX,
+    );
+    return (lines: [...orderedFront, ...orderedBody], isTwoColumn: true);
+  }
+
+  /// Locates the Y boundary on Page 1 separating Title + Author/Affiliation
+  /// grids from the Abstract / Body columns so short author grids are NEVER
+  /// split vertically.
+  double _detectPageOneFrontMatterCutoffY(
+    List<_TextLine> lines,
+    double pageHeight,
+  ) {
+    if (lines.isEmpty || pageHeight <= 0) return 0.0;
+    final byY = _orderRowMajorLines(lines);
+
+    // Estimate page-1 maximum title font size in top half
+    var maxFont = 10.0;
+    for (final l in byY) {
+      if (l.topRatio <= 0.45 && l.fontSize > maxFont) {
+        maxFont = l.fontSize;
+      }
+    }
+
+    // Find the bottom of the title block first
+    var titleBottomY = 0.0;
+    for (final l in byY) {
+      if (l.topRatio <= 0.42 &&
+          l.fontSize >= maxFont * 0.85 &&
+          !_copyrightPublisherRegex.hasMatch(l.text)) {
+        if (l.bottom > titleBottomY) titleBottomY = l.bottom;
+      } else if (titleBottomY > 0 && l.top > titleBottomY + l.fontSize * 0.8) {
+        break;
+      }
+    }
+
+    // First Abstract or Section 1 heading below the title cleanly marks body start
+    for (final l in byY) {
+      if (l.top < titleBottomY - 2.0) continue;
+      final t = l.text.trim();
+      if (_abstractHeadingRegex.hasMatch(t) ||
+          _inlineAbstractRegex.hasMatch(t) ||
+          _numberedHeadingRegex.hasMatch(t) ||
+          _knownSectionNameRegex.hasMatch(t)) {
+        return math.max(0.0, l.top - 2.0);
+      }
+    }
+
+    // Fallback: protect the top title + author grid band (up to first dense prose line)
+    for (final l in byY) {
+      if (l.top < titleBottomY) continue;
+      if (l.text.trim().length > 65 &&
+          !_affiliationHintRegex.hasMatch(l.text) &&
+          !_copyrightPublisherRegex.hasMatch(l.text)) {
+        return math.max(0.0, l.top - 2.0);
+      }
+    }
+    return titleBottomY;
+  }
+
+  /// Sorts lines strictly row-major (grouping same-row boxes within vertical
+  /// tolerance, then sorting each row left-to-right). Preserves 2x2 / 3x2
+  /// author grids on title pages without scrambling the first author.
+  List<_TextLine> _orderRowMajorLines(List<_TextLine> lines) {
+    if (lines.length <= 1) return List<_TextLine>.from(lines);
+    final byTop = List<_TextLine>.from(lines)
+      ..sort((a, b) => a.top.compareTo(b.top));
+
+    final rows = <List<_TextLine>>[];
+    for (final line in byTop) {
+      if (rows.isEmpty) {
+        rows.add([line]);
+        continue;
+      }
+      final currentRow = rows.last;
+      final rowRef = currentRow.first;
+      final rowTol = math.max(
+        math.min(rowRef.fontSize, line.fontSize) * 0.65,
+        5.5,
+      );
+      final rowCenterY = (rowRef.top + rowRef.bottom) / 2.0;
+      final lineCenterY = (line.top + line.bottom) / 2.0;
+      if ((lineCenterY - rowCenterY).abs() <= rowTol) {
+        currentRow.add(line);
+      } else {
+        rows.add([line]);
+      }
+    }
+
+    final result = <_TextLine>[];
+    for (final row in rows) {
+      row.sort((a, b) => a.left.compareTo(b.left));
+      result.addAll(row);
+    }
+    return result;
+  }
+
+  /// Pass 1: Dynamically detects the vertical column gutter X position via 1D
+  /// X-projection PLUS a strict **Tall-Box Gate** verifying that both left and
+  /// right column runs span substantial overlapping vertical height.
+  double? _detectColumnGutterWithTallBoxGate(
+    List<_TextLine> lines, {
+    required double pageWidth,
+    required double pageHeight,
+    required bool isPageOne,
+  }) {
+    if (lines.length < 6 || pageWidth <= 0 || pageHeight <= 0) return null;
 
     final bodyLines = lines
         .where(
           (l) =>
-              l.topRatio >= 0.08 &&
+              l.topRatio >= 0.07 &&
               l.bottomRatio <= 0.92 &&
-              l.text.length >= 8 &&
-              l.widthRatio < 0.56,
+              l.text.length >= 6 &&
+              l.widthRatio < 0.54,
         )
         .toList();
     if (bodyLines.length < 6) return null;
 
-    // 100-bin X-occupancy histogram
     const bins = 100;
     final occupancy = List<int>.filled(bins, 0);
     for (final l in bodyLines) {
@@ -967,7 +1121,6 @@ class ScientificDocumentParser {
       }
     }
 
-    // Find lowest-occupancy contiguous valley inside [35..65]
     var bestGutterBin = 50;
     var minOcc = 1 << 30;
     for (var b = 36; b <= 64; b++) {
@@ -977,7 +1130,6 @@ class ScientificDocumentParser {
       }
     }
 
-    // Center the gutter across consecutive bins sharing minOcc
     var leftBin = bestGutterBin;
     var rightBin = bestGutterBin;
     while (leftBin > 35 && occupancy[leftBin - 1] <= minOcc) {
@@ -987,64 +1139,100 @@ class ScientificDocumentParser {
       rightBin++;
     }
     final gutterX = (((leftBin + rightBin) / 2.0) / bins) * pageWidth;
-    final tol = pageWidth * 0.025;
+    final tol = pageWidth * 0.022;
 
     var leftOnly = 0;
     var rightOnly = 0;
     var crossing = 0;
+    var leftMinY = double.infinity;
+    var leftMaxY = 0.0;
+    var rightMinY = double.infinity;
+    var rightMaxY = 0.0;
+
     for (final l in lines) {
-      if (l.topRatio < 0.08 || l.bottomRatio > 0.92 || l.text.length < 8) {
+      if (l.topRatio < 0.07 || l.bottomRatio > 0.92 || l.text.length < 6) {
         continue;
       }
       if (l.right <= gutterX + tol && l.widthRatio < 0.54) {
         leftOnly++;
+        if (l.top < leftMinY) leftMinY = l.top;
+        if (l.bottom > leftMaxY) leftMaxY = l.bottom;
       } else if (l.left >= gutterX - tol && l.widthRatio < 0.54) {
         rightOnly++;
+        if (l.top < rightMinY) rightMinY = l.top;
+        if (l.bottom > rightMaxY) rightMaxY = l.bottom;
       } else if (l.left < gutterX - tol && l.right > gutterX + tol) {
         crossing++;
       }
     }
 
-    if (leftOnly >= 3 &&
-        rightOnly >= 3 &&
-        (leftOnly + rightOnly) > crossing * 1.25) {
-      return gutterX;
+    if (leftOnly < 3 || rightOnly < 3) return null;
+    if ((leftOnly + rightOnly) <= crossing * 1.2) return null;
+
+    // Tall-Box Gate: verify vertical span & vertical overlap so short grids
+    // (like 2-column author lists or small side-by-side captions) never fool us
+    final leftSpanRatio = ((leftMaxY - leftMinY) / pageHeight).clamp(0.0, 1.0);
+    final rightSpanRatio = ((rightMaxY - rightMinY) / pageHeight).clamp(
+      0.0,
+      1.0,
+    );
+    final overlapTop = math.max(leftMinY, rightMinY);
+    final overlapBottom = math.min(leftMaxY, rightMaxY);
+    final overlapRatio = ((overlapBottom - overlapTop) / pageHeight).clamp(
+      0.0,
+      1.0,
+    );
+
+    final minSpanRequired = isPageOne ? 0.085 : 0.10;
+    if (math.max(leftSpanRatio, rightSpanRatio) < minSpanRequired) {
+      return null;
     }
-    return null;
+    if (overlapRatio < 0.04 && math.min(leftOnly, rightOnly) < 4) {
+      return null;
+    }
+
+    return gutterX;
   }
 
-  List<_TextLine> _orderSingleColumnLines(List<_TextLine> lines) {
-    final sorted = List<_TextLine>.from(lines)
-      ..sort((a, b) {
-        final dy = a.top - b.top;
-        if (dy.abs() > 2.5) return dy.compareTo(0);
-        return a.left.compareTo(b.left);
-      });
-    return sorted;
-  }
-
-  List<_TextLine> _orderTwoColumnLines(
-    List<_TextLine> lines,
-    double pageWidth, {
+  /// Pass 2: Horizontal XY-Cut splitting around full-width spanning elements
+  /// (Title, spanning Abstract, spanning Figures/Tables) + bottom footnote
+  /// isolation so each true column reads cleanly top-to-bottom.
+  List<_TextLine> _orderTwoColumnLinesXyCut(
+    List<_TextLine> lines, {
+    required double pageWidth,
+    required double pageHeight,
     required double gutterX,
   }) {
     final gutterAllowance = pageWidth * 0.025;
+    final byY = _orderRowMajorLines(lines);
 
-    final byY = List<_TextLine>.from(lines)
-      ..sort((a, b) => a.top.compareTo(b.top));
+    // Estimate median body font size on this page for footnote detection
+    final sizes = lines.map((l) => l.fontSize).toList()..sort();
+    final medianFont = sizes.isNotEmpty ? sizes[sizes.length ~/ 2] : 10.0;
 
-    bool isFullWidth(_TextLine l) {
+    bool isBottomFootnote(_TextLine l) {
+      if (l.topRatio < 0.86 || l.bottomRatio > 0.965) return false;
+      final t = l.text.trim();
+      final smallerFont = l.fontSize <= medianFont * 0.88;
+      final startsWithMarker = RegExp(r'^(?:\d{1,2}\s+[A-Z]|[*†‡§]\s*[A-Za-z])')
+          .hasMatch(t);
+      return smallerFont && startsWithMarker;
+    }
+
+    bool isFullWidthSpanning(_TextLine l) {
       final spansGutter =
-          l.left < gutterX - pageWidth * 0.05 &&
-          l.right > gutterX + pageWidth * 0.05;
+          l.left < gutterX - pageWidth * 0.04 &&
+          l.right > gutterX + pageWidth * 0.04;
       return spansGutter && l.widthRatio >= 0.48;
     }
 
     final result = <_TextLine>[];
+    final footnotes = <_TextLine>[];
     final zoneLeft = <_TextLine>[];
     final zoneRight = <_TextLine>[];
 
     void flushZone() {
+      if (zoneLeft.isEmpty && zoneRight.isEmpty) return;
       zoneLeft.sort((a, b) => a.top.compareTo(b.top));
       zoneRight.sort((a, b) => a.top.compareTo(b.top));
       result.addAll(
@@ -1084,7 +1272,11 @@ class ScientificDocumentParser {
     }
 
     for (final line in byY) {
-      if (isFullWidth(line)) {
+      if (isBottomFootnote(line)) {
+        footnotes.add(line);
+        continue;
+      }
+      if (isFullWidthSpanning(line)) {
         flushZone();
         result.add(line);
       } else if (line.right <= gutterX + gutterAllowance ||
@@ -1095,6 +1287,9 @@ class ScientificDocumentParser {
       }
     }
     flushZone();
+    if (footnotes.isNotEmpty) {
+      result.addAll(_orderRowMajorLines(footnotes));
+    }
     return result;
   }
 

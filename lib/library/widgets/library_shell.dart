@@ -240,6 +240,8 @@ class _LibraryShellState extends State<LibraryShell> {
                   const BrandLogo(iconSize: 24),
                 ],
                 const Spacer(),
+                const _EngineStatusPill(),
+                const SizedBox(width: 8),
                 const PaletteSwitcherButton(),
                 const SizedBox(width: 8),
                 TextButton.icon(
@@ -329,6 +331,11 @@ class _LibraryShellState extends State<LibraryShell> {
         actions: [
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
+            child: _EngineStatusPill(compact: true),
+          ),
+          const SizedBox(width: 6),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
             child: PaletteSwitcherButton(),
           ),
           const SizedBox(width: 4),
@@ -404,6 +411,11 @@ class _LibraryShellState extends State<LibraryShell> {
               ),
               actions: const [
                 Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: _EngineStatusPill(compact: true),
+                ),
+                SizedBox(width: 6),
+                Padding(
                   padding: EdgeInsets.only(right: 10),
                   child: PaletteSwitcherButton(compact: true),
                 ),
@@ -442,6 +454,63 @@ class _LibraryShellState extends State<LibraryShell> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _EngineStatusPill extends StatelessWidget {
+  const _EngineStatusPill({this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Selector<NarrationController, (EngineWarmupState, String)>(
+      selector: (_, n) => (n.engineWarmupState, n.engineWarmupLabel),
+      builder: (context, data, _) {
+        final (state, label) = data;
+        final isReady = state == EngineWarmupState.ready;
+        final accent = isReady
+            ? theme.colorScheme.secondary
+            : theme.colorScheme.primary;
+        return Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 8 : 10,
+            vertical: 4,
+          ),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: accent.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isReady)
+                Icon(Icons.bolt_rounded, size: 13, color: accent)
+              else
+                SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: accent,
+                  ),
+                ),
+              const SizedBox(width: 5),
+              Text(
+                compact ? (isReady ? 'Engine Ready' : 'Warming...') : label,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: accent,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

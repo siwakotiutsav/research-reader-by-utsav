@@ -22,11 +22,17 @@ import 'package:research_reader/storage/repositories/research_repository.dart';
 class _FakeNeuralBackend implements NeuralTtsBackend {
   int _loadCount = 0;
   String? _loadedKey;
+  bool _isWarmedUp = false;
+  int _warmupCount = 0;
   String _provider = 'cpu';
   int cancelCalls = 0;
   final List<int> synthesizedSpeakerIds = [];
   final List<String> synthesizedTexts = [];
+  final List<TtsJobPriority> synthesizedPriorities = [];
   Completer<void>? synthesisGate;
+  Duration simulatedLatency = Duration.zero;
+  int _inFlightNow = 0;
+  int peakConcurrentSyntheses = 0;
 
   @override
   bool get isNativeSupported => true;
@@ -38,7 +44,16 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
   int get modelLoadCount => _loadCount;
 
   @override
+  bool get isWarmedUp => _isWarmedUp;
+
+  @override
+  int get warmupSynthesisCount => _warmupCount;
+
+  @override
   String get activeExecutionProvider => _provider;
+
+  @override
+  int get maxConcurrentWorkers => 3;
 
   @override
   Future<bool> prewarmModel({
@@ -52,6 +67,10 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
       _loadedKey = key;
       _loadCount++;
     }
+    if (!_isWarmedUp) {
+      _isWarmedUp = true;
+      _warmupCount++;
+    }
     return true;
   }
 
@@ -63,6 +82,7 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
     required double speed,
     int trailingSilenceMs = 350,
     bool useExperimentalNnapi = false,
+    TtsJobPriority priority = TtsJobPriority.instant,
     CancellationToken? cancelToken,
   }) async {
     await prewarmModel(
@@ -70,18 +90,30 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
       modelDir: modelDir,
       useExperimentalNnapi: useExperimentalNnapi,
     );
-    if (synthesisGate != null) {
-      await synthesisGate!.future;
+    _inFlightNow++;
+    if (_inFlightNow > peakConcurrentSyntheses) {
+      peakConcurrentSyntheses = _inFlightNow;
     }
-    if (cancelToken?.isCancelled == true) return null;
-    synthesizedSpeakerIds.add(profile.speakerId);
-    synthesizedTexts.add(text);
-    final samples = Float32List.fromList([0.0, 0.25, -0.25, 0.0]);
-    return SynthesizedAudioResult(
-      wavBytes: WavEncoder.encodePcm16(samples: samples, sampleRate: 24000),
-      sampleRate: 24000,
-      durationMs: 400,
-    );
+    try {
+      if (simulatedLatency > Duration.zero) {
+        await Future<void>.delayed(simulatedLatency);
+      }
+      if (synthesisGate != null) {
+        await synthesisGate!.future;
+      }
+      if (cancelToken?.isCancelled == true) return null;
+      synthesizedSpeakerIds.add(profile.speakerId);
+      synthesizedTexts.add(text);
+      synthesizedPriorities.add(priority);
+      final samples = Float32List.fromList([0.0, 0.25, -0.25, 0.0]);
+      return SynthesizedAudioResult(
+        wavBytes: WavEncoder.encodePcm16(samples: samples, sampleRate: 24000),
+        sampleRate: 24000,
+        durationMs: 400,
+      );
+    } finally {
+      _inFlightNow--;
+    }
   }
 
   @override
@@ -181,6 +213,43 @@ void main() {
       ),
       4,
     );
+
+    // ORT + XNNPACK tuning disables intra-op spinning & sets ORT threads = 1 on Android
+    final androidTuning = OrtXnnpackTuningConfig.forHardware(
+      isAndroid: true,
+      availableProcessors: 8,
+    );
+    expect(androidTuning.allowIntraOpSpinning, isFalse);
+    expect(androidTuning.ortIntraOpNumThreads, 1);
+    expect(androidTuning.xnnpackIntraOpNumThreads, 4);
+    expect(androidTuning.parallelChunkWorkers, inInclusiveRange(1, 2));
+    expect(
+      androidTuning.toOrtSessionOptions()['session.intra_op.allow_spinning'],
+      '0',
+    );
+
+    // Desktop 8-core CPU -> 2-4 concurrent chunk workers
+    final desktopTuning = OrtXnnpackTuningConfig.forHardware(
+      isAndroid: false,
+      availableProcessors: 8,
+    );
+    expect(desktopTuning.allowIntraOpSpinning, isFalse);
+    expect(desktopTuning.parallelChunkWorkers, inInclusiveRange(2, 4));
+  });
+
+  test('prewarmAllAtLaunch warms Kokoro singleton with silent 1-word synthesis and updates status pill', () async {
+    expect(controller.engineWarmupState, EngineWarmupState.idle);
+    expect(controller.engineWarmupLabel, 'Warming Engine...');
+    expect(fakeBackend.isWarmedUp, isFalse);
+
+    await controller.prewarmAllAtLaunch();
+
+    expect(controller.engineWarmupState, EngineWarmupState.ready);
+    expect(controller.isEngineReady, isTrue);
+    expect(controller.engineWarmupLabel, 'Engine Ready (Offline)');
+    expect(fakeBackend.isWarmedUp, isTrue);
+    expect(fakeBackend.warmupSynthesisCount, 1);
+    expect(fakeBackend.modelLoadCount, 1);
   });
 
   test(
@@ -640,6 +709,9 @@ void main() {
       parsedAt: DateTime.now(),
     );
 
+    // Simulate realistic latency so parallel workers overlap concurrently!
+    fakeBackend.simulatedLatency = const Duration(milliseconds: 25);
+
     // Simulate import opening visual PDF BEFORE clicking Listen (autoPlay: false)
     await controller.startStreamingFromPageOne(
       quickPaper: paper,
@@ -648,15 +720,18 @@ void main() {
     );
     expect(controller.isPlaying, isFalse);
 
-    // Wait for FULL-PAPER background bake to cache ALL 7 chunks (never stopping at 3!)
-    for (var i = 0; i < 60; i++) {
+    // Wait for FULL-PAPER parallel worker pool to cache ALL 7 chunks (never stopping at 3!)
+    for (var i = 0; i < 80; i++) {
       if (controller.isFullPaperCached) break;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
     }
     expect(controller.prebakedChunkCount, 7);
     expect(controller.prebakeTotalChunks, 7);
     expect(controller.isFullPaperCached, isTrue);
-    expect(controller.prebakeStatusLabel, 'Full Paper Cached · Ready Offline');
+    expect(controller.prebakeStatusLabel, '100% Cached · Ready Offline');
+    // Confirm Priority 0 ran Chunk 0 & 1 first, AND Priority 1 ran multiple parallel workers!
+    expect(fakeBackend.synthesizedPriorities.first, TtsJobPriority.instant);
+    expect(fakeBackend.peakConcurrentSyntheses, greaterThanOrEqualTo(2));
 
     // Verify persistent directory layout: appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json
     final manifest = await cacheManager.loadPaperManifest(
@@ -688,7 +763,7 @@ void main() {
     );
     await reopened.loadPaper(paper: paper, document: doc, autoPlay: true);
     expect(reopened.isFullPaperCached, isTrue);
-    expect(reopened.prebakeStatusLabel, 'Full Paper Cached · Ready Offline');
+    expect(reopened.prebakeStatusLabel, '100% Cached · Ready Offline');
     expect(fakeBackend.synthesizedTexts.length, synthCallsBeforeListen);
     reopened.dispose();
   });

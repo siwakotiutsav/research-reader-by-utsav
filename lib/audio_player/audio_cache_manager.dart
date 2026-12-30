@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -163,6 +164,21 @@ class AudioCacheManager {
 
   final ResearchRepository repository;
   final String? customCacheDir;
+  final Map<String, Future<void>> _manifestWriteLocks = {};
+
+  Future<T> _withManifestLock<T>(String lockKey, Future<T> Function() action) {
+    final prev = _manifestWriteLocks[lockKey] ?? Future<void>.value();
+    final completer = Completer<T>();
+    final next = prev.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    _manifestWriteLocks[lockKey] = next;
+    return completer.future;
+  }
 
   Future<Directory> _rootCacheDir() async {
     final dirPath =
@@ -302,48 +318,50 @@ class AudioCacheManager {
     final wavFile = File(p.join(dir.path, _chunkFileName(chunkId)));
     await wavFile.writeAsBytes(wavBytes, flush: true);
 
-    final existing = await loadPaperManifest(
-      pdfSha256: pdfSha256,
-      voiceId: voiceId,
-      expectedSpeed: speed,
-    );
-    final merged = Map<int, PaperCachedChunkEntry>.from(
-      existing?.chunks ?? const {},
-    );
-    merged[chunkId] = PaperCachedChunkEntry(
-      chunkId: chunkId,
-      blockId: blockId,
-      blockIndex: blockIndex,
-      sectionTitle: sectionTitle,
-      phrasedText: phrasedText,
-      displayText: displayText,
-      pageIndex: pageIndex,
-      bboxes: bboxes,
-      audioPath: wavFile.path,
-      durationMs: durationMs,
-      isAiSummarized: isAiSummarized,
-      isFigureOrTable: isFigureOrTable,
-    );
+    await _withManifestLock(dir.path, () async {
+      final existing = await loadPaperManifest(
+        pdfSha256: pdfSha256,
+        voiceId: voiceId,
+        expectedSpeed: speed,
+      );
+      final merged = Map<int, PaperCachedChunkEntry>.from(
+        existing?.chunks ?? const {},
+      );
+      merged[chunkId] = PaperCachedChunkEntry(
+        chunkId: chunkId,
+        blockId: blockId,
+        blockIndex: blockIndex,
+        sectionTitle: sectionTitle,
+        phrasedText: phrasedText,
+        displayText: displayText,
+        pageIndex: pageIndex,
+        bboxes: bboxes,
+        audioPath: wavFile.path,
+        durationMs: durationMs,
+        isAiSummarized: isAiSummarized,
+        isFigureOrTable: isFigureOrTable,
+      );
 
-    final updatedManifest = PaperAudioManifest(
-      pdfSha256: pdfSha256,
-      voiceId: voiceId,
-      speed: speed,
-      totalChunks: totalChunks,
-      chunks: merged,
-      updatedAt: DateTime.now(),
-    );
+      final updatedManifest = PaperAudioManifest(
+        pdfSha256: pdfSha256,
+        voiceId: voiceId,
+        speed: speed,
+        totalChunks: totalChunks,
+        chunks: merged,
+        updatedAt: DateTime.now(),
+      );
 
-    final manifestFile = File(p.join(dir.path, 'manifest.json'));
-    final tmpFile = File('${manifestFile.path}.tmp');
-    await tmpFile.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(updatedManifest.toJson()),
-      flush: true,
-    );
-    if (await manifestFile.exists()) {
-      await manifestFile.delete();
-    }
-    await tmpFile.rename(manifestFile.path);
+      final manifestFile = File(p.join(dir.path, 'manifest.json'));
+      final tmpFile = File('${manifestFile.path}.tmp');
+      await tmpFile.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(updatedManifest.toJson()),
+        flush: true,
+      );
+      if (await manifestFile.exists()) {
+        await manifestFile.delete();
+      }
+      await tmpFile.rename(manifestFile.path);
+    });
 
     await repository.saveCachedAudioEntry(
       cacheKey: cacheKey,

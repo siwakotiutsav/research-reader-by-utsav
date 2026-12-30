@@ -131,46 +131,209 @@ export function looksLikeRawTableCells(text) {
 }
 
 /**
- * Geometry-aware 1D X-gutter two-column sorting for lines extracted from a PDF page.
- * Each line has `{ text, left, top, right, bottom, fontSize, pageNumber }` in normalized [0..1] coords.
+ * Row-major sorting grouping same-row boxes within vertical tolerance, then
+ * sorting each visual row strictly left-to-right. Keeps Page 1 multi-column
+ * author/affiliation grids strictly row-major so the First Author is never scrambled.
  */
-export function sortLinesColumnAware(lines) {
-  if (!lines || lines.length === 0) return [];
-  const narrow = lines.filter((l) => l.right - l.left < 0.48 && l.top > 0.08 && l.bottom < 0.92);
-  const leftCount = narrow.filter((l) => (l.left + l.right) / 2 < 0.48).length;
-  const rightCount = narrow.filter((l) => (l.left + l.right) / 2 > 0.52).length;
-  const isTwoCol = leftCount >= 3 && rightCount >= 3;
-
-  if (!isTwoCol) {
-    return [...lines].sort((a, b) => a.top - b.top || a.left - b.left);
-  }
-
-  // Separate full-width banners (e.g. Title / Abstract header) from left & right columns
-  const topBanners = [];
-  const col1 = [];
-  const col2 = [];
-  const bottomBanners = [];
-
-  for (const l of lines) {
-    const width = l.right - l.left;
-    const cx = (l.left + l.right) / 2;
-    if (width >= 0.54) {
-      if (l.top < 0.45) topBanners.push(l);
-      else bottomBanners.push(l);
-    } else if (cx < 0.5) {
-      col1.push({ ...l, col: 0 });
+export function sortLinesRowMajor(lines) {
+  if (!lines || lines.length <= 1) return [...(lines || [])];
+  const byTop = [...lines].sort((a, b) => a.top - b.top);
+  const rows = [];
+  for (const l of byTop) {
+    if (rows.length === 0) {
+      rows.push([l]);
+      continue;
+    }
+    const ref = rows[rows.length - 1][0];
+    const refCy = (ref.top + ref.bottom) / 2;
+    const lCy = (l.top + l.bottom) / 2;
+    const rowTol = Math.max(Math.min(ref.bottom - ref.top, l.bottom - l.top) * 0.65, 0.01);
+    if (Math.abs(lCy - refCy) <= rowTol) {
+      rows[rows.length - 1].push(l);
     } else {
-      col2.push({ ...l, col: 1 });
+      rows.push([l]);
+    }
+  }
+  const out = [];
+  for (const r of rows) {
+    r.sort((a, b) => a.left - b.left);
+    out.push(...r);
+  }
+  return out;
+}
+
+function detectPageOneFrontMatterCutoff(lines) {
+  const ordered = sortLinesRowMajor(lines);
+  if (ordered.length === 0) return 0;
+  const maxFont = Math.max(
+    ...ordered.filter((l) => l.top < 0.45).map((l) => l.fontSize || 10),
+    10
+  );
+  let titleBottom = 0;
+  for (const l of ordered) {
+    if (l.top < 0.42 && (l.fontSize || 10) >= maxFont * 0.85 && !AFFILIATION_OR_NOISE_RE.test(l.text)) {
+      titleBottom = Math.max(titleBottom, l.bottom);
+    } else if (titleBottom > 0 && l.top > titleBottom + 0.015) {
+      break;
+    }
+  }
+  for (const l of ordered) {
+    if (l.top < titleBottom - 0.005) continue;
+    const t = l.text.trim();
+    if (ABSTRACT_HEADING_RE.test(t) || INLINE_ABSTRACT_RE.test(t) || SECTION_HEADING_RE.test(t)) {
+      return Math.max(0, l.top - 0.004);
+    }
+  }
+  return titleBottom;
+}
+
+/**
+ * 2-Pass XY-Cut + Tall-Box Gate geometric column detector for PDF.js normalized lines:
+ * - Page 1 Tall-Box Gate: keeps Title + author/affiliation grids strictly row-major.
+ * - Pass 1 (Tall-Box Vertical Gutter): finds true vertical whitespace gutter in
+ *   [36%..64%] AND verifies both columns span substantial overlapping vertical height
+ *   (ignoring short title-page grids and figure captions).
+ * - Pass 2 (Horizontal XY-Cut + Footnote Isolation): splits around full-width
+ *   spanning elements (Title, spanning Abstract, spanning Figures/Tables) and reads
+ *   each true column completely top-to-bottom before advancing.
+ */
+export function sortLinesColumnAware(lines, { pageNumber = 2 } = {}) {
+  if (!lines || lines.length === 0) return [];
+
+  const isPageOne = pageNumber === 1 || lines[0]?.pageNumber === 1;
+  const cutoffY = isPageOne ? detectPageOneFrontMatterCutoff(lines) : 0;
+
+  const frontLines = [];
+  const bodyLines = [];
+  for (const l of lines) {
+    if (cutoffY > 0 && l.bottom <= cutoffY + 0.004) {
+      frontLines.push(l);
+    } else {
+      bodyLines.push(l);
     }
   }
 
-  const byY = (a, b) => a.top - b.top || a.left - b.left;
-  return [
-    ...topBanners.sort(byY),
-    ...col1.sort(byY),
-    ...col2.sort(byY),
-    ...bottomBanners.sort(byY),
-  ];
+  const orderedFront = sortLinesRowMajor(frontLines);
+
+  // Pass 1: 100-bin X-occupancy histogram + Tall-Box Gate
+  const narrow = bodyLines.filter(
+    (l) => l.right - l.left < 0.54 && l.top >= 0.07 && l.bottom <= 0.92 && l.text.trim().length >= 5
+  );
+  if (narrow.length < 6) {
+    return [...orderedFront, ...sortLinesRowMajor(bodyLines)];
+  }
+
+  const bins = 100;
+  const occ = new Array(bins).fill(0);
+  for (const l of narrow) {
+    const b0 = Math.max(0, Math.min(bins - 1, Math.floor(l.left * bins)));
+    const b1 = Math.max(0, Math.min(bins - 1, Math.ceil(l.right * bins)));
+    for (let b = b0; b <= b1; b++) occ[b]++;
+  }
+
+  let bestBin = 50;
+  let minOcc = Infinity;
+  for (let b = 36; b <= 64; b++) {
+    if (occ[b] < minOcc) {
+      minOcc = occ[b];
+      bestBin = b;
+    }
+  }
+  let lBin = bestBin;
+  let rBin = bestBin;
+  while (lBin > 35 && occ[lBin - 1] <= minOcc) lBin--;
+  while (rBin < 65 && occ[rBin + 1] <= minOcc) rBin++;
+  const gutterX = ((lBin + rBin) / 2) / bins;
+  const tol = 0.022;
+
+  let leftCount = 0;
+  let rightCount = 0;
+  let crossing = 0;
+  let leftMinY = 1;
+  let leftMaxY = 0;
+  let rightMinY = 1;
+  let rightMaxY = 0;
+
+  for (const l of bodyLines) {
+    if (l.top < 0.07 || l.bottom > 0.92 || l.text.trim().length < 5) continue;
+    const width = l.right - l.left;
+    if (l.right <= gutterX + tol && width < 0.54) {
+      leftCount++;
+      leftMinY = Math.min(leftMinY, l.top);
+      leftMaxY = Math.max(leftMaxY, l.bottom);
+    } else if (l.left >= gutterX - tol && width < 0.54) {
+      rightCount++;
+      rightMinY = Math.min(rightMinY, l.top);
+      rightMaxY = Math.max(rightMaxY, l.bottom);
+    } else if (l.left < gutterX - tol && l.right > gutterX + tol) {
+      crossing++;
+    }
+  }
+
+  const leftSpan = Math.max(0, leftMaxY - leftMinY);
+  const rightSpan = Math.max(0, rightMaxY - rightMinY);
+  const overlapY = Math.max(0, Math.min(leftMaxY, rightMaxY) - Math.max(leftMinY, rightMinY));
+  const minSpanReq = isPageOne ? 0.085 : 0.10;
+
+  const passesTallBoxGate =
+    leftCount >= 3 &&
+    rightCount >= 3 &&
+    leftCount + rightCount > crossing * 1.2 &&
+    Math.max(leftSpan, rightSpan) >= minSpanReq &&
+    (overlapY >= 0.04 || Math.min(leftCount, rightCount) >= 4);
+
+  if (!passesTallBoxGate) {
+    return [...orderedFront, ...sortLinesRowMajor(bodyLines)];
+  }
+
+  // Pass 2: Horizontal XY-Cut around spanning elements + bottom footnote isolation
+  const sortedBody = sortLinesRowMajor(bodyLines);
+  const fontSizes = bodyLines.map((l) => l.fontSize || 10).sort((a, b) => a - b);
+  const medianFont = fontSizes[Math.floor(fontSizes.length / 2)] || 10;
+
+  const isBottomFootnote = (l) =>
+    l.top >= 0.86 &&
+    l.bottom <= 0.965 &&
+    (l.fontSize || 10) <= medianFont * 0.88 &&
+    /^(?:\d{1,2}\s+[A-Z]|[*†‡§]\s*[A-Za-z])/.test(l.text.trim());
+
+  const isSpanning = (l) =>
+    l.left < gutterX - 0.04 && l.right > gutterX + 0.04 && l.right - l.left >= 0.48;
+
+  const result = [...orderedFront];
+  const footnotes = [];
+  let zoneLeft = [];
+  let zoneRight = [];
+
+  const flushZone = () => {
+    if (zoneLeft.length === 0 && zoneRight.length === 0) return;
+    zoneLeft.sort((a, b) => a.top - b.top || a.left - b.left);
+    zoneRight.sort((a, b) => a.top - b.top || a.left - b.left);
+    for (const l of zoneLeft) result.push({ ...l, col: 0 });
+    for (const l of zoneRight) result.push({ ...l, col: 1 });
+    zoneLeft = [];
+    zoneRight = [];
+  };
+
+  for (const l of sortedBody) {
+    if (isBottomFootnote(l)) {
+      footnotes.push(l);
+      continue;
+    }
+    if (isSpanning(l)) {
+      flushZone();
+      result.push(l);
+    } else if (l.right <= gutterX + 0.025 || (l.left + l.right) / 2 < gutterX) {
+      zoneLeft.push(l);
+    } else {
+      zoneRight.push(l);
+    }
+  }
+  flushZone();
+  if (footnotes.length > 0) {
+    result.push(...sortLinesRowMajor(footnotes));
+  }
+  return result;
 }
 
 /**
@@ -183,7 +346,7 @@ export function buildSanitizedChunksFromPages(
 ) {
   const orderedLines = [];
   for (const pg of pages) {
-    const sorted = sortLinesColumnAware(pg.lines);
+    const sorted = sortLinesColumnAware(pg.lines, { pageNumber: pg.pageNumber });
     for (const line of sorted) {
       orderedLines.push({ ...line, pageNumber: pg.pageNumber });
     }

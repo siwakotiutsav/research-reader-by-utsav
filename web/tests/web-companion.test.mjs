@@ -95,6 +95,48 @@ test('Web Academic Sanitizer enforces Chunk 0 rule, strips citations/hyphens/tab
   assert.ok(Math.abs(tblChunk.rects[0].bottom - 0.36) < 0.001);
 });
 
+test('Web 2-Pass XY-Cut + Page-1 Tall-Box Gate preserves row-major 2x2 author grid and spanning bands', () => {
+  const pageWithAuthorGrid = [
+    {
+      pageNumber: 1,
+      lines: [
+        { text: 'Multi-Modal EEG Foundation Models', left: 0.1, top: 0.05, right: 0.9, bottom: 0.09, fontSize: 18 },
+        // 2x2 author grid (row 1: Utsav Siwakoti | Jane Doe; row 2: Alex Chen | Maria Garcia)
+        { text: 'Utsav Siwakoti1*', left: 0.12, top: 0.11, right: 0.44, bottom: 0.13, fontSize: 11 },
+        { text: 'Jane Doe2', left: 0.56, top: 0.11, right: 0.88, bottom: 0.13, fontSize: 11 },
+        { text: 'Alex Chen1', left: 0.12, top: 0.14, right: 0.44, bottom: 0.16, fontSize: 11 },
+        { text: 'Maria Garcia2', left: 0.56, top: 0.14, right: 0.88, bottom: 0.16, fontSize: 11 },
+        // Two-column body above spanning figure
+        { text: 'Abstract', left: 0.08, top: 0.20, right: 0.46, bottom: 0.22, fontSize: 12 },
+        { text: 'Upper left sentence one.', left: 0.08, top: 0.24, right: 0.46, bottom: 0.26, fontSize: 10 },
+        { text: 'Upper left sentence two.', left: 0.08, top: 0.28, right: 0.46, bottom: 0.30, fontSize: 10 },
+        { text: 'Upper left sentence three.', left: 0.08, top: 0.32, right: 0.46, bottom: 0.34, fontSize: 10 },
+        { text: '1. Introduction', left: 0.54, top: 0.20, right: 0.92, bottom: 0.22, fontSize: 12 },
+        { text: 'Upper right sentence one.', left: 0.54, top: 0.24, right: 0.92, bottom: 0.26, fontSize: 10 },
+        { text: 'Upper right sentence two.', left: 0.54, top: 0.28, right: 0.92, bottom: 0.30, fontSize: 10 },
+        { text: 'Upper right sentence three.', left: 0.54, top: 0.32, right: 0.92, bottom: 0.34, fontSize: 10 },
+        // Spanning figure banner
+        { text: 'Figure 1: Cross-column attention architecture across cohorts.', left: 0.1, top: 0.46, right: 0.9, bottom: 0.49, fontSize: 10 },
+        // Two-column body below spanning figure
+        { text: 'Lower left methods sentence.', left: 0.08, top: 0.58, right: 0.46, bottom: 0.60, fontSize: 10 },
+        { text: 'Lower right results sentence.', left: 0.54, top: 0.58, right: 0.92, bottom: 0.60, fontSize: 10 },
+      ],
+    },
+  ];
+
+  const parsed = buildSanitizedChunksFromPages(pageWithAuthorGrid);
+  assert.equal(parsed.authors[0], 'Utsav Siwakoti');
+  assert.equal(parsed.chunks[0].displayText, 'Multi-Modal EEG Foundation Models. By Utsav Siwakoti et al.');
+
+  const ul = parsed.chunks.findIndex((c) => c.displayText.includes('Upper left sentence one'));
+  const ur = parsed.chunks.findIndex((c) => c.displayText.includes('Upper right sentence one'));
+  const fig = parsed.chunks.findIndex((c) => c.displayText.includes('Figure 1: Cross-column'));
+  const ll = parsed.chunks.findIndex((c) => c.displayText.includes('Lower left methods'));
+  const lr = parsed.chunks.findIndex((c) => c.displayText.includes('Lower right results'));
+
+  assert.ok(ul > 0 && ur > ul && fig > ur && ll > fig && lr > ll);
+});
+
 test('WebAudioCache saves full-paper manifest + audio chunks, restores on reopen, and respects Clear-on-Close mode', async () => {
   const fakeStorage = new Map();
   const storageShim = {

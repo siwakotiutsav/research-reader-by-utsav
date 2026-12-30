@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
@@ -16,6 +17,8 @@ import '../core/models/app_settings.dart';
 import '../core/models/paper.dart';
 import '../core/models/parsed_document.dart';
 import '../core/utils/cancellation_token.dart';
+import '../document_parser/layout_models.dart';
+import '../document_parser/scientific_document_parser.dart';
 import '../reading_engine/narration_pipeline.dart';
 import '../speech_engine/model_download_manager.dart';
 import '../speech_engine/native_tts_engine.dart';
@@ -23,6 +26,8 @@ import '../speech_engine/tts_worker_isolate.dart';
 import '../speech_engine/voice_catalog.dart';
 import '../storage/repositories/research_repository.dart';
 import 'audio_cache_manager.dart';
+
+enum EngineWarmupState { idle, warming, ready }
 
 enum PlaybackStatus {
   idle,
@@ -178,8 +183,11 @@ class NarrationController extends ChangeNotifier {
   final Map<int, File> _bakedChunkWavs = <int, File>{};
   int _cacheVoiceEpoch = 0;
   CancellationToken? _prebakeCancelToken;
+  CancellationToken? _aiLaneCancelToken;
   bool _isPrebaking = false;
   bool _isDisposed = false;
+  EngineWarmupState _engineWarmupState = EngineWarmupState.idle;
+  int _peakParallelBakeWorkers = 0;
 
   void _notifySafe() {
     if (!_isDisposed) notifyListeners();
@@ -253,15 +261,23 @@ class NarrationController extends ChangeNotifier {
 
   bool get isFullPaperCached =>
       _queue.isNotEmpty && _prebakedIndices.length >= _queue.length;
+  EngineWarmupState get engineWarmupState => _engineWarmupState;
+  bool get isEngineReady => _engineWarmupState == EngineWarmupState.ready;
+  int get peakParallelBakeWorkers => _peakParallelBakeWorkers;
+  String get engineWarmupLabel => switch (_engineWarmupState) {
+    EngineWarmupState.warming => 'Warming Engine...',
+    EngineWarmupState.ready => 'Engine Ready (Offline)',
+    EngineWarmupState.idle => 'Warming Engine...',
+  };
 
   String? get prebakeStatusLabel {
     if (_queue.isEmpty) return null;
     final done = _prebakedIndices.length;
     final total = _queue.length;
-    if (done >= total) return 'Full Paper Cached · Ready Offline';
+    if (done >= total) return '100% Cached · Ready Offline';
     if (_isPrebaking || done > 0) {
       final pct = (prebakeProgress * 100).round().clamp(0, 99);
-      return 'Preparing full paper: $done/$total chunks ($pct%)';
+      return 'Caching full paper: $done/$total chunks ($pct%)';
     }
     return null;
   }
@@ -313,10 +329,69 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Pre-warms EVERYTHING at app launch (zero import lag):
+  /// 1. Initializes PDF layout parser + academic sanitizer regex tables in memory.
+  /// 2. Pre-loads singleton Kokoro-ONNX (`af_heart`) + `voices.bin` and runs a
+  ///    silent 1-word warmup synthesis so ORT/XNNPACK kernels compile before any
+  ///    PDF is imported.
+  /// Updates the top-bar status pill: `Warming Engine...` -> `Engine Ready (Offline)`.
+  Future<void> prewarmAllAtLaunch() async {
+    _engineWarmupState = EngineWarmupState.warming;
+    _notifySafe();
+    try {
+      // Warm up academic parser & sanitizer regexes into memory
+      const warmupLayout = ExtractedDocumentLayout(
+        pages: [
+          ExtractedPageLayout(
+            pageNumber: 1,
+            pageWidth: 612,
+            pageHeight: 792,
+            spans: [
+              ExtractedTextSpan(
+                text: 'Warmup Research Paper',
+                left: 72,
+                top: 72,
+                right: 400,
+                bottom: 92,
+                fontSize: 18,
+              ),
+              ExtractedTextSpan(
+                text: 'Abstract: Warming offline engine [1].',
+                left: 72,
+                top: 130,
+                right: 460,
+                bottom: 144,
+                fontSize: 11,
+              ),
+            ],
+          ),
+        ],
+      );
+      final quickDoc = const ScientificDocumentParser().parse(
+        paperId: '_warmup_',
+        layout: warmupLayout,
+      );
+      pipeline.buildQueue(document: quickDoc, settings: _settings);
+
+      // Warm up Kokoro-ONNX singleton + silent 1-word kernel warmup
+      await prewarmActiveVoice();
+    } catch (_) {
+      // Never block app launch on warmup failure
+    } finally {
+      _engineWarmupState = EngineWarmupState.ready;
+      _notifySafe();
+    }
+  }
+
   /// Pre-loads the singleton Kokoro/Piper model once in the background worker
-  /// isolate so first playback starts immediately with zero UI freeze.
+  /// isolate (with silent 1-word kernel warmup) so first playback starts
+  /// immediately with zero UI freeze.
   Future<void> prewarmActiveVoice() async {
     try {
+      if (_neuralBackend is TtsWorkerIsolate &&
+          _settings.parallelSynthesisWorkers > 0) {
+        _neuralBackend.configureWorkerCount(_settings.parallelSynthesisWorkers);
+      }
       final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
       if (voice.engineType == VoiceEngineType.systemNative) return;
       final modelDir = await voiceModelManager.getInstalledModelDirectory(
@@ -405,6 +480,8 @@ class NarrationController extends ChangeNotifier {
     if (cancelPrebake) {
       _prebakeCancelToken?.cancel();
       _prebakeCancelToken = null;
+      _aiLaneCancelToken?.cancel();
+      _aiLaneCancelToken = null;
       _isPrebaking = false;
     }
     _prefetchRingBuffer.clear();
@@ -482,14 +559,18 @@ class NarrationController extends ChangeNotifier {
     _notifySafe();
   }
 
-  /// Non-blocking FULL-PAPER background "Bake" pipeline launched immediately on
-  /// PDF import/open (and kept running during playback!).
+  /// High-speed FULL-PAPER Parallel Synthesis Pool (Priority 0 -> Priority 1):
   ///
-  /// - Does NOT stop after the first few chunks: synthesizes 100% of the paper
-  ///   (Chunk 0 through the final body section) into
-  ///   `appCacheDir/papers/<pdf_sha256>/<voice_id>/` + `manifest.json`.
-  /// - Runs Smart Narration AI asynchronously **ahead of Kokoro** for Chunks 1..N
-  ///   without ever delaying Chunk 0 (`<Title>. By <First Author> et al.`).
+  /// - **Priority 0 (Instant Play):** Synthesizes `startIndex` (Chunk 0 + Chunk 1
+  ///   on import, or user-tapped chunk on jump) FIRST straight from the fast
+  ///   deterministic sanitizer into Kokoro — ZERO LLM delay!
+  /// - **Priority 1 (Bounded Parallel Pool, 0% -> 100%):** Launches `2..4`
+  ///   concurrent chunk workers on Desktop (and `1..2` on Mobile) to synthesize
+  ///   ALL remaining chunks of the entire paper into persistent local cache
+  ///   (`appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` + WAVs).
+  /// - **Decoupled AI Lane:** If Narration AI is enabled, runs asynchronously in
+  ///   a separate non-blocking enhancement lane so Kokoro caching is NEVER
+  ///   stalled behind an LLM.
   void startBackgroundPrebake({int startIndex = 0}) {
     if (_activePaper == null || _queue.isEmpty) return;
     final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
@@ -512,6 +593,14 @@ class NarrationController extends ChangeNotifier {
     final expectedEpoch = _cacheVoiceEpoch;
     _isPrebaking = true;
     _notifySafe();
+
+    if (_settings.enableAiSmartReading) {
+      _startAsyncAiEnhancementLane(
+        paperId: paperId,
+        voice: voice,
+        expectedEpoch: expectedEpoch,
+      );
+    }
 
     unawaited(() async {
       try {
@@ -537,86 +626,110 @@ class NarrationController extends ChangeNotifier {
           return;
         }
 
-        // Order: startIndex..end, then 0..startIndex-1 so jumped/priority chunks
-        // bake first and 100% of the paper completes without stopping early.
-        var pass = 0;
-        while (!token.isCancelled &&
+        bool isStillValid() =>
+            !token.isCancelled &&
             !_isDisposed &&
             _cacheVoiceEpoch == expectedEpoch &&
             _activePaper?.id == paperId &&
             _settings.selectedVoiceId == voiceId &&
-            (_settings.playbackSpeed - speedSnapshot).abs() < 0.015 &&
-            pass < 3) {
+            (_settings.playbackSpeed - speedSnapshot).abs() < 0.015;
+
+        // 1. Priority 0 (Instant Play): synthesize startIndex and startIndex+1
+        //    first straight from deterministic sanitizer -> Kokoro (zero LLM wait)
+        final total0 = _queue.length;
+        final clampedStart = startIndex.clamp(0, total0 - 1);
+        final priorityZeroTargets = <int>[
+          clampedStart,
+          if (clampedStart + 1 < total0) clampedStart + 1,
+        ];
+        for (final idx in priorityZeroTargets) {
+          if (!isStillValid() || idx >= _queue.length) break;
+          if (_prebakedIndices.contains(idx)) continue;
+          try {
+            final wav = await _synthesizeOrGetCached(
+              chunkIndex: idx,
+              segment: _queue[idx],
+              voice: voice,
+              modelDir: modelDir,
+              priority: TtsJobPriority.instant,
+              cancelToken: token,
+            );
+            if (wav != null && isStillValid()) {
+              _prebakedIndices.add(idx);
+              _bakedChunkWavs[idx] = wav;
+              if (idx >= _currentIndex &&
+                  idx <= _currentIndex + prefetchWindowSize) {
+                _prefetchRingBuffer[idx] = wav;
+              }
+              _notifySafe();
+            }
+          } catch (_) {}
+        }
+
+        // 2. Priority 1 (Bounded Parallel Worker Pool): bake ALL remaining
+        //    chunks through 100% of the paper concurrently!
+        final configured = _settings.parallelSynthesisWorkers > 0
+            ? _settings.parallelSynthesisWorkers
+            : _neuralBackend.maxConcurrentWorkers;
+        final workerCount = configured.clamp(1, 4);
+        var activeNow = 0;
+
+        var pass = 0;
+        while (isStillValid() && pass < 3) {
           pass++;
           final total = _queue.length;
           if (total == 0) break;
-          final clampedStart = startIndex.clamp(0, total - 1);
-          final order = <int>[
-            for (var i = clampedStart; i < total; i++) i,
-            for (var i = 0; i < clampedStart; i++) i,
-          ];
+          final s = startIndex.clamp(0, total - 1);
+          final pending = Queue<int>();
+          for (var i = s; i < total; i++) {
+            if (!_prebakedIndices.contains(i)) pending.add(i);
+          }
+          for (var i = 0; i < s; i++) {
+            if (!_prebakedIndices.contains(i)) pending.add(i);
+          }
+          if (pending.isEmpty) break;
 
           var bakedAnyInPass = false;
-          for (final i in order) {
-            if (token.isCancelled ||
-                _isDisposed ||
-                _cacheVoiceEpoch != expectedEpoch ||
-                _activePaper?.id != paperId ||
-                _settings.selectedVoiceId != voiceId ||
-                i >= _queue.length) {
-              break;
-            }
-            if (_prebakedIndices.contains(i)) continue;
-            try {
-              var seg = _queue[i];
-              // Never delay Chunk 0 (deterministic Front Matter title/author);
-              // run Smart Narration AI ahead of Kokoro for body/figure chunks.
-              if (i > 0 &&
-                  _settings.enableAiSmartReading &&
-                  !seg.isAiSummarized) {
-                final enriched = await pipeline.enrichSegmentWithProvider(
-                  segment: seg,
-                  settings: _settings,
-                  provider: _activeSmartNarrationProvider,
+          final poolSize = workerCount.clamp(1, pending.length);
+
+          Future<void> runWorker() async {
+            while (isStillValid() && pending.isNotEmpty) {
+              final idx = pending.removeFirst();
+              if (idx >= _queue.length || _prebakedIndices.contains(idx)) {
+                continue;
+              }
+              activeNow++;
+              if (activeNow > _peakParallelBakeWorkers) {
+                _peakParallelBakeWorkers = activeNow;
+              }
+              try {
+                final wav = await _synthesizeOrGetCached(
+                  chunkIndex: idx,
+                  segment: _queue[idx],
+                  voice: voice,
+                  modelDir: modelDir,
+                  priority: TtsJobPriority.backgroundBake,
                   cancelToken: token,
                 );
-                if (token.isCancelled ||
-                    _isDisposed ||
-                    _cacheVoiceEpoch != expectedEpoch ||
-                    _activePaper?.id != paperId) {
-                  break;
+                if (wav != null && isStillValid()) {
+                  _prebakedIndices.add(idx);
+                  _bakedChunkWavs[idx] = wav;
+                  bakedAnyInPass = true;
+                  if (idx >= _currentIndex &&
+                      idx <= _currentIndex + prefetchWindowSize) {
+                    _prefetchRingBuffer[idx] = wav;
+                  }
+                  _notifySafe();
                 }
-                if (enriched.isAiSummarized && i < _queue.length) {
-                  _queue = List<NarrationSegment>.from(_queue)..[i] = enriched;
-                  seg = enriched;
-                }
+              } catch (_) {
+                // Skip failed chunk safely without stalling parallel pool
+              } finally {
+                activeNow--;
               }
-              final wav = await _synthesizeOrGetCached(
-                chunkIndex: i,
-                segment: seg,
-                voice: voice,
-                modelDir: modelDir,
-                cancelToken: token,
-              );
-              if (wav != null &&
-                  !token.isCancelled &&
-                  !_isDisposed &&
-                  _cacheVoiceEpoch == expectedEpoch &&
-                  _activePaper?.id == paperId &&
-                  _settings.selectedVoiceId == voiceId) {
-                _prebakedIndices.add(i);
-                _bakedChunkWavs[i] = wav;
-                bakedAnyInPass = true;
-                if (i >= _currentIndex &&
-                    i <= _currentIndex + prefetchWindowSize) {
-                  _prefetchRingBuffer[i] = wav;
-                }
-                _notifySafe();
-              }
-            } catch (_) {
-              // Skip failed chunk safely without stalling the full-paper bake
             }
           }
+
+          await Future.wait(List.generate(poolSize, (_) => runWorker()));
           if (_prebakedIndices.length >= _queue.length || !bakedAnyInPass) {
             break;
           }
@@ -626,6 +739,92 @@ class NarrationController extends ChangeNotifier {
           _isPrebaking = false;
           _notifySafe();
         }
+      }
+    }());
+  }
+
+  /// Decoupled asynchronous Smart Narration AI enhancement lane.
+  /// Runs completely off the Kokoro fast path so Chunk 0 playback and 0%->100%
+  /// Kokoro caching are NEVER stalled behind an LLM.
+  void _startAsyncAiEnhancementLane({
+    required String paperId,
+    required VoiceProfile voice,
+    required int expectedEpoch,
+  }) {
+    _aiLaneCancelToken?.cancel();
+    final aiToken = CancellationToken();
+    _aiLaneCancelToken = aiToken;
+
+    unawaited(() async {
+      final modelDir = await voiceModelManager.getInstalledModelDirectory(
+        voice,
+      );
+      if (modelDir == null ||
+          aiToken.isCancelled ||
+          _isDisposed ||
+          _cacheVoiceEpoch != expectedEpoch ||
+          _activePaper?.id != paperId) {
+        return;
+      }
+
+      // Prioritize figure/table captions first, then body paragraphs (never Chunk 0)
+      final total = _queue.length;
+      final order = <int>[
+        for (var i = 1; i < total; i++)
+          if (_queue[i].isFigureOrTableHighlight) i,
+        for (var i = 1; i < total; i++)
+          if (!_queue[i].isFigureOrTableHighlight) i,
+      ];
+
+      for (final i in order) {
+        if (aiToken.isCancelled ||
+            _isDisposed ||
+            _cacheVoiceEpoch != expectedEpoch ||
+            _activePaper?.id != paperId ||
+            i >= _queue.length) {
+          break;
+        }
+        final seg = _queue[i];
+        if (seg.isAiSummarized) continue;
+        try {
+          final enriched = await pipeline.enrichSegmentWithProvider(
+            segment: seg,
+            settings: _settings,
+            provider: _activeSmartNarrationProvider,
+            cancelToken: aiToken,
+          );
+          if (aiToken.isCancelled ||
+              _isDisposed ||
+              _cacheVoiceEpoch != expectedEpoch ||
+              _activePaper?.id != paperId ||
+              i >= _queue.length) {
+            break;
+          }
+          if (enriched.isAiSummarized &&
+              enriched.spokenText != _queue[i].spokenText) {
+            _queue = List<NarrationSegment>.from(_queue)..[i] = enriched;
+            // Re-bake only this enhanced chunk in background if not yet playing it
+            if (i != _currentIndex || !isPlaying) {
+              final wav = await _synthesizeOrGetCached(
+                chunkIndex: i,
+                segment: enriched,
+                voice: voice,
+                modelDir: modelDir,
+                priority: TtsJobPriority.backgroundBake,
+                forceResynthesize: true,
+                cancelToken: aiToken,
+              );
+              if (wav != null &&
+                  !aiToken.isCancelled &&
+                  _cacheVoiceEpoch == expectedEpoch &&
+                  _activePaper?.id == paperId) {
+                _bakedChunkWavs[i] = wav;
+                _prebakedIndices.add(i);
+              }
+            }
+            _notifySafe();
+          }
+        } catch (_) {}
       }
     }());
   }
@@ -979,26 +1178,9 @@ class NarrationController extends ChangeNotifier {
       await _persistProgress();
       if (token != _playbackSessionToken || cancelToken.isCancelled) return;
 
-      // Stage B platform-aware per-chunk Smart Narration (never delay Chunk 0)
-      var segment = _queue[_currentIndex];
-      if (!hasInstantCachedWav &&
-          _currentIndex > 0 &&
-          _settings.enableAiSmartReading &&
-          !segment.isAiSummarized) {
-        final enriched = await pipeline.enrichSegmentWithProvider(
-          segment: segment,
-          settings: _settings,
-          provider: _activeSmartNarrationProvider,
-          cancelToken: cancelToken,
-        );
-        if (token != _playbackSessionToken || cancelToken.isCancelled) return;
-        if (enriched.isAiSummarized) {
-          _queue = List<NarrationSegment>.from(_queue)
-            ..[_currentIndex] = enriched;
-          segment = enriched;
-          notifyListeners();
-        }
-      }
+      // Fast-path deterministic sanitizer straight into Kokoro (never stall
+      // playback behind an LLM; AI runs asynchronously in its own lane!).
+      final segment = _queue[_currentIndex];
 
       final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
 
@@ -1023,6 +1205,7 @@ class NarrationController extends ChangeNotifier {
             segment: segment,
             voice: voice,
             modelDir: modelDir,
+            priority: TtsJobPriority.instant,
             cancelToken: cancelToken,
           );
           if (token != _playbackSessionToken || cancelToken.isCancelled) return;
@@ -1086,16 +1269,20 @@ class NarrationController extends ChangeNotifier {
     required NarrationSegment segment,
     required VoiceProfile voice,
     required String modelDir,
+    TtsJobPriority priority = TtsJobPriority.backgroundBake,
+    bool forceResynthesize = false,
     CancellationToken? cancelToken,
   }) async {
     final pdfSha256 = _activePaperHashKey();
-    final existingPaperWav = await audioCache.getPaperChunkWav(
-      pdfSha256: pdfSha256,
-      voiceId: voice.id,
-      chunkId: chunkIndex,
-      expectedSpeed: _settings.playbackSpeed,
-    );
-    if (existingPaperWav != null) return existingPaperWav;
+    if (!forceResynthesize) {
+      final existingPaperWav = await audioCache.getPaperChunkWav(
+        pdfSha256: pdfSha256,
+        voiceId: voice.id,
+        chunkId: chunkIndex,
+        expectedSpeed: _settings.playbackSpeed,
+      );
+      if (existingPaperWav != null) return existingPaperWav;
+    }
 
     final key = audioCache.computeKey(
       spokenText: '$pdfSha256:${segment.spokenText}',
@@ -1103,8 +1290,10 @@ class NarrationController extends ChangeNotifier {
       speed: _settings.playbackSpeed,
       pauseAfterMs: segment.pauseAfterMs,
     );
-    final existing = await audioCache.getCachedWav(key);
-    if (existing != null) return existing;
+    if (!forceResynthesize) {
+      final existing = await audioCache.getCachedWav(key);
+      if (existing != null) return existing;
+    }
     if (cancelToken?.isCancelled == true) return null;
 
     final result = await _neuralBackend.synthesize(
@@ -1114,6 +1303,7 @@ class NarrationController extends ChangeNotifier {
       speed: _settings.playbackSpeed,
       trailingSilenceMs: segment.pauseAfterMs,
       useExperimentalNnapi: _settings.androidExperimentalNnapi,
+      priority: priority,
       cancelToken: cancelToken,
     );
     if (result == null || cancelToken?.isCancelled == true) return null;

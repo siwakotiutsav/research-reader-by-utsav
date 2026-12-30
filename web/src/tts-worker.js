@@ -54,9 +54,23 @@ async function ensureKokoroLoaded() {
     activeBackend = 'WASM';
   }
 
+  // Run a tiny silent 1-word warmup synthesis right after load so WebGPU / WASM
+  // kernels and shaders are compiled & allocated BEFORE the user imports any PDF!
+  try {
+    self.postMessage({
+      type: 'status',
+      stage: `Warming Engine (${activeBackend} shaders)...`,
+      progress: 0.99,
+    });
+    await ttsInstance.generate('Ready.', { voice: 'af_heart', speed: 1.0 });
+  } catch {
+    // Non-fatal warmup fallback
+  }
+
   self.postMessage({
     type: 'ready',
     backend: activeBackend,
+    warmedUp: true,
   });
   return { tts: ttsInstance, backend: activeBackend };
 }

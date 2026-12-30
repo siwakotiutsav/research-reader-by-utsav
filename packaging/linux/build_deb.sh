@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-2.1.0}"
+VERSION="${1:-2.2.0}"
 ARCH="${2:-amd64}" # amd64 or arm64
 BUNDLE_DIR="${3:-build/linux/x64/release/bundle}"
 OUT_NAME="${4:-ResearchReader-${VERSION}-Ubuntu-x64.deb}"

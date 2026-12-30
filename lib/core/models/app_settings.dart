@@ -29,6 +29,8 @@ class NarrationSettings {
     this.ollamaModel = AppConstants.recommendedQwenModel,
     this.androidLanOllamaUrl = '',
     this.androidExperimentalNnapi = false,
+    this.parallelSynthesisWorkers = 0,
+    this.useAdvancedDesktopLayout = false,
     this.equationMode = EquationReadingMode.skip,
     this.sentencePauseMs = 240,
     this.paragraphPauseMs = 560,
@@ -71,6 +73,13 @@ class NarrationSettings {
   /// Android defaults to INT8 Kokoro + XNNPACK tuned to performance cores).
   final bool androidExperimentalNnapi;
 
+  /// Tunable parallel chunk synthesis workers (0 = auto: 2-4 Desktop, 1-2 Mobile).
+  final int parallelSynthesisWorkers;
+
+  /// Optional Desktop-only Advanced Layout Engine toggle (PyMuPDF 2.0 GNN /
+  /// Marker / MinerU when installed locally for heavy scanned PDFs / complex tables).
+  final bool useAdvancedDesktopLayout;
+
   final EquationReadingMode equationMode;
   final int sentencePauseMs;
   final int paragraphPauseMs;
@@ -95,6 +104,8 @@ class NarrationSettings {
     String? ollamaModel,
     String? androidLanOllamaUrl,
     bool? androidExperimentalNnapi,
+    int? parallelSynthesisWorkers,
+    bool? useAdvancedDesktopLayout,
     EquationReadingMode? equationMode,
     int? sentencePauseMs,
     int? paragraphPauseMs,
@@ -124,6 +135,10 @@ class NarrationSettings {
       androidLanOllamaUrl: androidLanOllamaUrl ?? this.androidLanOllamaUrl,
       androidExperimentalNnapi:
           androidExperimentalNnapi ?? this.androidExperimentalNnapi,
+      parallelSynthesisWorkers:
+          parallelSynthesisWorkers ?? this.parallelSynthesisWorkers,
+      useAdvancedDesktopLayout:
+          useAdvancedDesktopLayout ?? this.useAdvancedDesktopLayout,
       equationMode: equationMode ?? this.equationMode,
       sentencePauseMs: sentencePauseMs ?? this.sentencePauseMs,
       paragraphPauseMs: paragraphPauseMs ?? this.paragraphPauseMs,
@@ -150,6 +165,8 @@ class NarrationSettings {
     'ollamaModel': ollamaModel,
     'androidLanOllamaUrl': androidLanOllamaUrl,
     'androidExperimentalNnapi': androidExperimentalNnapi,
+    'parallelSynthesisWorkers': parallelSynthesisWorkers,
+    'useAdvancedDesktopLayout': useAdvancedDesktopLayout,
     'equationMode': equationMode.name,
     'sentencePauseMs': sentencePauseMs,
     'paragraphPauseMs': paragraphPauseMs,
@@ -193,6 +210,9 @@ class NarrationSettings {
       androidLanOllamaUrl: json['androidLanOllamaUrl'] as String? ?? '',
       androidExperimentalNnapi:
           json['androidExperimentalNnapi'] as bool? ?? false,
+      parallelSynthesisWorkers: json['parallelSynthesisWorkers'] as int? ?? 0,
+      useAdvancedDesktopLayout:
+          json['useAdvancedDesktopLayout'] as bool? ?? false,
       equationMode: EquationReadingMode.values.firstWhere(
         (m) => m.name == (json['equationMode'] as String? ?? 'skip'),
         orElse: () => EquationReadingMode.skip,

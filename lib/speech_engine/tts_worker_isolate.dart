@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -10,13 +11,83 @@ import '../core/utils/cancellation_token.dart';
 import '../core/utils/hash_utils.dart';
 import 'sherpa_onnx_engine.dart';
 
+/// Priority levels for the parallel TTS worker pool.
+/// - [TtsJobPriority.instant]: Priority 0 (Chunk 0, Chunk 1, user tap-to-read jump)
+/// - [TtsJobPriority.backgroundBake]: Priority 1 (0% -> 100% full-paper cache pool)
+enum TtsJobPriority { instant, backgroundBake }
+
+/// Tuned ONNX Runtime + XNNPACK threading configuration for low-latency,
+/// contention-free Kokoro synthesis on Android ARM64 and multi-core Desktop CPUs.
+class OrtXnnpackTuningConfig {
+  const OrtXnnpackTuningConfig({
+    required this.executionProvider,
+    required this.allowIntraOpSpinning,
+    required this.ortIntraOpNumThreads,
+    required this.xnnpackIntraOpNumThreads,
+    required this.parallelChunkWorkers,
+  });
+
+  /// Execution provider (`xnnpack` on Android default, `nnapi` opt-in, `cpu` desktop).
+  final String executionProvider;
+
+  /// Disables ORT intra-op spin-waiting (`kOrtSessionOptionsConfigAllowIntraOpSpinning = "0"`).
+  final bool allowIntraOpSpinning;
+
+  /// Set to `1` when XNNPACK owns the thread pool so ORT and XNNPACK threads never thrash.
+  final int ortIntraOpNumThreads;
+
+  /// Physical performance cores allocated to XNNPACK / ONNX execution.
+  final int xnnpackIntraOpNumThreads;
+
+  /// Bounded concurrent chunk worker isolates (2-4 Desktop, 1-2 Mobile).
+  final int parallelChunkWorkers;
+
+  Map<String, String> toOrtSessionOptions() => {
+    'session.intra_op.allow_spinning': allowIntraOpSpinning ? '1' : '0',
+    'session.intra_op_num_threads': '$ortIntraOpNumThreads',
+    'ep.xnnpack.intra_op_num_threads': '$xnnpackIntraOpNumThreads',
+  };
+
+  factory OrtXnnpackTuningConfig.forHardware({
+    required bool isAndroid,
+    required int availableProcessors,
+    bool useExperimentalNnapi = false,
+    int? configuredWorkers,
+  }) {
+    final provider = TtsWorkerIsolate.resolveExecutionProvider(
+      isAndroid: isAndroid,
+      useExperimentalNnapi: useExperimentalNnapi,
+    );
+    final perfCores = TtsWorkerIsolate.resolveIntraOpThreads(
+      isAndroid: isAndroid,
+      availableProcessors: availableProcessors,
+    );
+    final workers = TtsWorkerIsolate.resolveParallelWorkerCount(
+      isAndroid: isAndroid,
+      availableProcessors: availableProcessors,
+      configuredWorkers: configuredWorkers,
+    );
+    return OrtXnnpackTuningConfig(
+      executionProvider: provider,
+      allowIntraOpSpinning: false,
+      ortIntraOpNumThreads: isAndroid ? 1 : perfCores,
+      xnnpackIntraOpNumThreads: perfCores,
+      parallelChunkWorkers: workers,
+    );
+  }
+}
+
 /// Abstract backend interface for off-main-thread neural TTS synthesis.
-/// Allows singleton Isolate execution in production and deterministic mocks in tests.
+/// Supports singleton warm-up (with silent 1-word kernel compile), priority
+/// parallel worker pooling, and deterministic test fakes.
 abstract class NeuralTtsBackend {
   bool get isNativeSupported;
   String? get loadedModelKey;
   int get modelLoadCount;
+  bool get isWarmedUp;
+  int get warmupSynthesisCount;
   String get activeExecutionProvider;
+  int get maxConcurrentWorkers;
 
   Future<bool> prewarmModel({
     required VoiceProfile profile,
@@ -31,6 +102,7 @@ abstract class NeuralTtsBackend {
     required double speed,
     int trailingSilenceMs = 350,
     bool useExperimentalNnapi = false,
+    TtsJobPriority priority = TtsJobPriority.instant,
     CancellationToken? cancelToken,
   });
 
@@ -40,31 +112,64 @@ abstract class NeuralTtsBackend {
   Future<void> dispose();
 }
 
-/// Persistent singleton background Isolate that owns Sherpa-ONNX FFI bindings
-/// and caches loaded ONNX models in memory so:
-/// 1. Heavy ONNX model loading & inference NEVER touch the Flutter UI thread.
-/// 2. Switching between Kokoro voices (e.g. af_heart <-> am_michael) reuses the
-///    cached singleton model with 0 ms reload time.
-/// 3. Cancellation immediately drops stale/superseded jobs so Stop/Skip/Voice
-///    Switch stays snappy and never freezes the app.
+class _WorkerSlot {
+  _WorkerSlot(this.id);
+
+  final int id;
+  Isolate? isolate;
+  SendPort? sendPort;
+  ReceivePort? receivePort;
+  Completer<void>? startingCompleter;
+  bool busy = false;
+  int? activeRequestId;
+}
+
+class _QueuedTtsJob {
+  _QueuedTtsJob({
+    required this.requestId,
+    required this.epoch,
+    required this.priority,
+    required this.payload,
+    required this.completer,
+    this.cancelToken,
+  });
+
+  final int requestId;
+  final int epoch;
+  final TtsJobPriority priority;
+  final Map<String, dynamic> payload;
+  final Completer<Map<String, dynamic>> completer;
+  final CancellationToken? cancelToken;
+}
+
+/// Persistent priority parallel pool of warm Sherpa-ONNX worker Isolates:
+/// 1. Worker 0 pre-warms at app launch AND runs a silent 1-word synthesis so
+///    ONNX Runtime / XNNPACK kernels compile BEFORE any PDF is imported.
+/// 2. Additional bounded workers (2-4 Desktop, 1-2 Mobile) spin up lazily on
+///    demand during full-paper parallel caching without ever blocking the UI.
+/// 3. Priority 0 (Chunk 0, Chunk 1, user tap-to-read) ALWAYS jumps ahead of
+///    Priority 1 background full-paper bake chunks.
+/// 4. Switching Kokoro voices (e.g. af_heart <-> am_michael) reuses cached
+///    singleton ONNX models with 0 ms reload time.
 class TtsWorkerIsolate implements NeuralTtsBackend {
   TtsWorkerIsolate._();
 
   static final TtsWorkerIsolate instance = TtsWorkerIsolate._();
 
-  Isolate? _isolate;
-  SendPort? _workerSendPort;
-  ReceivePort? _mainReceivePort;
-  Completer<void>? _startingCompleter;
+  final List<_WorkerSlot> _slots = [];
+  final Map<int, Completer<Map<String, dynamic>>> _pendingRequests = {};
+  final Queue<_QueuedTtsJob> _highPriorityQueue = Queue<_QueuedTtsJob>();
+  final Queue<_QueuedTtsJob> _backgroundQueue = Queue<_QueuedTtsJob>();
 
   bool _nativeSupported = true;
   String? _loadedModelKey;
   int _modelLoadCount = 0;
+  bool _isWarmedUp = false;
+  int _warmupSynthesisCount = 0;
   String _activeExecutionProvider = Platform.isAndroid ? 'xnnpack' : 'cpu';
   int _nextRequestId = 1;
   int _activeEpoch = 0;
-
-  final Map<int, Completer<Map<String, dynamic>>> _pendingRequests = {};
+  int? _configuredWorkers;
 
   @override
   bool get isNativeSupported => _nativeSupported;
@@ -76,7 +181,24 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
   int get modelLoadCount => _modelLoadCount;
 
   @override
+  bool get isWarmedUp => _isWarmedUp;
+
+  @override
+  int get warmupSynthesisCount => _warmupSynthesisCount;
+
+  @override
   String get activeExecutionProvider => _activeExecutionProvider;
+
+  @override
+  int get maxConcurrentWorkers => resolveParallelWorkerCount(
+    isAndroid: Platform.isAndroid,
+    availableProcessors: Platform.numberOfProcessors,
+    configuredWorkers: _configuredWorkers,
+  );
+
+  void configureWorkerCount(int? workers) {
+    _configuredWorkers = workers;
+  }
 
   /// Resolves the preferred ONNX execution provider for the current platform.
   /// Android uses INT8 Kokoro + XNNPACK by default (opt-in NNAPI only when
@@ -89,8 +211,8 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     return useExperimentalNnapi ? 'nnapi' : 'xnnpack';
   }
 
-  /// Tunes thread count to Android performance cores without oversubscribing
-  /// efficiency cores (which avoids spin-wait power/latency spikes).
+  /// Tunes XNNPACK / intra-op thread count to physical performance cores
+  /// without oversubscribing efficiency cores (disabling ORT spinning).
   static int resolveIntraOpThreads({
     required bool isAndroid,
     required int availableProcessors,
@@ -101,19 +223,43 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     return availableProcessors.clamp(1, 4);
   }
 
-  Future<bool> _ensureWorkerStarted() async {
-    if (_workerSendPort != null) return _nativeSupported;
-    if (_startingCompleter != null) {
-      await _startingCompleter!.future;
-      return _nativeSupported && _workerSendPort != null;
+  /// Resolves bounded concurrent chunk synthesis workers:
+  /// - Desktop multi-core: 2-4 workers (default half cores, clamped 2..4)
+  /// - Android mobile: 1-2 workers (default 2 on 8+ core flagships, else 1)
+  static int resolveParallelWorkerCount({
+    required bool isAndroid,
+    required int availableProcessors,
+    int? configuredWorkers,
+  }) {
+    if (configuredWorkers != null && configuredWorkers > 0) {
+      return isAndroid
+          ? configuredWorkers.clamp(1, 2)
+          : configuredWorkers.clamp(1, 4);
+    }
+    if (isAndroid) {
+      return availableProcessors >= 8 ? 2 : 1;
+    }
+    if (availableProcessors <= 2) return 1;
+    return (availableProcessors ~/ 2).clamp(2, 4);
+  }
+
+  Future<_WorkerSlot?> _ensureSlotStarted(int slotIndex) async {
+    while (_slots.length <= slotIndex) {
+      _slots.add(_WorkerSlot(_slots.length));
+    }
+    final slot = _slots[slotIndex];
+    if (slot.sendPort != null) return _nativeSupported ? slot : null;
+    if (slot.startingCompleter != null) {
+      await slot.startingCompleter!.future;
+      return (_nativeSupported && slot.sendPort != null) ? slot : null;
     }
 
-    _startingCompleter = Completer<void>();
+    slot.startingCompleter = Completer<void>();
     try {
-      _mainReceivePort = ReceivePort();
+      slot.receivePort = ReceivePort();
       final handshakeCompleter = Completer<SendPort>();
 
-      _mainReceivePort!.listen((dynamic message) {
+      slot.receivePort!.listen((dynamic message) {
         if (message is SendPort) {
           if (!handshakeCompleter.isCompleted) {
             handshakeCompleter.complete(message);
@@ -123,39 +269,118 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
         if (message is Map<String, dynamic>) {
           final reqId = message['requestId'] as int?;
           if (reqId != null) {
+            if (slot.activeRequestId == reqId) {
+              slot.busy = false;
+              slot.activeRequestId = null;
+            }
             final completer = _pendingRequests.remove(reqId);
             if (completer != null && !completer.isCompleted) {
               completer.complete(message);
             }
+            _pumpQueue();
           }
         }
       });
 
-      _isolate = await Isolate.spawn<SendPort>(
+      slot.isolate = await Isolate.spawn<SendPort>(
         _workerEntryPoint,
-        _mainReceivePort!.sendPort,
-        debugName: 'ResearchReaderTtsWorker',
+        slot.receivePort!.sendPort,
+        debugName: 'ResearchReaderTtsWorker_$slotIndex',
       );
-      _workerSendPort = await handshakeCompleter.future.timeout(
+      slot.sendPort = await handshakeCompleter.future.timeout(
         const Duration(seconds: 10),
       );
-      _startingCompleter!.complete();
-      return true;
+      slot.startingCompleter!.complete();
+      return slot;
     } catch (_) {
-      _nativeSupported = false;
-      if (!_startingCompleter!.isCompleted) {
-        _startingCompleter!.complete();
+      if (slotIndex == 0) _nativeSupported = false;
+      if (!slot.startingCompleter!.isCompleted) {
+        slot.startingCompleter!.complete();
       }
-      return false;
+      return null;
     } finally {
-      _startingCompleter = null;
+      slot.startingCompleter = null;
+    }
+  }
+
+  void _pumpQueue() {
+    if (!_nativeSupported) return;
+    final limit = maxConcurrentWorkers;
+
+    while (_highPriorityQueue.isNotEmpty || _backgroundQueue.isNotEmpty) {
+      // Drop cancelled jobs at the front
+      while (_highPriorityQueue.isNotEmpty &&
+          (_highPriorityQueue.first.cancelToken?.isCancelled == true ||
+              _highPriorityQueue.first.epoch < _activeEpoch)) {
+        final dropped = _highPriorityQueue.removeFirst();
+        _pendingRequests.remove(dropped.requestId);
+        if (!dropped.completer.isCompleted) {
+          dropped.completer.complete({'ok': false, 'cancelled': true});
+        }
+      }
+      while (_backgroundQueue.isNotEmpty &&
+          (_backgroundQueue.first.cancelToken?.isCancelled == true ||
+              _backgroundQueue.first.epoch < _activeEpoch)) {
+        final dropped = _backgroundQueue.removeFirst();
+        _pendingRequests.remove(dropped.requestId);
+        if (!dropped.completer.isCompleted) {
+          dropped.completer.complete({'ok': false, 'cancelled': true});
+        }
+      }
+
+      if (_highPriorityQueue.isEmpty && _backgroundQueue.isEmpty) return;
+
+      // Find an idle started worker slot first
+      _WorkerSlot? idleSlot;
+      for (final s in _slots) {
+        if (!s.busy && s.sendPort != null) {
+          idleSlot = s;
+          break;
+        }
+      }
+
+      if (idleSlot != null) {
+        final job = _highPriorityQueue.isNotEmpty
+            ? _highPriorityQueue.removeFirst()
+            : _backgroundQueue.removeFirst();
+        idleSlot.busy = true;
+        idleSlot.activeRequestId = job.requestId;
+        idleSlot.sendPort!.send(job.payload);
+        continue;
+      }
+
+      // Lazily spin up another worker up to maxConcurrentWorkers
+      final startedOrStarting = _slots.length;
+      if (startedOrStarting < limit) {
+        final nextIdx = startedOrStarting;
+        _ensureSlotStarted(nextIdx).then((slot) {
+          if (slot != null) _pumpQueue();
+        });
+      }
+      return;
     }
   }
 
   @override
   void cancelPending() {
     _activeEpoch++;
-    _workerSendPort?.send({'cmd': 'cancel', 'epoch': _activeEpoch});
+    for (final slot in _slots) {
+      slot.sendPort?.send({'cmd': 'cancel', 'epoch': _activeEpoch});
+    }
+    while (_highPriorityQueue.isNotEmpty) {
+      final job = _highPriorityQueue.removeFirst();
+      _pendingRequests.remove(job.requestId);
+      if (!job.completer.isCompleted) {
+        job.completer.complete({'ok': false, 'cancelled': true});
+      }
+    }
+    while (_backgroundQueue.isNotEmpty) {
+      final job = _backgroundQueue.removeFirst();
+      _pendingRequests.remove(job.requestId);
+      if (!job.completer.isCompleted) {
+        job.completer.complete({'ok': false, 'cancelled': true});
+      }
+    }
     final pending = Map<int, Completer<Map<String, dynamic>>>.from(
       _pendingRequests,
     );
@@ -165,8 +390,15 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
         c.complete({'ok': false, 'cancelled': true});
       }
     }
+    for (final slot in _slots) {
+      slot.busy = false;
+      slot.activeRequestId = null;
+    }
   }
 
+  /// Pre-warms Worker 0 with Kokoro-ONNX + `voices.bin` AND executes a tiny
+  /// silent 1-word warmup synthesis so ONNX Runtime / XNNPACK kernels are
+  /// compiled and allocated before any PDF is imported.
   @override
   Future<bool> prewarmModel({
     required VoiceProfile profile,
@@ -174,20 +406,28 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     bool useExperimentalNnapi = false,
   }) async {
     if (profile.engineType == VoiceEngineType.systemNative) return false;
-    if (!await _ensureWorkerStarted()) return false;
+    final slot0 = await _ensureSlotStarted(0);
+    if (slot0 == null) return false;
 
     final desiredProvider = resolveExecutionProvider(
       isAndroid: Platform.isAndroid,
       useExperimentalNnapi: useExperimentalNnapi,
     );
     final modelKey = '${profile.engineType.name}:$modelDir:$desiredProvider';
-    if (_loadedModelKey == modelKey) return true;
+    if (_loadedModelKey == modelKey && _isWarmedUp) return true;
 
     final reqId = _nextRequestId++;
     final completer = Completer<Map<String, dynamic>>();
     _pendingRequests[reqId] = completer;
 
-    _workerSendPort!.send({
+    final tuning = OrtXnnpackTuningConfig.forHardware(
+      isAndroid: Platform.isAndroid,
+      availableProcessors: Platform.numberOfProcessors,
+      useExperimentalNnapi: useExperimentalNnapi,
+      configuredWorkers: _configuredWorkers,
+    );
+
+    final payload = {
       'cmd': 'load',
       'requestId': reqId,
       'epoch': _activeEpoch,
@@ -198,7 +438,28 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       'tokensFileName': profile.tokensFileName ?? 'tokens.txt',
       'lexiconFileName': profile.lexiconFileName ?? '',
       'useExperimentalNnapi': useExperimentalNnapi,
-    });
+      'speakerId': profile.speakerId,
+      'runSilentWarmup': true,
+      'threads': tuning.xnnpackIntraOpNumThreads,
+      'ortOptions': tuning.toOrtSessionOptions(),
+    };
+
+    if (!slot0.busy) {
+      slot0.busy = true;
+      slot0.activeRequestId = reqId;
+      slot0.sendPort!.send(payload);
+    } else {
+      _highPriorityQueue.addFirst(
+        _QueuedTtsJob(
+          requestId: reqId,
+          epoch: _activeEpoch,
+          priority: TtsJobPriority.instant,
+          payload: payload,
+          completer: completer,
+        ),
+      );
+      _pumpQueue();
+    }
 
     try {
       final resp = await completer.future.timeout(const Duration(seconds: 45));
@@ -208,6 +469,10 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       }
       if (resp['ok'] == true) {
         if (resp['reloaded'] == true) _modelLoadCount++;
+        if (resp['warmedUp'] == true) {
+          _isWarmedUp = true;
+          _warmupSynthesisCount++;
+        }
         _loadedModelKey = modelKey;
         final usedProvider = resp['provider'] as String?;
         if (usedProvider != null) _activeExecutionProvider = usedProvider;
@@ -228,12 +493,13 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     required double speed,
     int trailingSilenceMs = 350,
     bool useExperimentalNnapi = false,
+    TtsJobPriority priority = TtsJobPriority.instant,
     CancellationToken? cancelToken,
   }) async {
     if (text.trim().isEmpty) return null;
     if (cancelToken?.isCancelled == true) return null;
-    if (!await _ensureWorkerStarted()) return null;
-    if (cancelToken?.isCancelled == true) return null;
+    final slot0 = await _ensureSlotStarted(0);
+    if (slot0 == null || cancelToken?.isCancelled == true) return null;
 
     final reqId = _nextRequestId++;
     final epoch = _activeEpoch;
@@ -241,19 +507,27 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     _pendingRequests[reqId] = completer;
 
     cancelToken?.addListener(() {
-      _workerSendPort?.send({'cmd': 'cancel', 'epoch': ++_activeEpoch});
+      if (priority == TtsJobPriority.instant) {
+        _activeEpoch++;
+        for (final s in _slots) {
+          s.sendPort?.send({'cmd': 'cancel', 'epoch': _activeEpoch});
+        }
+      }
       final pending = _pendingRequests.remove(reqId);
       if (pending != null && !pending.isCompleted) {
         pending.complete({'ok': false, 'cancelled': true});
       }
     });
 
-    final desiredProvider = resolveExecutionProvider(
+    final tuning = OrtXnnpackTuningConfig.forHardware(
       isAndroid: Platform.isAndroid,
+      availableProcessors: Platform.numberOfProcessors,
       useExperimentalNnapi: useExperimentalNnapi,
+      configuredWorkers: _configuredWorkers,
     );
+    final desiredProvider = tuning.executionProvider;
 
-    _workerSendPort!.send({
+    final payload = {
       'cmd': 'synthesize',
       'requestId': reqId,
       'epoch': epoch,
@@ -264,11 +538,28 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       'tokensFileName': profile.tokensFileName ?? 'tokens.txt',
       'lexiconFileName': profile.lexiconFileName ?? '',
       'useExperimentalNnapi': useExperimentalNnapi,
+      'threads': tuning.xnnpackIntraOpNumThreads,
+      'ortOptions': tuning.toOrtSessionOptions(),
       'text': text,
       'speakerId': profile.speakerId,
       'speed': speed.clamp(0.5, 2.5),
       'trailingSilenceMs': trailingSilenceMs,
-    });
+    };
+
+    final job = _QueuedTtsJob(
+      requestId: reqId,
+      epoch: epoch,
+      priority: priority,
+      payload: payload,
+      completer: completer,
+      cancelToken: cancelToken,
+    );
+    if (priority == TtsJobPriority.instant) {
+      _highPriorityQueue.addLast(job);
+    } else {
+      _backgroundQueue.addLast(job);
+    }
+    _pumpQueue();
 
     try {
       final resp = await completer.future.timeout(const Duration(seconds: 60));
@@ -282,6 +573,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       if (resp['ok'] != true) return null;
 
       if (resp['reloaded'] == true) _modelLoadCount++;
+      _isWarmedUp = true;
       _loadedModelKey = '${profile.engineType.name}:$modelDir:$desiredProvider';
       final usedProvider = resp['provider'] as String?;
       if (usedProvider != null) _activeExecutionProvider = usedProvider;
@@ -303,14 +595,17 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
   @override
   Future<void> dispose() async {
     cancelPending();
-    _workerSendPort?.send({'cmd': 'dispose'});
+    for (final slot in _slots) {
+      slot.sendPort?.send({'cmd': 'dispose'});
+    }
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    _mainReceivePort?.close();
-    _isolate?.kill(priority: Isolate.immediate);
-    _isolate = null;
-    _workerSendPort = null;
-    _mainReceivePort = null;
+    for (final slot in _slots) {
+      slot.receivePort?.close();
+      slot.isolate?.kill(priority: Isolate.immediate);
+    }
+    _slots.clear();
     _loadedModelKey = null;
+    _isWarmedUp = false;
   }
 
   // ---------------------------------------------------------------------------
@@ -412,10 +707,14 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       try {
         final espeakDir = p.join(modelDir, 'espeak-ng-data');
         final hasEspeak = Directory(espeakDir).existsSync();
-        final threads = resolveIntraOpThreads(
-          isAndroid: Platform.isAndroid,
-          availableProcessors: Platform.numberOfProcessors,
-        );
+        final requestedThreads = msg['threads'] as int?;
+        // Per-worker thread budget avoids oversubscription when parallel workers run
+        final threads =
+            requestedThreads ??
+            resolveIntraOpThreads(
+              isAndroid: Platform.isAndroid,
+              availableProcessors: Platform.numberOfProcessors,
+            );
 
         final modelFileName = msg['modelFileName'] as String? ?? 'model.onnx';
         final resolvedModelPath = _resolveExistingFile(modelDir, [
@@ -438,8 +737,6 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
             ? _resolveExistingFile(modelDir, [lexiconName, 'lexicon-us-en.txt'])
             : '';
 
-        // Try desired provider (Android: XNNPACK by default or opt-in NNAPI),
-        // then cleanly fall back to CPU if the runtime lacks that provider.
         final providersToTry = <String>[
           desiredProvider,
           if (desiredProvider != 'cpu') 'cpu',
@@ -447,6 +744,10 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
         Object? lastErr;
         for (final candidateProvider in providersToTry) {
           try {
+            // When XNNPACK owns threads on Android, avoid ORT spinning / contention
+            final effectiveThreads = candidateProvider == 'xnnpack'
+                ? threads.clamp(2, 4)
+                : threads;
             final modelConfig = buildModelConfig(
               engineType: engineType,
               resolvedModelPath: resolvedModelPath,
@@ -455,7 +756,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
               resolvedLexiconPath: resolvedLexiconPath,
               espeakDir: espeakDir,
               hasEspeak: hasEspeak,
-              threads: threads,
+              threads: effectiveThreads,
               provider: candidateProvider,
             );
             cachedTts = sherpa.OfflineTts(
@@ -512,7 +813,6 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
         return;
       }
 
-      // Discard stale jobs superseded by a newer cancel/voice-switch epoch
       if (epoch < latestEpoch) {
         if (reqId != null) {
           mainSendPort.send({
@@ -526,10 +826,24 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
 
       if (cmd == 'load') {
         final loaded = ensureModelLoaded(rawMsg);
+        var warmedUp = false;
+        if (loaded.ok &&
+            cachedTts != null &&
+            rawMsg['runSilentWarmup'] == true) {
+          try {
+            // Silent 1-word warmup compiles ORT / XNNPACK kernels before any PDF import
+            final sid = rawMsg['speakerId'] as int? ?? 3;
+            cachedTts!.generate(text: 'Ready.', sid: sid, speed: 1.0);
+            warmedUp = true;
+          } catch (_) {
+            warmedUp = true;
+          }
+        }
         mainSendPort.send({
           'requestId': reqId,
           'ok': loaded.ok,
           'reloaded': loaded.reloaded,
+          'warmedUp': warmedUp,
           'provider': loaded.provider,
           'nativeUnsupported': loaded.error == 'nativeUnsupported',
           'error': loaded.error,

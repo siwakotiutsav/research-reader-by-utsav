@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.1.0)'
+        description: 'Release tag (e.g. v2.2.0)'
         required: true
-        default: 'v2.1.0'
+        default: 'v2.2.0'
 
 permissions:
   contents: read
@@ -225,20 +225,20 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v2.1.0 (Full-Paper Persistent Bake Cache + Gemma 3 1B HF Token + Ungated Qwen2.5-1.5B GGUF)
-          - **Full-Paper Background Synthesis & Persistent Offline Cache (NO Stopping Early):**
-            - Immediately on PDF import, synthesizes Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 for ~1s playback start AND continues baking **100% of the entire paper** into persistent local cache (`appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` + `chunk_XXXX.wav` on native; IndexedDB `manifests` + `chunks` on `/web`).
-            - Real-time progress badge: `"Preparing full paper: X/Y chunks (Z%)"` → `"Full Paper Cached · Ready Offline"`.
-            - Reopening any previously baked PDF loads the full cached narration instantaneously with zero re-synthesis; jumping to an uncached chunk prioritizes synthesizing it immediately and resumes full-paper baking from there.
-          - **Downloadable On-Device Narration AI (Right Beside Kokoro `af_heart` Setup):**
-            - **Local-Only Hugging Face Token (`hf_...`):** Private on-device storage using Android KeyStore AES-256-GCM / OS local storage (never committed to git or uploaded), with inline links to `huggingface.co/settings/tokens` and `huggingface.co/litert-community/Gemma3-1B-IT`.
-            - **Option 1 — Gemma 3 1B IT (LiteRT-LM, ~555 MB, gated):** Authenticated download with your local HF token, running on background threads via LiteRT-LM on Pixel 10 Pro, Samsung Galaxy Tab S10 FE, and any Android device without needing AICore.
-            - **Option 2 — Qwen2.5-1.5B-Instruct-GGUF (Apache-2.0, ~0.92 GB, ungated — ZERO token needed):** Direct download of `qwen2.5-1.5b-instruct-q4_k_m.gguf` running offline via `llama.cpp` (`llamadart`) on background threads across Android & Desktop.
-            - AI phrasing & figure/table summarization runs asynchronously **ahead of Kokoro** in the background full-paper bake queue without ever delaying Chunk 0, plus optional Android AICore / Desktop Ollama (`qwen3:8b` / `qwen3:4b`) upgrades and always-on deterministic fallback.
-          - **Pure White (`#FFFFFF`) Default + True Black AMOLED (`#000000`) + 10 Palettes (`siwakotiutsav.com.np`):**
-            - Shared identically across Desktop, Android, and the live **100% Client-Side `/web` PWA Companion** at **https://siwakotiutsav.com.np/research-reader-by-utsav/**.
-          - **Built-In GitHub Auto-Updater & Android FileProvider APK Installer:**
-            - Dynamic OS/extension asset matching, SemVer comparison, SHA-256 verification, explicit HTTP & matching diagnostics, and Android `REQUEST_INSTALL_PACKAGES` + `FileProvider` APK self-installation.
+          ### What's New in v2.2.0 (Performance & Multi-Column Accuracy Release)
+          - **Pre-Warm Everything at App Launch (Zero Import Lag):**
+            - Immediately initializes **Kokoro-ONNX (`af_heart`)** + `voices.bin`, executes a **silent 1-word warmup synthesis** so ONNX Runtime / XNNPACK / WebGPU / WASM kernels compile *before* any PDF is imported, and warms up the PDF layout parser + academic sanitizer in memory.
+            - Subtle top-bar status pill across Desktop, Android, and `/web`: `Warming Engine...` → `Engine Ready (Offline)`.
+          - **High-Speed FULL-PAPER Parallel Synthesis Pool & Non-Blocking AI Lane:**
+            - **Priority 0 (Instant Play):** Synthesizes Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 first straight from the deterministic sanitizer into Kokoro with zero LLM wait; tapping any uncached sentence promotes it to Priority 0 immediately.
+            - **Priority 1 (Bounded Parallel Worker Pool, 0% → 100%):** Tunable **2–4 concurrent chunk workers** on multi-core Desktop CPUs (and **1–2** on Android mobile) with ORT intra-op spinning disabled (`session.intra_op.allow_spinning = "0"`), ORT `intra_op_num_threads = 1`, and XNNPACK tuned to physical performance cores.
+            - **Decoupled Asynchronous AI Lane:** Smart Narration AI (Gemma 3 1B LiteRT-LM with local HF token, ungated Qwen2.5-1.5B GGUF via `llama.cpp`, Ollama, or AICore) runs asynchronously in a separate enhancement lane so Kokoro caching is never stalled behind an LLM.
+            - Real-time persistent progress badge: `"Caching full paper: X/Y chunks (Z%)"` → `"100% Cached · Ready Offline"`. Reopening any cached PDF reloads instantaneously with zero re-synthesis.
+          - **Fixed Multi-Column PDF Reading Order (2-Pass XY-Cut + Page-1 Tall-Box Gate + Desktop PyMuPDF 2.0 GNN Bridge):**
+            - **Page-1 Tall-Box Gate:** Keeps Title & multi-column author/affiliation grids strictly row-major so the **First Author** is never scrambled behind later columns/rows, while rejecting short title grids from triggering false column splits.
+            - **2-Pass XY-Cut + Footnote Isolation:** Splits cleanly around full-width spanning Figures/Tables/Abstracts across Native & `/web`, reading each true column completely top-to-bottom before advancing.
+            - **Optional Desktop Advanced Layout Engine:** Includes `scripts/pymupdf_layout_extractor.py` & Settings toggle supporting **PyMuPDF 2.0** GNN layout (`pymupdf.layout` / `pymupdf4llm`) and local **Marker** / **MinerU** when installed on Desktop.
+          - **Live 100% Client-Side `/web` PWA Companion:** https://siwakotiutsav.com.np/research-reader-by-utsav/ (Pure White default + True AMOLED `#000000` + all 10 `siwakotiutsav.com.np` palettes).
 
           ## Attached Verified Installers & Packages
 

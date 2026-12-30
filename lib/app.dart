@@ -94,10 +94,12 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
     await _libraryController.initialize();
     _narrationController.updateSettings(_libraryController.settings.narration);
 
-    // Pre-warm singleton Kokoro TTS model and platform-native AI (Android AICore
-    // or Desktop Ollama) in the background at startup without blocking the UI.
+    // Pre-warm EVERYTHING at app launch (zero import lag):
+    // 1. Academic PDF parser & sanitizer regexes
+    // 2. Singleton Kokoro-ONNX (af_heart) + silent 1-word warmup synthesis
+    // 3. Platform-native AI (Android AICore / LiteRT-LM / Desktop Ollama)
     if (widget.enableStartupChecks) {
-      unawaited(_narrationController.prewarmActiveVoice());
+      unawaited(_narrationController.prewarmAllAtLaunch());
       unawaited(_narrationController.warmupPlatformAi());
     }
 

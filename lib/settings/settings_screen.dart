@@ -758,6 +758,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ),
+                    const Divider(),
+                    ListTile(
+                      title: Text(
+                        'Parallel Full-Paper Synthesis Workers (${nSet.parallelSynthesisWorkers == 0 ? 'Auto' : '${nSet.parallelSynthesisWorkers} workers'})',
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: SegmentedButton<int>(
+                          showSelectedIcon: false,
+                          segments: _isAndroid
+                              ? const [
+                                  ButtonSegment(value: 0, label: Text('Auto')),
+                                  ButtonSegment(value: 1, label: Text('1')),
+                                  ButtonSegment(value: 2, label: Text('2')),
+                                ]
+                              : const [
+                                  ButtonSegment(value: 0, label: Text('Auto')),
+                                  ButtonSegment(value: 2, label: Text('2')),
+                                  ButtonSegment(value: 3, label: Text('3')),
+                                  ButtonSegment(value: 4, label: Text('4')),
+                                ],
+                          selected: {
+                            _isAndroid && nSet.parallelSynthesisWorkers > 2
+                                ? 2
+                                : nSet.parallelSynthesisWorkers,
+                          },
+                          onSelectionChanged: (s) {
+                            saveNarration(
+                              nSet.copyWith(parallelSynthesisWorkers: s.first),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    if (!_isAndroid)
+                      SwitchListTile(
+                        title: const Text(
+                          'Advanced Desktop Layout (PyMuPDF 2.0 GNN / Marker / MinerU)',
+                        ),
+                        subtitle: const Text(
+                          'Uses locally installed PyMuPDF 2.0 GNN layout or Marker/MinerU for heavy scanned PDFs and complex tables; falls back cleanly to built-in 2-Pass XY-Cut + Tall-Box PDFium engine',
+                        ),
+                        value: nSet.useAdvancedDesktopLayout,
+                        onChanged: (v) => saveNarration(
+                          nSet.copyWith(useAdvancedDesktopLayout: v),
+                        ),
+                      ),
                   ],
                 ),
               ),

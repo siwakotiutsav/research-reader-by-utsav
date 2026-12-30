@@ -40,6 +40,7 @@ const emptyState = document.getElementById('empty-state');
 const pdfPagesEl = document.getElementById('pdf-pages');
 const playerBar = document.getElementById('player-bar');
 const engineBadge = document.getElementById('engine-badge');
+const topEnginePill = document.getElementById('top-engine-pill');
 const prebakeBadge = document.getElementById('prebake-badge');
 const ephemeralCheckbox = document.getElementById('ephemeral-checkbox');
 const clearCacheBtn = document.getElementById('clear-cache-btn');
@@ -126,19 +127,29 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Dedicated Kokoro-82M WebGPU/WASM Worker
+// 3. Dedicated Kokoro-82M WebGPU/WASM Worker + Launch Pre-Warm (Zero Import Lag)
 // ---------------------------------------------------------------------------
+function setEnginePill(ready, detailText) {
+  if (topEnginePill) {
+    topEnginePill.textContent = ready ? 'Engine Ready (Offline)' : 'Warming Engine...';
+    topEnginePill.dataset.ready = ready ? 'true' : 'false';
+  }
+  if (detailText) {
+    engineBadge.textContent = detailText;
+  }
+}
+
 function ensureWorker() {
   if (ttsWorker) return ttsWorker;
   ttsWorker = new Worker(new URL('./tts-worker.js', import.meta.url), { type: 'module' });
   ttsWorker.onmessage = (event) => {
     const msg = event.data || {};
     if (msg.type === 'status') {
-      engineBadge.textContent = msg.stage;
+      setEnginePill(false, msg.stage);
     } else if (msg.type === 'ready') {
-      engineBadge.textContent = `Kokoro (${voiceSelect.value}) · ${msg.backend} Ready`;
+      setEnginePill(true, `Engine Ready (Offline) · Kokoro (${voiceSelect.value}) ${msg.backend}`);
     } else if (msg.type === 'error') {
-      engineBadge.textContent = `Kokoro fallback: ${msg.error}`;
+      setEnginePill(true, `Engine Ready (Fallback): ${msg.error}`);
     } else if (msg.type === 'result') {
       const resolver = pendingWorkerReqs.get(msg.requestId);
       if (resolver) {
@@ -149,6 +160,25 @@ function ensureWorker() {
   };
   return ttsWorker;
 }
+
+// Immediately pre-warm Kokoro-82M + silent 1-word kernel warmup + sanitizer at app launch!
+(function prewarmOnLaunch() {
+  setEnginePill(false, 'Warming Engine (Kokoro af_heart + PDF Sanitizer)...');
+  try {
+    buildSanitizedChunksFromPages([
+      {
+        pageNumber: 1,
+        lines: [
+          { text: 'Warmup Paper', left: 0.1, top: 0.06, right: 0.9, bottom: 0.1, fontSize: 18 },
+          { text: 'Abstract: Warming sanitizer [1].', left: 0.1, top: 0.18, right: 0.9, bottom: 0.2, fontSize: 10 },
+        ],
+      },
+    ]);
+  } catch {
+    // ignore
+  }
+  ensureWorker().postMessage({ type: 'init', voice: voiceSelect.value });
+})();
 
 function cancelWorkerQueue() {
   workerEpoch++;
@@ -229,10 +259,10 @@ function updatePrebakeBadge() {
   const done = prebakedIndices.size;
   const total = currentChunks.length;
   if (done >= total) {
-    prebakeBadge.textContent = 'Full Paper Cached · Ready Offline';
+    prebakeBadge.textContent = '100% Cached · Ready Offline';
   } else {
     const pct = Math.min(99, Math.max(0, Math.round((done / total) * 100)));
-    prebakeBadge.textContent = `Preparing full paper: ${done}/${total} chunks (${pct}%)`;
+    prebakeBadge.textContent = `Caching full paper: ${done}/${total} chunks (${pct}%)`;
   }
 }
 

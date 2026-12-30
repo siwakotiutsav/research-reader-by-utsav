@@ -2,6 +2,22 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [2.2.0] - 2026-12-29
+
+### Added & Upgraded (Performance & Multi-Column Accuracy)
+- **Pre-Warm Everything at App Launch (Zero Import Lag):**
+  - Pre-loads **Kokoro-ONNX (`af_heart`)** + `voices.bin`, executes a **silent 1-word warmup synthesis** on launch to compile ORT/XNNPACK/WebGPU/WASM kernels before PDF import, and warms up the layout parser & academic sanitizer modules.
+  - Added top-bar engine status pill (`Warming Engine...` → `Engine Ready (Offline)`) across Desktop, Android, and `/web`.
+- **High-Speed FULL-PAPER Parallel Synthesis Pool & Decoupled AI Lane:**
+  - Replaced single-loop baking with a bounded **Priority 0 / Priority 1 parallel worker pool** (tunable 2–4 concurrent chunk workers on multi-core Desktop, 1–2 on Android mobile) with ORT intra-op spinning disabled (`session.intra_op.allow_spinning = "0"`), ORT `intra_op_num_threads = 1`, and XNNPACK performance-core tuning.
+  - Added per-paper manifest write locking in `AudioCacheManager` so parallel workers write `chunk_XXXX.wav` and `manifest.json` cleanly with zero race conditions.
+  - Decoupled Smart Narration AI into an asynchronous background enhancement lane so Kokoro full-paper caching reaches **100%** at peak speed without waiting on an LLM.
+  - Updated real-time persistent cache progress badge to `"Caching full paper: X/Y chunks (Z%)"` → `"100% Cached · Ready Offline"`.
+- **Multi-Column 2-Pass XY-Cut + Page-1 Tall-Box Gate + Desktop PyMuPDF 2.0 GNN Bridge:**
+  - Added Page-1 Front-Matter Tall-Box Gate keeping Title & multi-column author/affiliation grids strictly row-major so the First Author is never scrambled.
+  - Upgraded Native Dart (`ScientificDocumentParser`) and `/web` (`sanitizer.js`) to **2-Pass XY-Cut** with vertical span/overlap Tall-Box Gate, horizontal spanning Figure/Table band splitting, and bottom footnote isolation.
+  - Added Desktop PyMuPDF 2.0 GNN layout script (`scripts/pymupdf_layout_extractor.py`), `DesktopPythonLayoutBridge` (supporting PyMuPDF 2.0, Marker, and MinerU when installed locally), and Settings toggle.
+
 ## [2.1.0] - 2026-12-29
 
 ### Added & Upgraded
