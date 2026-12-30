@@ -1306,7 +1306,12 @@ class NarrationController extends ChangeNotifier {
       priority: priority,
       cancelToken: cancelToken,
     );
-    if (result == null || cancelToken?.isCancelled == true) return null;
+    if (result == null ||
+        cancelToken?.isCancelled == true ||
+        _isDisposed ||
+        _activePaper == null) {
+      return null;
+    }
 
     return audioCache.savePaperChunk(
       pdfSha256: pdfSha256,

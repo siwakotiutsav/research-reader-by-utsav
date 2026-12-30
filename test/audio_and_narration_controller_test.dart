@@ -177,9 +177,17 @@ void main() {
 
   tearDown(() async {
     controller.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
     await dbHelper.close();
     if (await tempDir.exists()) {
-      await tempDir.delete(recursive: true);
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          await tempDir.delete(recursive: true);
+          break;
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
     }
   });
 
