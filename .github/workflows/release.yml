@@ -160,14 +160,14 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - name: Configure Android Release Signing (if GitHub Secrets provided)
+      - name: Require Android release signing
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          fi
+          test -n "$KEYSTORE_B64" || { echo "Missing Android release keystore"; exit 1; }
+          umask 077
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
       - run: flutter build apk --release --split-per-abi
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -187,6 +187,14 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/ResearchReader-${VER}-Android-armeabi-v7a.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "dist/ResearchReader-${VER}-Android-x64.apk"
           cp build/app/outputs/bundle/release/app-release.aab "dist/ResearchReader-${VER}-Android.aab"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          expected=376d8203b868ae65c2c05651f4caa89dbe9f8b8f4692df250b1263fa89d78d0b
+          for apk in dist/*.apk; do
+            "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/signer.txt"
+            grep -Fi "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/signer.txt"
+          done
+          jarsigner -verify dist/*.aab
+          keytool -printcert -jarfile dist/*.aab | tr -d ':' | grep -Fi "$expected"
           ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
@@ -250,7 +258,17 @@ jobs:
           - Navigate by sentence from the compact player.
           - Improve column ordering, cache matching and web rendering of long papers.
 
-          ## Attached Verified Installers & Packages
+          ### Android migration from 2.3.0 and earlier
+
+          The previous Android build used a debug certificate. Version 2.4.0 uses a permanent release key, so Android will reject an in-place update from a different signer. Uninstalling removes app data.
+
+          1. Keep the old app installed. In Settings, open **Backup, Cache & Privacy** and choose **Export Full Library Backup (.zip)**. Save it outside app storage and copy it to a computer.
+          2. Check that the ZIP opens, contains library_backup.json and includes your PDFs. Ideally test a restore on another device first. **If export fails or the archive is incomplete, do not uninstall.** Older Android builds may fail at the save dialog. Keep the original app and files until you have a verified backup.
+          3. Only after verification, remove the old app, install the matching APK and choose **Restore Library from Backup (.zip)**. Check papers, notes and progress. Download voice models again if needed.
+
+          Release certificate SHA-256 is 376d8203b868ae65c2c05651f4caa89dbe9f8b8f4692df250b1263fa89d78d0b.
+
+          ## Release packages
 
           Verify every download against `SHA256SUMS.txt`:
 
@@ -267,7 +285,7 @@ jobs:
           - **Windows x64:** Run `ResearchReader-*-Windows-x64-Setup.exe` (includes Start Menu entry & uninstaller).
           - **macOS Apple Silicon (arm64):** Open `ResearchReader-*-macOS-AppleSilicon.dmg` and drag `Research Reader.app` into `Applications`.
           - **Ubuntu / Debian (x64 or ARM64):** `sudo apt install ./ResearchReader-*-Ubuntu-*.deb`
-          - **Android:** Install the matching APK (`arm64` for modern phones/tablets, `armeabi-v7a` for 32-bit ARM, `x64` for x86_64). The `.aab` bundle is ready for future Google Play distribution.
+          - **Android:** Install the matching APK (`arm64` for modern phones/tablets, `armeabi-v7a` for 32-bit ARM, `x64` for x86_64).
           EOF
 
           PRE_FLAG=""

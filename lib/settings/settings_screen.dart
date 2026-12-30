@@ -333,12 +333,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _exportBackup() async {
     final backup = context.read<BackupService>();
-    final path = await FilePicker.platform.saveFile(
-      dialogTitle: 'Export Research Library Backup',
-      fileName: 'research_reader_backup.zip',
-    );
-    if (path == null || path.isEmpty) return;
-    final summary = await backup.exportBackup(destinationZipPath: path);
+    late final BackupSummary summary;
+    Directory? staging;
+    try {
+      if (_isAndroid) {
+        // The Android picker writes the supplied bytes to a document URI.
+        staging = await Directory.systemTemp.createTemp('reader_backup_');
+        final file = File('${staging.path}/library.zip');
+        summary = await backup.exportBackup(destinationZipPath: file.path);
+        final saved = await FilePicker.platform.saveFile(
+          dialogTitle: 'Export Research Library Backup',
+          fileName: 'research_reader_backup.zip',
+          bytes: await file.readAsBytes(),
+        );
+        if (saved == null || saved.isEmpty) return;
+      } else {
+        final path = await FilePicker.platform.saveFile(
+          dialogTitle: 'Export Research Library Backup',
+          fileName: 'research_reader_backup.zip',
+        );
+        if (path == null || path.isEmpty) return;
+        summary = await backup.exportBackup(destinationZipPath: path);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Backup failed. Keep your library and try another destination.',
+            ),
+          ),
+        );
+      }
+      return;
+    } finally {
+      if (staging != null) await staging.delete(recursive: true);
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
