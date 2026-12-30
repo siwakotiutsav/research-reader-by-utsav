@@ -2,6 +2,13 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [3.1.0] - 2026-12-30
+
+- Follow the current sentence in the player. The pill counts playable seconds up to the first gap and turns amber below ten seconds. The lighter track shows prepared audio ahead.
+- Change voice, speed, footnote skipping and PDF inversion directly from the player. AMOLED now inverts the paper itself. Switch inversion off to inspect figures in their original colors.
+- Link local or synced folders on desktop and Android. New PDFs enter Inbox. Use the tag icon to set reading status and filter by multiple categories.
+- Start narration with the title and first author, then the detected abstract. Skip small footnotes by default, distinguish raised citations from exponents and speak numeric ranges correctly.
+
 ## [3.0.0] - 2026-12-30
 
 - Detect uneven columns within page regions and support manual order and exclusion corrections.

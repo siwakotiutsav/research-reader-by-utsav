@@ -79,7 +79,7 @@ jobs:
       - run: flutter build macos --release
       - name: Package DMG
         run: |
-          TAG="${{ env.RELEASE_TAG }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           chmod +x packaging/macos/build_dmg.sh
           ./packaging/macos/build_dmg.sh "$VER" "AppleSilicon"
@@ -106,7 +106,7 @@ jobs:
       - run: flutter build linux --release
       - name: Package Ubuntu x64 DEB
         run: |
-          TAG="${{ env.RELEASE_TAG }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           chmod +x packaging/linux/build_deb.sh
           ./packaging/linux/build_deb.sh "$VER" "amd64" "build/linux/x64/release/bundle" "ResearchReader-${VER}-Ubuntu-x64.deb"
@@ -134,7 +134,7 @@ jobs:
       - run: flutter build linux --release
       - name: Package Ubuntu ARM64 DEB
         run: |
-          TAG="${{ env.RELEASE_TAG }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           chmod +x packaging/linux/build_deb.sh
           ./packaging/linux/build_deb.sh "$VER" "arm64" "build/linux/arm64/release/bundle" "ResearchReader-${VER}-Ubuntu-ARM64.deb"
@@ -179,7 +179,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       - name: Collect named Android artifacts
         run: |
-          TAG="${{ env.RELEASE_TAG }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/ResearchReader-${VER}-Android-arm64.apk"
@@ -245,7 +245,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${{ env.RELEASE_TAG }}"
+          TAG="$RELEASE_TAG"
           IS_PRE=false
           if [[ "$TAG" == *-* ]]; then
             IS_PRE=true
@@ -258,11 +258,10 @@ jobs:
           **Read research. Naturally.**
 
           ### What's New in v3.1.0
-          - Analyze regions separately to follow uneven columns and changes around figures.
-          - In the native headphones menu, show PDF order numbers, edit order or exclusions, and reanalyze older papers. Reanalysis replaces local corrections after confirmation.
-          - In Settings choose **Explain** for brief equation descriptions or **Skip** to omit them. Existing saved equation choices carry over.
-          - Toggle figure and table captions separately. Clear numeric grids can include a range for one labeled column. Ambiguous layouts may need manual correction.
-          - On web, expand the player for filters and reading order. Open online first and prepare the voice and audio before going offline. Turn off clear-on-close to retain audio and order edits.
+          - Follow the current sentence in the player. The pill counts playable seconds up to the first gap and turns amber below ten seconds. The lighter track shows prepared audio ahead.
+          - Change voice, speed, footnote skipping and PDF inversion directly from the player. AMOLED now inverts the paper itself. Switch inversion off to inspect figures in their original colors.
+          - Link local or synced folders on desktop and Android. New PDFs enter Inbox. Use the tag icon to set reading status and filter by multiple categories.
+          - Start narration with the title and first author, then the detected abstract. Skip small footnotes by default, distinguish raised citations from exponents and speak numeric ranges correctly.
 
           ### Android migration from 2.3.0 and earlier
 
@@ -294,7 +293,7 @@ jobs:
           - **Android:** Install the matching APK (`arm64` for modern phones/tablets, `armeabi-v7a` for 32-bit ARM, `x64` for x86_64).
           EOF
 
-          PRE_FLAG=""
+          PRE_FLAG="--latest"
           if [ "$IS_PRE" = "true" ]; then
             PRE_FLAG="--prerelease"
           fi
