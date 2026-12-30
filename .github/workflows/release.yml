@@ -32,9 +32,9 @@ jobs:
         run: |
           app="build/macos/Build/Products/Release/Research Reader.app"
           exe=$(defaults read "$PWD/$app/Contents/Info.plist" CFBundleExecutable)
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$exe"
+          lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
           find "$app/Contents/Frameworks" -type f | while IFS= read -r f; do
-            if file "$f" | grep -q 'Mach-O'; then lipo -verify_arch arm64 "$f"; fi
+            if file "$f" | grep -q 'Mach-O'; then lipo "$f" -verify_arch arm64; fi
           done
       - name: Package DMG
         run: |
