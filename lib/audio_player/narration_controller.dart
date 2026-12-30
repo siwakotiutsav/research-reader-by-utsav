@@ -27,6 +27,7 @@ import '../speech_engine/tts_worker_isolate.dart';
 import '../speech_engine/voice_catalog.dart';
 import '../storage/repositories/research_repository.dart';
 import 'audio_cache_manager.dart';
+import 'speech_buffer.dart';
 
 enum EngineWarmupState { idle, warming, ready }
 
@@ -260,7 +261,210 @@ class NarrationController extends ChangeNotifier {
   int _currentIndex = 0;
   PlaybackStatus _status = PlaybackStatus.idle;
   ReadingMode _readingMode = ReadingMode.fullPaper;
-  NarrationSettings _settings = const NarrationSettings();
+  // Remain idle until the app has supplied its persisted preferences.
+  NarrationSettings _settings = const NarrationSettings(
+    smartPreparation: false,
+  );
+  SpeechBuffer _reserve = SpeechBuffer();
+  CancellationToken? _fill;
+  Completer<void>? _opening;
+  Timer? _deadline;
+  Stopwatch? _openingClock;
+  bool _waiting = false;
+  bool _pausedBeforeSound = false;
+  int? _inFlightIndex;
+  Future<File?>? _inFlight;
+  bool get _smart =>
+      _settings.smartPreparation && !_settings.downloadFullAudioForOffline;
+  bool get waitingForReserve => _waiting;
+  bool get preparingOpening => _opening != null;
+  int get bufferedMs => _reserve.contiguousMs(
+    _currentIndex + (isPlaying ? 1 : 0),
+    _queue.length,
+    _bakedChunkWavs.containsKey,
+  );
+  double? get synthesisRatio => _reserve.realTimeFactor;
+  int get bufferMisses => _reserve.misses;
+
+  void _releaseOpening() {
+    _deadline?.cancel();
+    _opening?.complete();
+    _opening = null;
+    _notifySafe();
+  }
+
+  void _cancelReserve() {
+    _fill?.cancel();
+    _fill = null;
+    _inFlight = null;
+    _inFlightIndex = null;
+    _waiting = false;
+    _deadline?.cancel();
+    _opening?.complete();
+    _opening = null;
+  }
+
+  void _prepareOpening() {
+    if (!_smart ||
+        _queue.isEmpty ||
+        _isDisposed ||
+        isPlaying ||
+        isPaused ||
+        isSynthesizing ||
+        _opening != null ||
+        !_neuralBackend.isNativeSupported ||
+        VoiceCatalog.findById(_settings.selectedVoiceId).engineType ==
+            VoiceEngineType.systemNative ||
+        bufferedMs >= SpeechBuffer.openingMs) {
+      return;
+    }
+    _opening = Completer<void>();
+    _openingClock ??= Stopwatch()..start();
+    final remaining = SpeechBuffer.deadline - _openingClock!.elapsed;
+    if (remaining <= Duration.zero) {
+      _releaseOpening();
+      return;
+    }
+    _deadline = Timer(remaining, _releaseOpening);
+    _notifySafe();
+    _fillReserve();
+  }
+
+  Future<void> _requestPlay() async {
+    final gate = _opening;
+    final session = _playbackSessionToken;
+    if (gate != null) {
+      if (_waiting) return;
+      _waiting = true;
+      _notifySafe();
+      await gate.future;
+      if (!_waiting || session != _playbackSessionToken || _isDisposed) return;
+      _waiting = false;
+    }
+    await playCurrentSegment(keepReserve: _smart);
+  }
+
+  void playNow() {
+    if (_waiting) _releaseOpening();
+  }
+
+  // Only spend model time on unsynthesized, distant speech. Reject changes
+  // to numbers and fall back to the deterministic text on a missed deadline.
+  Future<NarrationSegment> _refineAhead(
+    NarrationSegment original,
+    CancellationToken token,
+  ) async {
+    if (!_settings.enableAiSmartReading ||
+        bufferedMs < SpeechBuffer.openingMs ||
+        (_reserve.realTimeFactor ?? 1) >= .85 ||
+        _currentIndex == _inFlightIndex) {
+      return original;
+    }
+    final ai = CancellationToken();
+    token.addListener(ai.cancel);
+    try {
+      final result = await pipeline
+          .enrichSegmentWithProvider(
+            segment: original,
+            settings: _settings,
+            provider: _activeSmartNarrationProvider,
+            cancelToken: ai,
+          )
+          .timeout(const Duration(milliseconds: 1200));
+      final numbers = RegExp(r'[-+]?\d+(?:[.,]\d+)*%?');
+      String values(String s) =>
+          numbers.allMatches(s).map((m) => m[0]).join('|');
+      if (!result.isAiSummarized ||
+          values(original.displayText) != values(result.displayText)) {
+        return original;
+      }
+      return result.copyWith(displayText: original.displayText);
+    } catch (_) {
+      return original;
+    } finally {
+      ai.cancel();
+    }
+  }
+
+  void _fillReserve() {
+    if (!_smart ||
+        _fill != null ||
+        _isDisposed ||
+        _queue.isEmpty ||
+        !_neuralBackend.isNativeSupported) {
+      return;
+    }
+    final token = CancellationToken();
+    _fill = token;
+    final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
+    unawaited(() async {
+      try {
+        final dir = await voiceModelManager.getInstalledModelDirectory(voice);
+        if (dir == null || token.isCancelled) return;
+        while (!token.isCancelled && !_isDisposed) {
+          final opening = _opening != null;
+          if (!opening && !isPlaying) break;
+          final first = _currentIndex + (opening ? 0 : 1);
+          var index = first;
+          var amount = 0;
+          final limit = opening ? SpeechBuffer.openingMs : _reserve.targetMs;
+          while (index < _queue.length &&
+              index - first < SpeechBuffer.maxSegments &&
+              amount < limit &&
+              _bakedChunkWavs.containsKey(index)) {
+            amount += _reserve.durations[index] ?? 0;
+            index++;
+          }
+          if (amount >= limit ||
+              index == _queue.length ||
+              index - first >= SpeechBuffer.maxSegments) {
+            break;
+          }
+          final original = _queue[index];
+          final segment = opening
+              ? original
+              : await _refineAhead(original, token);
+          if (token.isCancelled || index >= _queue.length) break;
+          if (!opening && index <= _currentIndex) continue;
+          if (_queue[index].spokenText != original.spokenText) continue;
+          final pending = _synthesizeOrGetCached(
+            chunkIndex: index,
+            segment: segment,
+            voice: voice,
+            modelDir: dir,
+            priority: index == _currentIndex
+                ? TtsJobPriority.instant
+                : TtsJobPriority.backgroundBake,
+            cancelToken: token,
+          );
+          _inFlightIndex = index;
+          _inFlight = pending;
+          final file = await pending;
+          if (token.isCancelled || file == null || index >= _queue.length) {
+            break;
+          }
+          _inFlight = null;
+          _inFlightIndex = null;
+          if (_queue[index].spokenText != original.spokenText) continue;
+          if (segment != original) _queue[index] = segment;
+          _bakedChunkWavs[index] = file;
+          _prebakedIndices.add(index);
+          _notifySafe();
+        }
+      } catch (_) {
+        // A speculative failure must not prevent foreground TTS or OS fallback.
+      } finally {
+        if (_fill == token) {
+          _fill = null;
+          _inFlight = null;
+          _inFlightIndex = null;
+          if (_opening != null) _releaseOpening();
+          _notifySafe();
+        }
+      }
+    }());
+  }
+
   Duration _segmentPosition = Duration.zero;
   Duration _segmentDuration = Duration.zero;
   DateTime? _sleepTimerEndsAt;
@@ -294,7 +498,7 @@ class NarrationController extends ChangeNotifier {
       Set<int>.unmodifiable(_prefetchRingBuffer.keys);
 
   bool get isPrebaking => _isPrebaking;
-  bool get isFillingLookahead => _isFillingLookahead;
+  bool get isFillingLookahead => _isFillingLookahead || _fill != null;
   int get prebakedChunkCount => _prebakedIndices.length;
   int get prebakeTotalChunks => _queue.length;
   double get prebakeProgress => _queue.isEmpty
@@ -333,6 +537,17 @@ class NarrationController extends ChangeNotifier {
 
   String? get prebakeStatusLabel {
     if (_queue.isEmpty) return null;
+    if (_smart &&
+        (preparingOpening ||
+            _waiting ||
+            isPlaying ||
+            isPaused ||
+            bufferedMs > 0)) {
+      final seconds = bufferedMs ~/ 1000;
+      if (_waiting) return 'Preparing · $seconds s ready · Play now';
+      if (preparingOpening) return 'Preparing · $seconds s ready';
+      return '$seconds s ${isPlaying ? "ahead" : "ready"}';
+    }
     final done = _prebakedIndices.length;
     final total = _queue.length;
     if (done >= total) return '100% Cached · Ready Offline';
@@ -544,6 +759,8 @@ class NarrationController extends ChangeNotifier {
     bool clearPrebake = false,
     bool cancelPrebake = true,
   }) {
+    _cancelReserve();
+    _openingClock = null;
     _playbackSessionToken++;
     _pauseDelayTimer?.cancel();
     _activeCancelToken?.cancel();
@@ -561,6 +778,7 @@ class NarrationController extends ChangeNotifier {
     _prefetchRingBuffer.clear();
     if (clearPrebake) {
       _cacheVoiceEpoch++;
+      _reserve = SpeechBuffer();
       _prebakedIndices.clear();
       _bakedChunkWavs.clear();
     }
@@ -608,7 +826,8 @@ class NarrationController extends ChangeNotifier {
       final cached = entry.value;
       if (idx < 0 || idx >= updatedQueue.length) continue;
       final segment = updatedQueue[idx];
-      if (cached.displayText != segment.displayText ||
+      if ((cached.isAiSummarized && !_settings.enableAiSmartReading) ||
+          cached.displayText != segment.displayText ||
           (!cached.isAiSummarized &&
               cached.phrasedText != segment.spokenText)) {
         continue;
@@ -623,6 +842,7 @@ class NarrationController extends ChangeNotifier {
       }
       _prebakedIndices.add(idx);
       _bakedChunkWavs[idx] = wavFile;
+      _reserve.durations[idx] = cached.durationMs;
       if (cached.isAiSummarized &&
           cached.phrasedText.trim().isNotEmpty &&
           updatedQueue[idx].spokenText != cached.phrasedText) {
@@ -1075,12 +1295,38 @@ class NarrationController extends ChangeNotifier {
         newSettings.equationMode != _settings.equationMode ||
         newSettings.customPronunciations != _settings.customPronunciations;
 
+    final changedMode =
+        newSettings.smartPreparation != _settings.smartPreparation ||
+        newSettings.downloadFullAudioForOffline !=
+            _settings.downloadFullAudioForOffline;
+    final changedSpeech =
+        newSettings.selectedVoiceId != _settings.selectedVoiceId ||
+        newSettings.playbackSpeed != _settings.playbackSpeed ||
+        newSettings.enableAiSmartReading != _settings.enableAiSmartReading ||
+        newSettings.sentencePauseMs != _settings.sentencePauseMs ||
+        newSettings.paragraphPauseMs != _settings.paragraphPauseMs ||
+        newSettings.sectionPauseMs != _settings.sectionPauseMs;
+    if (changedMode || changedSpeech || needsRebuild) {
+      _cancelReserve();
+      _prefetchCancelToken?.cancel();
+      _aiLaneCancelToken?.cancel();
+      _openingClock = null;
+      if (changedSpeech || needsRebuild) {
+        _cacheVoiceEpoch++;
+        _reserve = SpeechBuffer();
+        _prebakedIndices.clear();
+        _bakedChunkWavs.clear();
+        _prefetchRingBuffer.clear();
+      }
+    }
     _settings = newSettings;
     if (enablePlatformAudio) {
       _audioPlayer?.setVolume(newSettings.volume.clamp(0.0, 1.0));
     }
 
-    if (needsRebuild && _activeDocument != null && _activePaper != null) {
+    if ((needsRebuild || changedSpeech) &&
+        _activeDocument != null &&
+        _activePaper != null) {
       final prevBlockIdx = currentSegment?.blockIndex ?? 0;
       _queue = pipeline.buildQueue(
         document: _activeDocument!,
@@ -1090,6 +1336,13 @@ class NarrationController extends ChangeNotifier {
             : _readingMode,
       );
       _currentIndex = _findClosestSegmentForBlock(prevBlockIdx);
+    }
+    if (changedMode || changedSpeech || needsRebuild) {
+      if (isPlaying) {
+        _fillReserve();
+      } else {
+        _prepareOpening();
+      }
     }
     notifyListeners();
   }
@@ -1143,13 +1396,16 @@ class NarrationController extends ChangeNotifier {
     _status = PlaybackStatus.idle;
     _statusMessage = null;
     _cacheVoiceEpoch++;
+    _reserve = SpeechBuffer();
+    _openingClock = null;
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
     await _hydrateFromPersistentPaperCache();
     notifyListeners();
 
+    _prepareOpening();
     if (autoPlay && _queue.isNotEmpty) {
-      await playCurrentSegment();
+      await _requestPlay();
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -1157,10 +1413,7 @@ class NarrationController extends ChangeNotifier {
     }
   }
 
-  /// Instant JIT Page-1 Setup on Import (ZERO upfront full-paper TTS wait!):
-  /// Loads Page 1 (`Chunk 0: Title. By First Author et al.` and `Chunk 1:
-  /// Abstract / Introduction`) in milliseconds. Does NOT run heavy upfront TTS
-  /// unless `autoPlay` is true OR opt-in `downloadFullAudioForOffline` is ON.
+  /// Open without autoplay. Smart mode prepares a bounded reserve immediately.
   Future<void> startStreamingFromPageOne({
     required Paper quickPaper,
     required ParsedDocument pageOneDocument,
@@ -1177,6 +1430,8 @@ class NarrationController extends ChangeNotifier {
     );
     _currentIndex = 0;
     _cacheVoiceEpoch++;
+    _reserve = SpeechBuffer();
+    _openingClock = null;
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
     _status = PlaybackStatus.idle;
@@ -1184,8 +1439,9 @@ class NarrationController extends ChangeNotifier {
     await _hydrateFromPersistentPaperCache();
     notifyListeners();
 
+    _prepareOpening();
     if (autoPlay && _queue.isNotEmpty) {
-      await playCurrentSegment();
+      await _requestPlay();
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -1215,11 +1471,36 @@ class NarrationController extends ChangeNotifier {
 
     // Keep the currently speaking index aligned without restarting audio
     final clampedIndex = _currentIndex.clamp(0, fullQueue.length - 1);
+    if (_inFlightIndex case final int i) {
+      if (i >= fullQueue.length ||
+          i >= _queue.length ||
+          fullQueue[i].spokenText != _queue[i].spokenText) {
+        _fill?.cancel();
+        _fill = null;
+        _inFlight = null;
+        _inFlightIndex = null;
+      }
+    }
+    bool changed(int i) =>
+        i >= fullQueue.length ||
+        i >= _queue.length ||
+        fullQueue[i].spokenText != _queue[i].spokenText;
+    _bakedChunkWavs.removeWhere((i, _) => changed(i));
+    _prefetchRingBuffer.removeWhere((i, _) => changed(i));
+    _prebakedIndices.removeWhere(changed);
+    _reserve.durations.removeWhere((i, _) => changed(i));
     _queue = fullQueue;
     _currentIndex = clampedIndex;
     notifyListeners();
 
-    // If playing, top up ONLY the 3-chunk JIT lookahead buffer `[N+1..N+3]`!
+    if (_smart) {
+      if (_opening != null || (isPlaying && !_usingNativeEngine)) {
+        _fillReserve();
+      } else if (_status == PlaybackStatus.idle) {
+        _prepareOpening();
+      }
+      return;
+    }
     if (isPlaying && !_usingNativeEngine) {
       final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
       final sessionSnapshot = _playbackSessionToken;
@@ -1335,7 +1616,10 @@ class NarrationController extends ChangeNotifier {
     await playCurrentSegment();
   }
 
-  Future<void> playCurrentSegment() async {
+  Future<void> playCurrentSegment({
+    bool keepReserve = false,
+    bool advancing = false,
+  }) async {
     if (_queue.isEmpty) {
       _status = PlaybackStatus.idle;
       _statusMessage = 'No narratable text segments found in this document.';
@@ -1350,7 +1634,7 @@ class NarrationController extends ChangeNotifier {
     final hasInstantCachedWav =
         alreadyBakedFile != null && alreadyBakedFile.existsSync();
 
-    // Cancel previous playback + in-flight lookahead; keep Kokoro warm in memory!
+    // Explicit jumps invalidate obsolete work. Natural transitions keep the producer.
     // Preserve surviving lookahead entries inside `[target+1 .. target+3]` when
     // advancing smoothly, or flush stale entries when jumping elsewhere.
     final preservedLookahead = <int, File>{};
@@ -1364,13 +1648,22 @@ class NarrationController extends ChangeNotifier {
         preservedLookahead[i] = f;
       }
     }
-    _cancelActiveWorkAndFlush(
-      cancelPrebake:
-          !_settings.downloadFullAudioForOffline || !hasInstantCachedWav,
-    );
+    if (keepReserve &&
+        _smart &&
+        (_inFlightIndex == null || _inFlightIndex! >= _currentIndex)) {
+      _playbackSessionToken++;
+      _activeCancelToken?.cancel();
+      _pauseDelayTimer?.cancel();
+      if (advancing && !hasInstantCachedWav) _reserve.misses++;
+    } else {
+      _cancelActiveWorkAndFlush(
+        cancelPrebake:
+            !_settings.downloadFullAudioForOffline || !hasInstantCachedWav,
+      );
+    }
     final token = _playbackSessionToken;
     _prefetchRingBuffer.addAll(preservedLookahead);
-    if (enablePlatformAudio) {
+    if (enablePlatformAudio && !advancing) {
       try {
         if (_usingNativeEngine) await _nativeEngine.stop();
         if (token != _playbackSessionToken) return;
@@ -1382,16 +1675,18 @@ class NarrationController extends ChangeNotifier {
     final cancelToken = CancellationToken();
     _activeCancelToken = cancelToken;
 
-    _status = hasInstantCachedWav
-        ? PlaybackStatus.playing
-        : PlaybackStatus.synthesizing;
+    _status = PlaybackStatus.synthesizing;
     _statusMessage = null;
     _segmentPosition = Duration.zero;
     _segmentDuration = Duration.zero;
     notifyListeners();
 
     try {
-      await _persistProgress();
+      if (advancing && hasInstantCachedWav) {
+        unawaited(_persistProgress().catchError((Object _) {}));
+      } else {
+        await _persistProgress();
+      }
       if (token != _playbackSessionToken || cancelToken.isCancelled) return;
 
       // Fast-path deterministic sanitizer straight into Kokoro (never stall
@@ -1415,6 +1710,18 @@ class NarrationController extends ChangeNotifier {
                     _prefetchRingBuffer.remove(_currentIndex));
           if (wavFile != null && !await wavFile.exists()) {
             wavFile = null;
+          }
+          if (wavFile == null &&
+              _inFlightIndex == _currentIndex &&
+              _inFlight != null) {
+            try {
+              wavFile = await _inFlight;
+            } catch (_) {
+              /* retry in foreground */
+            }
+            if (token != _playbackSessionToken || cancelToken.isCancelled) {
+              return;
+            }
           }
           wavFile ??= await _synthesizeOrGetCached(
             chunkIndex: _currentIndex,
@@ -1443,7 +1750,7 @@ class NarrationController extends ChangeNotifier {
             _status = PlaybackStatus.playing;
             _updateMediaSession();
             notifyListeners();
-            // Fill ONLY the 3-chunk JIT lookahead buffer `[N+1, N+2, N+3]` (default)
+            // Use the selected reserve policy,
             // OR run opt-in full-paper offline download when explicitly enabled!
             if (_settings.downloadFullAudioForOffline) {
               if (_prebakedIndices.length < _queue.length && !_isPrebaking) {
@@ -1454,14 +1761,20 @@ class NarrationController extends ChangeNotifier {
                 startBackgroundPrebake(startIndex: nextStart);
               }
             } else {
-              _scheduleLookaheadBuffer(
-                voice: voice,
-                modelDir: modelDir,
-                sessionToken: token,
-                expectedEpoch: _cacheVoiceEpoch,
-              );
+              if (_smart) {
+                _fillReserve();
+              } else {
+                _scheduleLookaheadBuffer(
+                  voice: voice,
+                  modelDir: modelDir,
+                  sessionToken: token,
+                  expectedEpoch: _cacheVoiceEpoch,
+                );
+              }
             }
-            if (_settings.enableAiSmartReading && _activePaper != null) {
+            if (!_smart &&
+                _settings.enableAiSmartReading &&
+                _activePaper != null) {
               _startAsyncAiEnhancementLane(
                 paperId: _activePaper!.id,
                 voice: voice,
@@ -1535,10 +1848,16 @@ class NarrationController extends ChangeNotifier {
     );
     if (!forceResynthesize) {
       final existing = await audioCache.getCachedWav(key);
-      if (existing != null) return existing;
+      // Old SQLite rows can point at an index file later overwritten by
+      // a different speed or voice. Reuse those only via the text-checked manifest.
+      if (existing != null &&
+          !existing.uri.pathSegments.last.startsWith('chunk_')) {
+        return existing;
+      }
     }
     if (cancelToken?.isCancelled == true) return null;
 
+    final elapsed = Stopwatch()..start();
     final result = await _neuralBackend.synthesize(
       profile: voice,
       modelDir: modelDir,
@@ -1556,6 +1875,11 @@ class NarrationController extends ChangeNotifier {
       return null;
     }
 
+    _reserve.observe(
+      chunkIndex,
+      result.durationMs,
+      elapsed.elapsedMilliseconds,
+    );
     return audioCache.savePaperChunk(
       pdfSha256: pdfSha256,
       paperId: _activePaper!.id,
@@ -1579,6 +1903,13 @@ class NarrationController extends ChangeNotifier {
   }
 
   Future<void> pause() async {
+    if (_waiting || preparingOpening) {
+      _cancelReserve();
+      _notifySafe();
+      return;
+    }
+    _cancelReserve();
+    _pausedBeforeSound = isSynthesizing;
     _pauseDelayTimer?.cancel();
     _prefetchCancelToken?.cancel();
     if (_status != PlaybackStatus.playing &&
@@ -1606,10 +1937,14 @@ class NarrationController extends ChangeNotifier {
   Future<void> resume() async {
     if (_queue.isEmpty) return;
     if (_status == PlaybackStatus.paused) {
-      if (enablePlatformAudio && !_usingNativeEngine && _audioPlayer != null) {
+      if (!_pausedBeforeSound &&
+          enablePlatformAudio &&
+          !_usingNativeEngine &&
+          _audioPlayer != null) {
         try {
           await _audioPlayer!.resume();
           _status = PlaybackStatus.playing;
+          _fillReserve();
           _updateMediaSession();
           notifyListeners();
           return;
@@ -1625,11 +1960,15 @@ class NarrationController extends ChangeNotifier {
       if (_status == PlaybackStatus.completed) {
         _currentIndex = 0;
       }
-      await playCurrentSegment();
+      await _requestPlay();
     }
   }
 
   Future<void> togglePlayPause() async {
+    if (_waiting) {
+      playNow();
+      return;
+    }
     if (isPlaying || isSynthesizing) {
       await pause();
     } else {
@@ -1729,7 +2068,7 @@ class NarrationController extends ChangeNotifier {
 
   Future<void> setSpeed(double speed) async {
     final clamped = speed.clamp(0.5, 2.5);
-    final wasActive = isPlaying || isSynthesizing;
+    final wasActive = isPlaying || isSynthesizing || _waiting;
     _cancelActiveWorkAndFlush(clearPrebake: true);
     _settings = _settings.copyWith(playbackSpeed: clamped);
     await _persistProgress();
@@ -1737,6 +2076,9 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
     if (wasActive) {
       await playCurrentSegment();
+    } else if (_smart) {
+      if (isPaused) _pausedBeforeSound = true;
+      _prepareOpening();
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -1757,7 +2099,7 @@ class NarrationController extends ChangeNotifier {
   /// cancels any active synthesis/playback queue, flushes stale buffers,
   /// and seamlessly resumes from the exact current sentence.
   Future<void> setVoice(String voiceId) async {
-    final wasActive = isPlaying || isSynthesizing;
+    final wasActive = isPlaying || isSynthesizing || _waiting;
     _cancelActiveWorkAndFlush(clearPrebake: true);
     if (enablePlatformAudio) {
       try {
@@ -1773,6 +2115,9 @@ class NarrationController extends ChangeNotifier {
 
     if (wasActive) {
       await playCurrentSegment();
+    } else if (_smart) {
+      if (isPaused) _pausedBeforeSound = true;
+      _prepareOpening();
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -1819,18 +2164,21 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
   }
 
+  @visibleForTesting
+  void simulateSegmentCompletion() => _handleSegmentFinished();
+
   void _handleSegmentFinished() {
     if (_status != PlaybackStatus.playing) return;
     if (_currentIndex < _queue.length - 1) {
       final pauseMs = _usingNativeEngine
           ? currentSegment?.pauseAfterMs ?? 240
-          : 40;
+          : 0;
       _pauseDelayTimer?.cancel();
       _pauseDelayTimer = Timer(Duration(milliseconds: pauseMs), () {
         if (_status == PlaybackStatus.playing &&
             _currentIndex < _queue.length - 1) {
           _currentIndex++;
-          playCurrentSegment();
+          playCurrentSegment(keepReserve: _smart, advancing: true);
         }
       });
     } else {

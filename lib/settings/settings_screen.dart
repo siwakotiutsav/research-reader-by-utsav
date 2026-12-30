@@ -790,9 +790,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const Divider(),
                     SwitchListTile(
+                      title: const Text('Smart preparation'),
+                      subtitle: const Text(
+                        'Prepare up to 15 seconds of speech as the paper opens. Play waits at most 20 seconds from preparation start for this reserve. Tap Play now to skip the wait. Turn off for instant streaming.',
+                      ),
+                      value: nSet.smartPreparation,
+                      onChanged: nSet.downloadFullAudioForOffline
+                          ? null
+                          : (v) => saveNarration(
+                              nSet.copyWith(smartPreparation: v),
+                            ),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
                       title: const Text('Download Full Audio for Offline'),
                       subtitle: const Text(
-                        'OFF by default (recommended): streams Just-In-Time with a 3-chunk lookahead buffer and lazily caches listened chunks to save CPU & battery. Enable to pre-bake an entire paper for flights or offline travel.',
+                        'Prepare the whole paper instead of a short buffer. Useful when synthesis is slower than playback.',
                       ),
                       value: nSet.downloadFullAudioForOffline,
                       onChanged: (v) {

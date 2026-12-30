@@ -218,3 +218,15 @@ test('Repeated sentence highlights advance to the next line', () => {
   const {chunks} = buildSanitizedChunksFromPages([{pageNumber:1,lines}]);
   assert.deepEqual(chunks.slice(-2).map(c=>c.rects[0].top), lines.slice(-2).map(l=>l.top));
 });
+
+import {durationMs,readyMs,targetMs} from '../src/reserve.js';
+test('Smart reserve uses measured WAV seconds and stops at a hole',()=>{
+  const wav=new ArrayBuffer(32044);
+  const view=new DataView(wav);
+  for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]]) view.setUint32(i,n);
+  for(const [i,n] of [[4,32036],[16,16],[28,16000],[40,32000]]) view.setUint32(i,n,true);
+  assert.equal(durationMs(wav),2000);
+  assert.equal(durationMs(wav.slice(0,200)),0);
+  assert.equal(readyMs(new Map([[0,wav],[2,wav]]),0),2000);
+  assert.deepEqual([targetMs(.2,false),targetMs(.6,false),targetMs(1,false),targetMs(.2,true)],[25000,40000,60000,60000]);
+});

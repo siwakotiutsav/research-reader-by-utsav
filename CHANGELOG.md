@@ -2,6 +2,13 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [2.5.0] - Unreleased
+
+- Prepare a short speech reserve on open, with a 20-second wait budget, early start and manual override.
+- Refill by measured audio time and synthesis speed. Preserve instant streaming and optional full download.
+- Keep useful work across native sentence transitions and avoid an extra timer delay on WAV playback.
+- Give ready speech priority over optional AI and display the playable reserve.
+
 ## [2.4.0] - 2026-12-29
 
 - Default to manual navigation. Follow reading and Locate use the current scale.

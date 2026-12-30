@@ -75,10 +75,18 @@ class MiniAudioPlayer extends StatelessWidget {
                                   : null,
                             ),
                             IconButton.filled(
-                              tooltip: narration.isPlaying ? 'Pause' : 'Play',
+                              tooltip: narration.waitingForReserve
+                                  ? 'Play now'
+                                  : narration.isPlaying ||
+                                        narration.isSynthesizing
+                                  ? 'Pause'
+                                  : 'Play',
                               onPressed: narration.togglePlayPause,
                               icon: Icon(
-                                narration.isPlaying
+                                narration.waitingForReserve
+                                    ? Icons.fast_forward_rounded
+                                    : narration.isPlaying ||
+                                          narration.isSynthesizing
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
                               ),
@@ -147,9 +155,9 @@ class MiniAudioPlayer extends StatelessWidget {
                             children: [
                               Text(
                                 [
-                                  paper?.title,
-                                  narration.statusLabel,
                                   narration.prebakeStatusLabel,
+                                  narration.statusLabel,
+                                  paper?.title,
                                 ].whereType<String>().join(' · '),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

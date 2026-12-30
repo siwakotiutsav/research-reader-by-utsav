@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -109,8 +111,9 @@ class _LibraryShellState extends State<LibraryShell> {
         paper: paper,
         document: parsed,
         mode: ReadingMode.continueReading,
-        autoPlay: autoPlay,
+        autoPlay: false,
       );
+      if (autoPlay) unawaited(narration.resume());
     }
 
     if (!mounted) return;
