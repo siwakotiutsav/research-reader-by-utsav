@@ -4,7 +4,7 @@
 
 **Research Reader by Utsav** is an offline-first, cross-platform academic paper reader and research library featuring native Desktop & Android apps (Flutter + PDFium + SQLite FTS5 + Sherpa-ONNX **Kokoro v1.0 `af_heart`** + **LiteRT-LM** & **`llama.cpp`** on-device AI) AND a **100% client-side PWA Web Companion** (`/web`, deployed via GitHub Pages).
 
-> **Current Version:** `2.3.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Current Version:** `2.4.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
 ---
 
@@ -40,21 +40,31 @@
 
 ## Installation & Setup
 
+### Android migration from 2.3.0 and earlier
+
+The previous Android build used a debug certificate. Version 2.4.0 uses a permanent release key, so Android will reject an in-place update from a different signer. Uninstalling removes app data.
+
+1. Keep the old app installed. In Settings, open **Backup, Cache & Privacy** and choose **Export Full Library Backup (.zip)**. Save it outside app storage and copy it to a computer.
+2. Check that the ZIP opens, contains library_backup.json and includes your PDFs. Ideally test a restore on another device first. **If export fails or the archive is incomplete, do not uninstall.** Older Android builds may fail at the save dialog. Keep the original app and files until you have a verified backup.
+3. Only after verification, remove the old app, install the matching APK and choose **Restore Library from Backup (.zip)**. Check papers, notes and progress. Download voice models again if needed.
+
+Release certificate SHA-256 is 376d8203b868ae65c2c05651f4caa89dbe9f8b8f4692df250b1263fa89d78d0b.
+
 ### 1. Web Companion (Zero Install — Any Browser)
 Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakotiutsav.com.np/research-reader-by-utsav/)** (installable as a PWA on Desktop, iPad, Android, or Chromebook).
 
 ### 2. Native Desktop & Android Installers
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-2.3.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-2.4.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-2.3.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-2.4.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-2.3.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-2.4.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-2.3.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-2.3.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-2.4.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-2.4.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
 
 ### 3. Voice & On-Device AI Setup
 - **Kokoro (`af_heart`) Voice (All Native Platforms):** Click **Install Kokoro (`af_heart`)** in the Setup Wizard (~114 MB, Apache 2.0). Android uses INT8 + **XNNPACK CPU** tuned to performance cores by default (opt-in experimental NNAPI toggle in Settings, default OFF).

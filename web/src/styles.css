@@ -357,3 +357,26 @@ body {
 .hidden {
   display: none !important;
 }
+
+body { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+body > header, .palette-stripe { flex: none; }
+.workspace { width: 100%; padding-bottom: 16px; flex: 1; overflow: auto; min-height: 0; }
+.pdf-page-wrapper, .pdf-page-wrapper canvas, #position { width: 100%; }
+.player-bar { position: static; flex: none; max-height: 46dvh; overflow: auto; padding: 8px 14px; }
+.player-options, .player-transport { flex-wrap: wrap; max-width: 100%; }
+.player-options select { min-width: 0; max-width: 100%; }
+.player-bar.expanded .player-info { flex-basis: 100%; }
+.expanded .now-sub { white-space: normal; overflow-wrap: anywhere; font-size: 16px; }
+@media (max-width: 720px), (max-height: 540px) {
+  body > header { max-height: 22dvh; overflow: auto; }
+  .player-bar, .player-options { gap: 4px; }
+  .player-info { flex-basis: 100%; }
+  .player-bar button, .player-bar select { min-height: 40px; }
+  .viewer-stage { padding: 4px; }
+}
+
+/* Reserve the buffer label before playback so status updates never move the PDF. */
+.status-left { flex: 1 1 300px; min-width: 0; display: grid; gap: 4px; }
+.status-left .badge { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#prebake-badge.hidden { display: block !important; visibility: hidden; min-height: 26px; }
+.play-btn { min-width: 90px; }

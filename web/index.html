@@ -102,6 +102,7 @@
 
     <footer id="player-bar" class="player-bar hidden">
       <div class="player-info">
+        <input id="position" type="range" min="0" value="0" aria-label="Sentence">
         <div id="now-reading-title" class="now-title">No paper loaded</div>
         <div id="now-reading-sub" class="now-sub">Click Listen or tap any sentence on the PDF</div>
       </div>
@@ -114,6 +115,9 @@
       </div>
 
       <div class="player-options">
+        <label><input type="checkbox" id="follow"> Follow reading</label>
+        <button class="btn-outline" id="locate">Locate</button>
+        <button class="btn-outline" id="expand" aria-expanded="false">Expand</button>
         <select id="voice-select" aria-label="Kokoro Voice">
           <option value="af_heart" selected>Kokoro · af_heart (Default)</option>
           <option value="af_bella">Kokoro · af_bella</option>
@@ -128,6 +132,15 @@
           <option value="1.25">1.25x</option>
           <option value="1.5">1.5x</option>
         </select>
+      </div>
+      <div class="filters" hidden>
+        <strong>Narrate</strong>
+        <label><input type="checkbox" name="figures" checked>Figures</label>
+        <label><input type="checkbox" name="tables" checked>Tables</label>
+        <label><input type="checkbox" name="footnotes">Footnotes</label>
+        <label><input type="checkbox" name="references">References</label>
+        <label><input type="checkbox" name="appendices">Appendices</label>
+        <label><input type="checkbox" name="equations" checked>Equations</label>
       </div>
     </footer>
 

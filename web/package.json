@@ -1,6 +1,6 @@
 {
   "name": "research-reader-web-companion",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "type": "module",
   "description": "100% client-side PWA Web Companion for Research Reader by Utsav (PDF.js + Kokoro-82M WebGPU/WASM + siwakotiutsav.com.np palettes).",

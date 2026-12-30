@@ -80,7 +80,16 @@ export function cleanAcademicText(raw) {
 }
 
 export function prepareSpokenText(displayText) {
-  let spoken = displayText;
+  let spoken = displayText
+    .replace(/\bE\s*=\s*mc²(?![\p{L}\p{N}])/gu, 'E equals m c squared')
+    .replace(/([a-zA-Z])²/g, '$1 squared')
+    .replace(/([a-zA-Z])³/g, '$1 cubed')
+    .replace(/(\d+(?:\.\d+)?)\s*×\s*10⁻([¹²³⁴⁵⁶⁷⁸⁹⁰]+)/g,
+      (_, n, power) => n + ' times ten to the negative ' +
+        [...power].map(c => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join(''))
+    .replace(/[αβγΔλπμΩ]/g, c => ' ' + ({
+      α:'alpha', β:'beta', γ:'gamma', Δ:'delta', λ:'lambda', π:'pi', μ:'mu', Ω:'omega'
+    })[c] + ' ');
   for (const [re, rep] of ABBR_EXPANSIONS) {
     spoken = spoken.replace(re, rep);
   }
@@ -215,6 +224,35 @@ export function sortLinesColumnAware(lines, { pageNumber = 2 } = {}) {
 
   const orderedFront = sortLinesRowMajor(frontLines);
 
+  // Accept thirds only with three sustained, overlapping tracks and two clear gutters.
+  const thirds = [[], [], []];
+  for (const line of bodyLines) {
+    const col = Math.floor(3 * (line.left + line.right) / 2);
+    if (thirds[col] && line.right - line.left >= .14 && line.left >= col/3 - .005 &&
+        line.right <= (col+1)/3 + .005) thirds[col].push(line);
+  }
+  if (thirds.every(group => group.length >= 4) &&
+      thirds.flat().length >= bodyLines.length * .75 &&
+      Math.min(...thirds.map(group => Math.max(...group.map(l => l.bottom)))) -
+      Math.max(...thirds.map(group => Math.min(...group.map(l => l.top)))) > .12) {
+    const result = [...orderedFront];
+    const tracks = [[], [], []];
+    function flush() {
+      for (const track of tracks) result.push(...track.splice(0));
+    }
+    for (const line of sortLinesRowMajor(bodyLines)) {
+      if ([1/3,2/3].some(x => line.left < x-.025 && line.right > x+.025)) {
+        flush();
+        result.push(line);
+      } else {
+        const col = Math.min(2, Math.floor(3 * (line.left + line.right) / 2));
+        tracks[col].push({...line, col});
+      }
+    }
+    flush();
+    return result;
+  }
+
   // Pass 1: 100-bin X-occupancy histogram + Tall-Box Gate
   const narrow = bodyLines.filter(
     (l) => l.right - l.left < 0.54 && l.top >= 0.07 && l.bottom <= 0.92 && l.text.trim().length >= 5
@@ -342,11 +380,29 @@ export function sortLinesColumnAware(lines, { pageNumber = 2 } = {}) {
  */
 export function buildSanitizedChunksFromPages(
   pages,
-  { fallbackTitle = 'Research Paper', skipReferences = true, skipTrailing = true } = {}
+  { fallbackTitle = 'Research Paper', skipReferences = true, skipTrailing = true, figures = true, tables = true,
+    footnotes = false, appendices = false, equations = true } = {}
 ) {
   const orderedLines = [];
+  const margins = new Map();
+  const marginKey = line => line.top < .065 || line.bottom > .94
+    ? line.text.trim().toLowerCase().replace(/\s+\d+$/, '') : '';
+  for (const page of pages) {
+    for (const key of new Set(page.lines.map(marginKey))) {
+      if (key && key.length < 120) margins.set(key, (margins.get(key) || 0) + 1);
+    }
+  }
   for (const pg of pages) {
-    const sorted = sortLinesColumnAware(pg.lines, { pageNumber: pg.pageNumber });
+    const sizes = pg.lines.map(l => l.fontSize || 10).sort((a,b) => a-b);
+    const typical = sizes[Math.floor(sizes.length/2)];
+    const filtered = pg.lines.filter(l => {
+      const t = l.text.trim();
+      if (marginKey(l) && (PAGE_NUM_ONLY_RE.test(t) ||
+          (margins.get(marginKey(l)) >= 2 && !(pg.pageNumber === 1 && l.fontSize > typical)))) return false;
+      if (!footnotes && l.top > .85 && l.fontSize < typical*.9 && /^(?:\d{1,2}\s|[*†‡])/.test(t)) return false;
+      return !/^(?:doi:\s*10\.|https?:\/\/doi\.org\/10\.|orcid:\s*\d|©\s*\d{4}|(?:received|accepted)\s+\d{1,2}\s+\w+\s+\d{4}|\S+@\S+\.\S+$)/i.test(t);
+    });
+    const sorted = sortLinesColumnAware(filtered, { pageNumber: pg.pageNumber });
     for (const line of sorted) {
       orderedLines.push({ ...line, pageNumber: pg.pageNumber });
     }
@@ -465,26 +521,31 @@ export function buildSanitizedChunksFromPages(
     if (cleaned && !looksLikeRawTableCells(cleaned)) {
       const sentences = splitAcademicSentences(cleaned);
       let cursor = 0;
+      let sourceCursor = 0;
       for (const sentence of sentences) {
         const pos = cleaned.indexOf(sentence, cursor);
         const sStart = pos >= 0 ? pos : cursor;
         const sEnd = sStart + sentence.length;
         cursor = sEnd;
 
-        // Map sentence back to original line bounding boxes via anchor words
-        const words = sentence
-          .split(/\s+/)
-          .map((w) => w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
-          .filter((w) => w.length >= 2);
-        let mappedStart = Math.floor((sStart / Math.max(1, cleaned.length)) * joined.length);
-        let mappedEnd = Math.ceil((sEnd / Math.max(1, cleaned.length)) * joined.length);
-        if (words.length > 0) {
-          const aStart = words.slice(0, 3).join(' ');
-          const hitS = joined.indexOf(aStart, Math.max(0, mappedStart - 60));
-          if (hitS >= 0) mappedStart = hitS;
-          const aEnd = words.slice(-3).join(' ');
-          const hitE = joined.indexOf(aEnd, mappedStart);
-          if (hitE >= 0) mappedEnd = hitE + aEnd.length;
+        // Unchanged paragraphs have exact offsets, even for repeated sentences.
+        let mappedStart = sStart;
+        let mappedEnd = sEnd;
+        if (joined !== cleaned) {
+          const exact = joined.indexOf(sentence, sourceCursor);
+          if (exact >= 0) {
+            mappedStart = exact;
+            mappedEnd = exact + sentence.length;
+          } else {
+            mappedStart = Math.max(sourceCursor, Math.floor(sStart * joined.length / cleaned.length));
+            mappedEnd = Math.ceil(sEnd * joined.length / cleaned.length);
+            const words = sentence.split(/\s+/);
+            const first = joined.indexOf(words[0], sourceCursor);
+            if (first >= 0 && first < mappedEnd) mappedStart = first;
+            const last = joined.indexOf(words.at(-1), Math.max(mappedStart, mappedEnd - 60));
+            if (last >= 0 && last < mappedEnd + 60) mappedEnd = last + words.at(-1).length;
+          }
+          sourceCursor = mappedEnd;
         }
         const matchedRects = lineMeta
           .filter((m) => m.end > mappedStart && m.start < mappedEnd)
@@ -531,13 +592,19 @@ export function buildSanitizedChunksFromPages(
     if (REFERENCES_HEADING_RE.test(t)) {
       flushParagraph();
       reachedReferences = true;
-      if (skipReferences) break;
+      if (skipReferences && !appendices) break;
     }
-    if (reachedReferences && skipReferences) break;
+    if (appendices && /^append(?:ix|ices)\b/i.test(t)) {
+      reachedReferences = false;
+      inSkippedTrailing = false;
+    }
+    if (reachedReferences && skipReferences) continue;
+    if (!equations && /^[\p{L}\d\s+\-*/²³()=]+$/u.test(t) && t.includes('=') &&
+        !/[a-z]{4}/i.test(t)) continue;
 
     if (TRAILING_BOILERPLATE_RE.test(t)) {
       flushParagraph();
-      inSkippedTrailing = skipTrailing;
+      inSkippedTrailing = skipTrailing && !(appendices && /^append(?:ix|ices)\b/i.test(t));
       if (inSkippedTrailing) continue;
     } else if (SECTION_HEADING_RE.test(t)) {
       inSkippedTrailing = false;
@@ -595,6 +662,7 @@ export function buildSanitizedChunksFromPages(
           captionRects[0].bottom = Math.max(captionRects[0].bottom, row.bottom);
         }
       }
+      if (isTable ? !tables : !figures) continue;
       const cleanCap = cleanAcademicText(t);
       const summaryText = isTable
         ? `Table summary: ${cleanCap}`

@@ -71,6 +71,15 @@ export class WebAudioCache {
     return this._dbPromise;
   }
 
+  remember(key, buffer) {
+    this.memory.delete(key);
+    this.memory.set(key, buffer);
+    // IndexedDB remains the source of truth for persistent sessions.
+    if (this.useIndexedDb && !this.ephemeralMode && this.memory.size > 16) {
+      this.memory.delete(this.memory.keys().next().value);
+    }
+  }
+
   async get(key) {
     if (this.memory.has(key)) return this.memory.get(key);
     if (this.ephemeralMode) return null;
@@ -81,7 +90,7 @@ export class WebAudioCache {
         const tx = db.transaction(CHUNK_STORE, 'readonly');
         const req = tx.objectStore(CHUNK_STORE).get(key);
         req.onsuccess = () => {
-          if (req.result) this.memory.set(key, req.result);
+          if (req.result) this.remember(key, req.result);
           resolve(req.result || null);
         };
         req.onerror = () => resolve(null);
@@ -92,7 +101,7 @@ export class WebAudioCache {
   }
 
   async put(key, arrayBuffer) {
-    this.memory.set(key, arrayBuffer);
+    this.remember(key, arrayBuffer);
     if (this.ephemeralMode) return;
     const db = await this._openDb();
     if (!db) return;

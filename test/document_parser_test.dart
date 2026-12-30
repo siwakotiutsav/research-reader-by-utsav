@@ -7,6 +7,81 @@ void main() {
   const parser = ScientificDocumentParser();
 
   group('ScientificDocumentParser', () {
+    test('orders sustained thirds before and after a full-width heading', () {
+      final spans = <ExtractedTextSpan>[];
+      for (var row = 0; row < 6; row++) {
+        for (var col = 0; col < 3; col++) {
+          final left = 30.0 + col * 190;
+          final top = 100.0 + row * 75;
+          spans.add(
+            ExtractedTextSpan(
+              text: 'We measured sample $col in trial $row.',
+              left: left,
+              right: left + 155,
+              top: top,
+              bottom: top + 12,
+              fontSize: 11,
+            ),
+          );
+        }
+      }
+      spans.add(
+        const ExtractedTextSpan(
+          text: 'Discussion',
+          left: 30,
+          right: 570,
+          top: 285,
+          bottom: 302,
+          fontSize: 15,
+        ),
+      );
+      final result = parser.parse(
+        paperId: 'thirds',
+        layout: ExtractedDocumentLayout(
+          pages: [
+            ExtractedPageLayout(
+              pageNumber: 1,
+              pageWidth: 600,
+              pageHeight: 800,
+              spans: const [
+                ExtractedTextSpan(
+                  text: 'Study of light',
+                  left: 50,
+                  right: 550,
+                  top: 75,
+                  bottom: 100,
+                  fontSize: 22,
+                ),
+                ExtractedTextSpan(
+                  text: 'Abstract',
+                  left: 50,
+                  right: 150,
+                  top: 140,
+                  bottom: 155,
+                  fontSize: 13,
+                ),
+              ],
+            ),
+            ExtractedPageLayout(
+              pageNumber: 2,
+              pageWidth: 600,
+              pageHeight: 800,
+              spans: spans,
+            ),
+          ],
+        ),
+      );
+      final text = result.blocks.map((b) => b.cleanText).join(' ');
+      final positions = [
+        'sample 0 in trial 2',
+        'sample 1 in trial 0',
+        'sample 2 in trial 2',
+        'Discussion',
+        'sample 0 in trial 3',
+      ].map((s) => text.indexOf(s)).toList();
+      expect(positions.every((p) => p >= 0), isTrue, reason: text);
+      expect(positions, orderedEquals([...positions]..sort()));
+    });
     test('extracts title, first author, abstract, nested sections, discussion, conclusion, and stops at references', () {
       final page1 = ExtractedPageLayout(
         pageNumber: 1,

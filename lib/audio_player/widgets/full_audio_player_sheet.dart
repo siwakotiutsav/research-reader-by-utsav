@@ -122,8 +122,7 @@ class FullAudioPlayerSheet extends StatelessWidget {
                       const SizedBox(height: 10),
                       Text(
                         seg?.displayText ?? '',
-                        maxLines: 6,
-                        overflow: TextOverflow.ellipsis,
+
                         style: theme.textTheme.bodyLarge?.copyWith(
                           height: 1.55,
                         ),

@@ -6,6 +6,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ai_engine/android_litert_lm_service.dart';
 import '../ai_engine/android_mlkit_genai_service.dart';
@@ -156,7 +157,45 @@ class NarrationController extends ChangeNotifier {
        _smartNarrationProvider = smartNarrationProviderOverride {
     if (enablePlatformAudio) {
       _initAudioSubsystem();
+      unawaited(_restoreFollow());
     }
+  }
+
+  bool _followReading = false;
+  bool get followReading => _followReading;
+  int _locateRequest = 0;
+  int get locateRequest => _locateRequest;
+  bool _followChanged = false;
+
+  Future<void> _restoreFollow() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_followChanged || _isDisposed) return;
+      _followReading = prefs.getBool('reader.follow') ?? false;
+      _notifySafe();
+    } catch (_) {
+      // Preferences can be unavailable on first launch.
+    }
+  }
+
+  Future<void> toggleFollow() async {
+    _followChanged = true;
+    _followReading = !_followReading;
+    if (_followReading) _locateRequest++;
+    _notifySafe();
+    if (enablePlatformAudio) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('reader.follow', _followReading);
+      } catch (_) {
+        // Keep the current session usable without preference storage.
+      }
+    }
+  }
+
+  void locateSentence() {
+    _locateRequest++;
+    _notifySafe();
   }
 
   final ResearchRepository repository;
@@ -568,8 +607,14 @@ class NarrationController extends ChangeNotifier {
       final idx = entry.key;
       final cached = entry.value;
       if (idx < 0 || idx >= updatedQueue.length) continue;
+      final segment = updatedQueue[idx];
+      if (cached.displayText != segment.displayText ||
+          (!cached.isAiSummarized &&
+              cached.phrasedText != segment.spokenText)) {
+        continue;
+      }
       final wavFile = File(cached.audioPath);
-      if (!await wavFile.exists()) continue;
+      if (!await wavFile.exists() || await wavFile.length() <= 44) continue;
       if (_isDisposed ||
           _cacheVoiceEpoch != expectedEpoch ||
           _activePaper?.id != expectedPaperId ||
@@ -1323,15 +1368,17 @@ class NarrationController extends ChangeNotifier {
       cancelPrebake:
           !_settings.downloadFullAudioForOffline || !hasInstantCachedWav,
     );
+    final token = _playbackSessionToken;
     _prefetchRingBuffer.addAll(preservedLookahead);
     if (enablePlatformAudio) {
       try {
-        await _nativeEngine.stop();
+        if (_usingNativeEngine) await _nativeEngine.stop();
+        if (token != _playbackSessionToken) return;
         await _audioPlayer?.stop();
       } catch (_) {}
     }
 
-    final token = _playbackSessionToken;
+    if (token != _playbackSessionToken || _isDisposed) return;
     final cancelToken = CancellationToken();
     _activeCancelToken = cancelToken;
 
@@ -1385,7 +1432,13 @@ class NarrationController extends ChangeNotifier {
             _usingNativeEngine = false;
             if (enablePlatformAudio && _audioPlayer != null) {
               await _audioPlayer!.setVolume(_settings.volume.clamp(0.0, 1.0));
+              if (token != _playbackSessionToken || cancelToken.isCancelled) {
+                return;
+              }
               await _audioPlayer!.play(DeviceFileSource(wavFile.path));
+              if (token != _playbackSessionToken || cancelToken.isCancelled) {
+                return;
+              }
             }
             _status = PlaybackStatus.playing;
             _updateMediaSession();
@@ -1468,6 +1521,7 @@ class NarrationController extends ChangeNotifier {
         pdfSha256: pdfSha256,
         voiceId: voice.id,
         chunkId: chunkIndex,
+        expectedText: segment.spokenText,
         expectedSpeed: _settings.playbackSpeed,
       );
       if (existingPaperWav != null) return existingPaperWav;

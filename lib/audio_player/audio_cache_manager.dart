@@ -269,6 +269,7 @@ class AudioCacheManager {
     required String pdfSha256,
     required String voiceId,
     required int chunkId,
+    String? expectedText,
     double? expectedSpeed,
   }) async {
     if (pdfSha256.trim().isEmpty) return null;
@@ -278,7 +279,8 @@ class AudioCacheManager {
       expectedSpeed: expectedSpeed,
     );
     final entry = manifest?.chunks[chunkId];
-    if (entry != null) {
+    if (entry != null &&
+        (expectedText == null || expectedText == entry.phrasedText)) {
       final f = File(entry.audioPath);
       if (await f.exists() && await f.length() > 44) {
         return f;

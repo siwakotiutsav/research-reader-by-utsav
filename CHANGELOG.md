@@ -2,6 +2,12 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [2.4.0] - 2026-12-29
+
+- Default to manual navigation. Follow reading and Locate use the current scale.
+- Add compact sentence controls and preview, cache text checks and column handling.
+- Defer offscreen web canvases and add optional local browser timings.
+
 ## [2.3.0] - 2026-12-29
 
 ### Changed & Added (Instant JIT Streaming + 3-Chunk Lookahead Buffer)
