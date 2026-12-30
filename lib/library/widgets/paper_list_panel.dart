@@ -571,7 +571,7 @@ class _PaperListPanelState extends State<PaperListPanel> {
                       gridDelegate:
                           const SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 340,
-                            mainAxisExtent: 204,
+                            mainAxisExtent: 236,
                             crossAxisSpacing: 12,
                             mainAxisSpacing: 12,
                           ),
@@ -656,10 +656,15 @@ class _PaperListPanelState extends State<PaperListPanel> {
     final theme = Theme.of(context);
     final selected = library.selectedPaperId == paper.id;
     final bulkChecked = library.bulkSelectedIds.contains(paper.id);
-    final paperTags = library.tags
-        .where((t) => paper.tagIds.contains(t.id))
-        .take(3)
-        .toList();
+    final paperTags = [
+      ResearchTag(
+        id: 'workflow',
+        name: library.statusOf(paper),
+        createdAt: paper.importedAt,
+        colorHex: '#2563EB',
+      ),
+      ...library.tags.where((t) => paper.tagIds.contains(t.id)).take(2),
+    ];
 
     final card = Card(
       color: selected
@@ -751,30 +756,32 @@ class _PaperListPanelState extends State<PaperListPanel> {
               if (paperTags.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: paperTags.map((ResearchTag t) {
-                      final c = AppColors.fromHex(t.colorHex);
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          t.name,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: c,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      spacing: 6,
+                      children: paperTags.map((ResearchTag t) {
+                        final c = AppColors.fromHex(t.colorHex);
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
                           ),
-                        ),
-                      );
-                    }).toList(),
+                          decoration: BoxDecoration(
+                            color: c.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            t.name,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: c,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
                   ),
                 ),
               Row(

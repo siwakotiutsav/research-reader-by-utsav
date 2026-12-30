@@ -91,7 +91,15 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
   }
 
   Future<void> _bootstrap() async {
-    await _libraryController.initialize();
+    try {
+      await _libraryController.initialize(
+        startWatching: widget.enableStartupChecks,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      rethrow;
+    }
+    if (!mounted) return;
     _narrationController.updateSettings(_libraryController.settings.narration);
 
     // Pre-warm EVERYTHING at app launch (zero import lag):
@@ -116,7 +124,9 @@ class _ResearchReaderAppState extends State<ResearchReaderApp> {
     _narrationController.dispose();
     _localGgufService.dispose();
     _libraryController.dispose();
-    _dbHelper.close();
+    if (widget.databaseHelper == null) {
+      unawaited(_dbHelper.close());
+    }
     super.dispose();
   }
 

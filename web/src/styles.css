@@ -387,12 +387,13 @@ body > header, .palette-stripe { flex: none; }
 #order-editor section { max-height:48dvh; margin:12px 0; overflow:auto; }
 #order-editor section div { display:flex; align-items:center; gap:5px; padding:10px 0; border-top:1px solid var(--border); }
 #order-editor span { flex:1; overflow-wrap:anywhere; }
-.invert-pdf .pdf-page-wrapper canvas { filter:invert(1) hue-rotate(180deg) contrast(.95) brightness(1) contrast(1.053); }
+.invert-pdf .pdf-page-wrapper canvas { filter:invert(1) hue-rotate(180deg) contrast(0.95) contrast(1.053); }
 .invert-pdf .pdf-page-wrapper { background:#000; }
 .player-bar .player-info { flex-basis:100%; }
 .player-bar .now-sub { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-height:1.35; min-height:2.7em; white-space:normal; overflow-wrap:anywhere; color:var(--text); font-size:16px; }
 #ready-pill { color:var(--primary); background:color-mix(in srgb,currentColor 11%,transparent); padding:7px 10px; font-size:13px; font-weight:700; border-radius:20px; white-space:nowrap; }
-#ready-pill.low { color:light-dark(#9a5500,#ffc44e); }
+#ready-pill.low { color:#9a5500; }
+[data-theme=dark] #ready-pill.low { color:#ffc44e; }
 .quick-options,.invert-control { display:flex; align-items:center; gap:8px; font-size:13px; }
 .quick-options { flex-wrap:wrap; }
 #position { appearance:none; display:block; height:6px; margin:7px 0 10px; border-radius:6px; background:linear-gradient(to right,var(--primary) var(--played,0%),color-mix(in srgb,var(--primary) 34%,transparent) var(--played,0%) var(--ready,0%),var(--border) var(--ready,0%)); }

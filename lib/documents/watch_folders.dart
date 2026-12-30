@@ -123,12 +123,9 @@ class WatchFolders {
             final hash = path.startsWith('content://')
                 ? (await watchChannel.invokeMethod<String>('hash', path))!
                 : await HashUtils.sha256File(File(path));
-            final existing = await db.query(
-              'papers',
-              where: 'file_path=? OR file_hash=?',
-              whereArgs: [path, hash, path],
-              orderBy: 'CASE WHEN file_path = ? THEN 0 ELSE 1 END',
-              limit: 1,
+            final existing = await db.rawQuery(
+              'SELECT id,file_hash,file_path FROM papers WHERE file_path=? OR file_hash=? ORDER BY CASE WHEN file_path=? THEN 0 ELSE 1 END LIMIT 1',
+              [path, hash, path],
             );
             final id = existing.isEmpty
                 ? const Uuid().v4()

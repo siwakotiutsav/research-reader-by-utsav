@@ -262,3 +262,37 @@ test('Equation and figure switches remove narration without swallowing results',
   assert.equal(explainEquation('p = 0.005'),null);
   assert.equal(explainEquation('S = ∑ x (2)'),'Equation 2 contains a sum.');
 });
+
+import {cleanRaisedSpans} from '../src/paper.js';
+import {dockProgress} from '../src/reserve.js';
+test('Read all dash variants and preserve scientific powers',()=>{
+  for(const dash of ['-','–','—','−']){
+    assert.equal(prepareSpokenText('7'+dash+'10%'),'7 to 10 percent');
+    assert.equal(prepareSpokenText('2020'+dash+'2024'),'2020 to 2024');
+    assert.equal(prepareSpokenText('3.5'+dash+'4.2'),'3.5 to 4.2');
+  }
+  assert.equal(prepareSpokenText(cleanAcademicText('m² cm⁻³ 10^5 x^2')),'m squared cm to the power of minus 3 10 to the power of 5 x squared');
+});
+test('Baseline geometry distinguishes references from powers and ordinary numbers',()=>{
+  const run=(text,left,bottom,fontSize)=>({text,left,right:left+.1,bottom,top:bottom-fontSize/800,fontSize});
+  for(const ref of ['1','2,3','4–7']){
+    const lines=cleanRaisedSpans([run('Studies',.05,.2,12),run(ref,.151,.193,7),run('10',.3,.2,12),run('5',.401,.193,7),run('6',.6,.2,7)]);
+    assert.deepEqual(lines.map(l=>l.text),['Studies','10^5','6']);
+  }
+});
+test('Abstract takes priority over unrelated front matter and bottom notes are optional',()=>{
+  const line=(text,top,fontSize=11)=>({text,top,bottom:top+.02,left:.1,right:.9,fontSize});
+  const pages=[{pageNumber:1,lines:[line('New Clinical Study',.06,23),line('Alice Smith & Bob Green',.12,13),line('Methods',.2),line('Received 21 May 2024',.24),line('Abstract: Results were reliable.',.31),line('1. Introduction',.4),line('This is the main text.',.5),line('Small explanatory note.',.88,8)]}];
+  const read=footnotes=>buildSanitizedChunksFromPages(pages,{footnotes}).chunks.map(c=>c.displayText);
+  assert.deepEqual(read(false).slice(0,2),['New Clinical Study. By Alice Smith et al.','Abstract']);
+  assert.doesNotMatch(read(false).join(' '),/Bob|Received|Small explanatory/);
+  assert.match(read(true).join(' '),/Small explanatory/);
+});
+test('Dock reports only contiguous seconds and separate playback and ready positions',()=>{
+  const wav=new ArrayBuffer(32044), view=new DataView(wav);
+  for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]])view.setUint32(i,n);
+  for(const [i,n] of [[4,32036],[16,16],[28,16000],[40,32000]])view.setUint32(i,n,true);
+  const audio=new Map([[1,wav],[3,wav]]);
+  assert.deepEqual(dockProgress(0,4,.5,true,audio,false),{played:.125,ready:.5,label:'2s ready',low:true});
+  assert.equal(dockProgress(0,4,.5,true,audio,true).label,'Offline Ready');
+});

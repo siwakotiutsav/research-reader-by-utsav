@@ -236,6 +236,7 @@ void main() {
         home: Scaffold(
           body: Column(
             children: [
+              LiveSentence(text: "Current live sentence."),
               ReadyPill(ms: 38900, offline: false),
               ReadyPill(ms: 700, offline: true),
               PaperProgress(played: .2, ready: .4),
@@ -244,6 +245,7 @@ void main() {
         ),
       ),
     );
+    expect(find.text('Current live sentence.'), findsOneWidget);
     expect(find.text('● 38s ready'), findsOneWidget);
     expect(find.text('● Offline Ready'), findsOneWidget);
     expect(

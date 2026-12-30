@@ -257,7 +257,7 @@ for(const box of inversion)box.onchange=()=>{
 function updateDock(){
   const total=currentChunks.length;
   const fraction=currentAudio?.duration?currentAudio.currentTime/currentAudio.duration:0;
-  const offline=total>0&&prebakedIndices.size===total;
+  const offline=total>0&&prebakedIndices.size===total&&!cache.ephemeralMode;
   const stats=dockProgress(currentIndex,total,fraction,!!currentAudio,lookaheadBuffer,offline);
   const pill=document.querySelector('#ready-pill');
   pill.textContent='● '+stats.label;

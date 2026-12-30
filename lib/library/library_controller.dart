@@ -89,6 +89,7 @@ class LibraryController extends ChangeNotifier {
           : 'Rescan · ${report.changed} updated';
       if (report.changed > 0 && !_closed) {
         await reloadAll();
+        if (_closed) return;
       }
     } catch (_) {
       scanMessage = 'Folder unavailable';
@@ -144,7 +145,7 @@ class LibraryController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> initialize() async {
+  Future<void> initialize({bool startWatching = true}) async {
     _isLoading = true;
     notifyListeners();
 
@@ -163,6 +164,7 @@ class LibraryController extends ChangeNotifier {
         ('Reference', '#475569'),
       ];
       for (final (name, color) in defaults) {
+        if (_closed) return;
         await repository.upsertTag(
           ResearchTag(
             id: _uuid.v4(),
@@ -182,16 +184,21 @@ class LibraryController extends ChangeNotifier {
       }
     }
 
-    await watches.detect();
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(minutes: 5), (_) => scanFolders());
-    unawaited(scanFolders());
+    if (_closed) return;
+    if (startWatching) {
+      await watches.detect();
+      if (_closed) return;
+      _timer?.cancel();
+      _timer = Timer.periodic(const Duration(minutes: 5), (_) => scanFolders());
+      unawaited(scanFolders());
+    }
     _isLoading = false;
     notifyListeners();
   }
 
   Future<void> reloadAll() async {
     workflow = await watches.labels();
+    if (_closed) return;
     _papers = await repository.getAllPapers(includeTrashed: true);
     _collections = await repository.getAllCollections();
     _tags = await repository.getAllTags();
@@ -610,6 +617,19 @@ class LibraryController extends ChangeNotifier {
       repository.getParsedDocument(paperId);
 
   Future<void> saveParsedDocumentEdits(ParsedDocument doc) async {
+    final paper = await repository.getPaperById(doc.paperId);
+    if (paper != null && !paper.isParsed && paper.pageCount == 0) {
+      await repository.updatePaperMetadata(
+        paper.copyWith(
+          title: doc.detectedTitle.isEmpty ? paper.title : doc.detectedTitle,
+          authors: doc.detectedAuthors,
+          publicationYear: doc.detectedYear,
+          doi: doc.detectedDoi,
+          abstractText: doc.detectedAbstract,
+          keywords: doc.detectedKeywords,
+        ),
+      );
+    }
     await repository.saveParsedDocument(doc);
     await reloadAll();
   }

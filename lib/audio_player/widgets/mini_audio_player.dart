@@ -185,17 +185,11 @@ class MiniAudioPlayer extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall,
                               ),
-                              AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 140),
-                                child: Text(
-                                  seg?.displayText ??
-                                      narration.statusMessage ??
-                                      '',
-                                  key: ValueKey(seg?.displayText),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyLarge,
-                                ),
+                              LiveSentence(
+                                text:
+                                    seg?.displayText ??
+                                    narration.statusMessage ??
+                                    '',
                               ),
                             ],
                           ),
@@ -205,15 +199,30 @@ class MiniAudioPlayer extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             preview,
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minWidth: constraints.maxWidth,
-                                ),
-                                child: Center(child: controls),
+                            if (constraints.maxWidth >= 640)
+                              controls
+                            else
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Wrap(
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    alignment: WrapAlignment.center,
+                                    children: controls.children
+                                        .take(4)
+                                        .toList(),
+                                  ),
+                                  SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: controls.children
+                                          .skip(4)
+                                          .toList(),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
                           ],
                         );
                       },
@@ -316,4 +325,20 @@ class PaperProgress extends StatelessWidget {
       ],
     );
   }
+}
+
+class LiveSentence extends StatelessWidget {
+  const LiveSentence({required this.text, super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 140),
+    child: Text(
+      text,
+      key: ValueKey(text),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodyLarge,
+    ),
+  );
 }
