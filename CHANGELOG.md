@@ -2,6 +2,18 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [2.3.0] - 2026-12-29
+
+### Changed & Added (Instant JIT Streaming + 3-Chunk Lookahead Buffer)
+- **Removed Upfront Full-Paper Synthesis Blocker on Import:**
+  - Importing a PDF immediately renders Page 1, runs millisecond academic sanitization on Page 1 (Chunk 0 & Chunk 1), and extracts remaining pages' text + bounding boxes in the background without saturating CPU/battery with upfront full-paper TTS.
+- **Just-In-Time (JIT) Streaming + 3-Chunk Lookahead Buffer (`[N+1, N+2, N+3]`):**
+  - Pressing **Listen** or tapping any sentence immediately synthesizes only that target chunk on Priority 0 (~1s startup) using the pre-warmed singleton Kokoro (`af_heart`) engine, while a quiet single background worker fills only the next 3 chunks (`JIT Buffer · 3/3 ahead`) and pauses once full.
+  - Jumping to another sentence, seeking, or switching voices cancels in-flight lookahead, flushes stale queue entries (keeping Kokoro warm in memory), and refills `[target+1..target+3]` seamlessly across Native and `/web`.
+- **Lazy Persistent Cache + Opt-In "Download Full Audio for Offline":**
+  - Quietly caches every synthesized chunk to local storage (`appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` on Native; IndexedDB honoring Clear-on-Close on `/web`) so re-reading previously listened sections has zero synthesis wait.
+  - Added optional **"Download Full Audio for Offline"** toggle (OFF by default) in Settings and `/web` for pre-baking an entire paper before flights or offline travel.
+
 ## [2.2.0] - 2026-12-29
 
 ### Added & Upgraded (Performance & Multi-Column Accuracy)

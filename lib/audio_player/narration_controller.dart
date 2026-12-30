@@ -172,19 +172,22 @@ class NarrationController extends ChangeNotifier {
   final SmartNarrationProvider? _smartNarrationProvider;
   final bool enablePlatformAudio;
 
-  /// Ring buffer holding prefetched WAV files for immediate 0ms playback.
-  static const int prefetchWindowSize = 3;
+  /// Ring buffer holding ONLY the 3-chunk lookahead window `[N+1, N+2, N+3]`
+  /// for gapless sentence-to-sentence playback with low CPU, RAM, and battery.
+  static const int lookaheadWindowSize = 3;
+  static const int prefetchWindowSize = lookaheadWindowSize;
   final Map<int, File> _prefetchRingBuffer = <int, File>{};
 
-  /// Tracks ALL chunk indices baked into `appCacheDir/papers/<pdf_sha256>/<voice_id>/`
-  /// for the active paper + voice so pressing Listen plays with zero synthesis wait
-  /// and never stops early mid-paper.
+  /// Tracks chunk indices lazily cached on disk in
+  /// `appCacheDir/papers/<pdf_sha256>/<voice_id>/` (re-reading serves directly
+  /// from cache with zero re-synthesis).
   final Set<int> _prebakedIndices = <int>{};
   final Map<int, File> _bakedChunkWavs = <int, File>{};
   int _cacheVoiceEpoch = 0;
   CancellationToken? _prebakeCancelToken;
   CancellationToken? _aiLaneCancelToken;
   bool _isPrebaking = false;
+  bool _isFillingLookahead = false;
   bool _isDisposed = false;
   EngineWarmupState _engineWarmupState = EngineWarmupState.idle;
   int _peakParallelBakeWorkers = 0;
@@ -252,6 +255,7 @@ class NarrationController extends ChangeNotifier {
       Set<int>.unmodifiable(_prefetchRingBuffer.keys);
 
   bool get isPrebaking => _isPrebaking;
+  bool get isFillingLookahead => _isFillingLookahead;
   int get prebakedChunkCount => _prebakedIndices.length;
   int get prebakeTotalChunks => _queue.length;
   double get prebakeProgress => _queue.isEmpty
@@ -270,14 +274,44 @@ class NarrationController extends ChangeNotifier {
     EngineWarmupState.idle => 'Warming Engine...',
   };
 
+  /// Counts how many upcoming chunks in `[N+1 .. N+3]` are ready in the
+  /// in-memory lookahead buffer (or already lazily cached on disk).
+  int get lookaheadBufferedCount {
+    if (_queue.isEmpty) return 0;
+    var count = 0;
+    final end = (_currentIndex + lookaheadWindowSize).clamp(
+      0,
+      _queue.length - 1,
+    );
+    for (var i = _currentIndex + 1; i <= end; i++) {
+      if (_prefetchRingBuffer.containsKey(i) ||
+          _bakedChunkWavs.containsKey(i)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   String? get prebakeStatusLabel {
     if (_queue.isEmpty) return null;
     final done = _prebakedIndices.length;
     final total = _queue.length;
     if (done >= total) return '100% Cached · Ready Offline';
-    if (_isPrebaking || done > 0) {
+    if (_isPrebaking) {
       final pct = (prebakeProgress * 100).round().clamp(0, 99);
-      return 'Caching full paper: $done/$total chunks ($pct%)';
+      return 'Downloading offline audio: $done/$total chunks ($pct%)';
+    }
+    if (isPlaying || _isFillingLookahead) {
+      final maxAhead = (_queue.length - 1 - _currentIndex).clamp(
+        0,
+        lookaheadWindowSize,
+      );
+      if (maxAhead > 0) {
+        return 'JIT Buffer · $lookaheadBufferedCount/$maxAhead ahead';
+      }
+    }
+    if (done > 0) {
+      return '$done/$total chunks cached';
     }
     return null;
   }
@@ -477,6 +511,7 @@ class NarrationController extends ChangeNotifier {
     _activeCancelToken = null;
     _prefetchCancelToken?.cancel();
     _prefetchCancelToken = null;
+    _isFillingLookahead = false;
     if (cancelPrebake) {
       _prebakeCancelToken?.cancel();
       _prebakeCancelToken = null;
@@ -559,7 +594,101 @@ class NarrationController extends ChangeNotifier {
     _notifySafe();
   }
 
-  /// High-speed FULL-PAPER Parallel Synthesis Pool (Priority 0 -> Priority 1):
+  /// Quiet single-worker 3-chunk JIT lookahead buffer (`[N+1, N+2, N+3]`):
+  /// - Runs strictly while playback is active (or immediately after pressing Listen).
+  /// - Pre-synthesizes ONLY the next 3 upcoming sentences into `_prefetchRingBuffer`
+  ///   and lazily caches each to disk in the background (`appCacheDir/papers/<sha>/<voice>/`).
+  /// - STOPS immediately once the 3-chunk lookahead buffer is full so CPU, RAM,
+  ///   and battery stay low!
+  void _scheduleLookaheadBuffer({
+    required VoiceProfile voice,
+    required String modelDir,
+    required int sessionToken,
+    required int expectedEpoch,
+  }) {
+    _prefetchCancelToken?.cancel();
+    final token = CancellationToken();
+    _prefetchCancelToken = token;
+
+    final minKeep = _currentIndex + 1;
+    final maxKeep = _currentIndex + lookaheadWindowSize;
+    _prefetchRingBuffer.removeWhere((idx, _) => idx < minKeep || idx > maxKeep);
+
+    final start = _currentIndex + 1;
+    final end = (_currentIndex + lookaheadWindowSize).clamp(
+      0,
+      _queue.length - 1,
+    );
+    if (start > end || _queue.isEmpty) {
+      _isFillingLookahead = false;
+      _notifySafe();
+      return;
+    }
+
+    final paperId = _activePaper?.id;
+    _isFillingLookahead = true;
+    _notifySafe();
+
+    unawaited(() async {
+      try {
+        for (var i = start; i <= end; i++) {
+          if (token.isCancelled ||
+              _isDisposed ||
+              sessionToken != _playbackSessionToken ||
+              _cacheVoiceEpoch != expectedEpoch ||
+              _activePaper?.id != paperId ||
+              i >= _queue.length) {
+            break;
+          }
+          if (_prefetchRingBuffer.containsKey(i)) continue;
+          final alreadyBaked = _bakedChunkWavs[i];
+          if (alreadyBaked != null && await alreadyBaked.exists()) {
+            _prefetchRingBuffer[i] = alreadyBaked;
+            _notifySafe();
+            continue;
+          }
+          try {
+            final wav = await _synthesizeOrGetCached(
+              chunkIndex: i,
+              segment: _queue[i],
+              voice: voice,
+              modelDir: modelDir,
+              priority: TtsJobPriority.backgroundBake,
+              cancelToken: token,
+            );
+            if (wav != null &&
+                !token.isCancelled &&
+                !_isDisposed &&
+                sessionToken == _playbackSessionToken &&
+                _cacheVoiceEpoch == expectedEpoch &&
+                _activePaper?.id == paperId) {
+              _prefetchRingBuffer[i] = wav;
+              _bakedChunkWavs[i] = wav;
+              _prebakedIndices.add(i);
+              _notifySafe();
+            }
+          } catch (_) {
+            // Skip single lookahead error safely without halting playback
+          }
+        }
+      } finally {
+        if (_prefetchCancelToken == token) {
+          _isFillingLookahead = false;
+          _notifySafe();
+        }
+      }
+    }());
+  }
+
+  /// Explicit opt-in "Download Full Audio for Offline" action (e.g. before a
+  /// flight). OFF by default — normal import uses JIT + 3-chunk lookahead.
+  void downloadFullPaperForOffline({int startIndex = 0}) {
+    startBackgroundPrebake(startIndex: startIndex);
+  }
+
+  /// High-speed FULL-PAPER Parallel Synthesis Pool (Priority 0 -> Priority 1),
+  /// invoked ONLY when opt-in `downloadFullAudioForOffline` is enabled or
+  /// explicitly requested by the user:
   ///
   /// - **Priority 0 (Instant Play):** Synthesizes `startIndex` (Chunk 0 + Chunk 1
   ///   on import, or user-tapped chunk on jump) FIRST straight from the fast
@@ -976,15 +1105,17 @@ class NarrationController extends ChangeNotifier {
 
     if (autoPlay && _queue.isNotEmpty) {
       await playCurrentSegment();
-    } else if (_queue.isNotEmpty && _prebakedIndices.length < _queue.length) {
+    } else if (_settings.downloadFullAudioForOffline &&
+        _queue.isNotEmpty &&
+        _prebakedIndices.length < _queue.length) {
       startBackgroundPrebake(startIndex: _currentIndex);
     }
   }
 
-  /// Instant Preparation & First Audio on Import:
+  /// Instant JIT Page-1 Setup on Import (ZERO upfront full-paper TTS wait!):
   /// Loads Page 1 (`Chunk 0: Title. By First Author et al.` and `Chunk 1:
-  /// Abstract / Introduction`) and IMMEDIATELY launches background Kokoro
-  /// pre-baking into the local cache (or plays immediately when [autoPlay] is true).
+  /// Abstract / Introduction`) in milliseconds. Does NOT run heavy upfront TTS
+  /// unless `autoPlay` is true OR opt-in `downloadFullAudioForOffline` is ON.
   Future<void> startStreamingFromPageOne({
     required Paper quickPaper,
     required ParsedDocument pageOneDocument,
@@ -1010,14 +1141,16 @@ class NarrationController extends ChangeNotifier {
 
     if (autoPlay && _queue.isNotEmpty) {
       await playCurrentSegment();
-    } else if (_queue.isNotEmpty) {
+    } else if (_settings.downloadFullAudioForOffline &&
+        _queue.isNotEmpty &&
+        _prebakedIndices.length < _queue.length) {
       startBackgroundPrebake(startIndex: 0);
     }
   }
 
-  /// Seamlessly appends the full multi-page narration queue once background PDF
-  /// parsing completes, without interrupting active playback or losing already
-  /// pre-baked chunks, and continues background full-paper baking through 100%.
+  /// Seamlessly appends the full multi-page text queue once lightweight
+  /// background PDF text extraction finishes — WITHOUT interrupting playback
+  /// and WITHOUT saturating CPU with upfront whole-paper synthesis!
   void upgradeToFullDocumentSeamless({
     required Paper fullPaper,
     required ParsedDocument fullDocument,
@@ -1041,8 +1174,29 @@ class NarrationController extends ChangeNotifier {
     _currentIndex = clampedIndex;
     notifyListeners();
 
-    // Always continue full-paper background baking through 100% of the paper!
-    if (_prebakedIndices.length < _queue.length) {
+    // If playing, top up ONLY the 3-chunk JIT lookahead buffer `[N+1..N+3]`!
+    if (isPlaying && !_usingNativeEngine) {
+      final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
+      final sessionSnapshot = _playbackSessionToken;
+      final epochSnapshot = _cacheVoiceEpoch;
+      unawaited(() async {
+        final modelDir = await voiceModelManager.getInstalledModelDirectory(
+          voice,
+        );
+        if (modelDir != null &&
+            sessionSnapshot == _playbackSessionToken &&
+            epochSnapshot == _cacheVoiceEpoch) {
+          _scheduleLookaheadBuffer(
+            voice: voice,
+            modelDir: modelDir,
+            sessionToken: sessionSnapshot,
+            expectedEpoch: epochSnapshot,
+          );
+        }
+      }());
+    } else if (_settings.downloadFullAudioForOffline &&
+        _prebakedIndices.length < _queue.length &&
+        !_isPrebaking) {
       startBackgroundPrebake(startIndex: _currentIndex);
     }
   }
@@ -1144,17 +1298,32 @@ class NarrationController extends ChangeNotifier {
       return;
     }
 
-    // Check whether this chunk is already baked on disk so pressing Listen
-    // starts with 0ms wait and keeps background full-paper baking alive!
+    // Check whether this chunk is already in the JIT lookahead buffer or lazy
+    // disk cache so transitions between sentences have 0ms wait!
     final alreadyBakedFile =
-        _bakedChunkWavs[_currentIndex] ?? _prefetchRingBuffer[_currentIndex];
+        _prefetchRingBuffer[_currentIndex] ?? _bakedChunkWavs[_currentIndex];
     final hasInstantCachedWav =
         alreadyBakedFile != null && alreadyBakedFile.existsSync();
 
-    // Cancel previous playback/in-flight synthesis; if this chunk is uncached,
-    // pause background bake briefly so the jumped chunk gets instant priority
-    // and then immediately resume full-paper baking from `_currentIndex + 1`.
-    _cancelActiveWorkAndFlush(cancelPrebake: !hasInstantCachedWav);
+    // Cancel previous playback + in-flight lookahead; keep Kokoro warm in memory!
+    // Preserve surviving lookahead entries inside `[target+1 .. target+3]` when
+    // advancing smoothly, or flush stale entries when jumping elsewhere.
+    final preservedLookahead = <int, File>{};
+    for (
+      var i = _currentIndex + 1;
+      i <= _currentIndex + lookaheadWindowSize;
+      i++
+    ) {
+      final f = _prefetchRingBuffer[i];
+      if (f != null && f.existsSync()) {
+        preservedLookahead[i] = f;
+      }
+    }
+    _cancelActiveWorkAndFlush(
+      cancelPrebake:
+          !_settings.downloadFullAudioForOffline || !hasInstantCachedWav,
+    );
+    _prefetchRingBuffer.addAll(preservedLookahead);
     if (enablePlatformAudio) {
       try {
         await _nativeEngine.stop();
@@ -1221,10 +1390,30 @@ class NarrationController extends ChangeNotifier {
             _status = PlaybackStatus.playing;
             _updateMediaSession();
             notifyListeners();
-            // Keep full-paper background baking running through 100% of the paper!
-            if (_prebakedIndices.length < _queue.length && !_isPrebaking) {
-              final nextStart = (_currentIndex + 1).clamp(0, _queue.length - 1);
-              startBackgroundPrebake(startIndex: nextStart);
+            // Fill ONLY the 3-chunk JIT lookahead buffer `[N+1, N+2, N+3]` (default)
+            // OR run opt-in full-paper offline download when explicitly enabled!
+            if (_settings.downloadFullAudioForOffline) {
+              if (_prebakedIndices.length < _queue.length && !_isPrebaking) {
+                final nextStart = (_currentIndex + 1).clamp(
+                  0,
+                  _queue.length - 1,
+                );
+                startBackgroundPrebake(startIndex: nextStart);
+              }
+            } else {
+              _scheduleLookaheadBuffer(
+                voice: voice,
+                modelDir: modelDir,
+                sessionToken: token,
+                expectedEpoch: _cacheVoiceEpoch,
+              );
+            }
+            if (_settings.enableAiSmartReading && _activePaper != null) {
+              _startAsyncAiEnhancementLane(
+                paperId: _activePaper!.id,
+                voice: voice,
+                expectedEpoch: _cacheVoiceEpoch,
+              );
             }
             return;
           }
@@ -1494,7 +1683,9 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
     if (wasActive) {
       await playCurrentSegment();
-    } else if (_queue.isNotEmpty && _prebakedIndices.length < _queue.length) {
+    } else if (_settings.downloadFullAudioForOffline &&
+        _queue.isNotEmpty &&
+        _prebakedIndices.length < _queue.length) {
       startBackgroundPrebake(startIndex: _currentIndex);
     }
   }
@@ -1528,7 +1719,9 @@ class NarrationController extends ChangeNotifier {
 
     if (wasActive) {
       await playCurrentSegment();
-    } else if (_queue.isNotEmpty && _prebakedIndices.length < _queue.length) {
+    } else if (_settings.downloadFullAudioForOffline &&
+        _queue.isNotEmpty &&
+        _prebakedIndices.length < _queue.length) {
       startBackgroundPrebake(startIndex: _currentIndex);
     }
   }

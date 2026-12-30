@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.2.0)'
+        description: 'Release tag (e.g. v2.3.0)'
         required: true
-        default: 'v2.2.0'
+        default: 'v2.3.0'
 
 permissions:
   contents: read
@@ -225,20 +225,17 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v2.2.0 (Performance & Multi-Column Accuracy Release)
-          - **Pre-Warm Everything at App Launch (Zero Import Lag):**
-            - Immediately initializes **Kokoro-ONNX (`af_heart`)** + `voices.bin`, executes a **silent 1-word warmup synthesis** so ONNX Runtime / XNNPACK / WebGPU / WASM kernels compile *before* any PDF is imported, and warms up the PDF layout parser + academic sanitizer in memory.
-            - Subtle top-bar status pill across Desktop, Android, and `/web`: `Warming Engine...` → `Engine Ready (Offline)`.
-          - **High-Speed FULL-PAPER Parallel Synthesis Pool & Non-Blocking AI Lane:**
-            - **Priority 0 (Instant Play):** Synthesizes Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 first straight from the deterministic sanitizer into Kokoro with zero LLM wait; tapping any uncached sentence promotes it to Priority 0 immediately.
-            - **Priority 1 (Bounded Parallel Worker Pool, 0% → 100%):** Tunable **2–4 concurrent chunk workers** on multi-core Desktop CPUs (and **1–2** on Android mobile) with ORT intra-op spinning disabled (`session.intra_op.allow_spinning = "0"`), ORT `intra_op_num_threads = 1`, and XNNPACK tuned to physical performance cores.
-            - **Decoupled Asynchronous AI Lane:** Smart Narration AI (Gemma 3 1B LiteRT-LM with local HF token, ungated Qwen2.5-1.5B GGUF via `llama.cpp`, Ollama, or AICore) runs asynchronously in a separate enhancement lane so Kokoro caching is never stalled behind an LLM.
-            - Real-time persistent progress badge: `"Caching full paper: X/Y chunks (Z%)"` → `"100% Cached · Ready Offline"`. Reopening any cached PDF reloads instantaneously with zero re-synthesis.
-          - **Fixed Multi-Column PDF Reading Order (2-Pass XY-Cut + Page-1 Tall-Box Gate + Desktop PyMuPDF 2.0 GNN Bridge):**
-            - **Page-1 Tall-Box Gate:** Keeps Title & multi-column author/affiliation grids strictly row-major so the **First Author** is never scrambled behind later columns/rows, while rejecting short title grids from triggering false column splits.
-            - **2-Pass XY-Cut + Footnote Isolation:** Splits cleanly around full-width spanning Figures/Tables/Abstracts across Native & `/web`, reading each true column completely top-to-bottom before advancing.
-            - **Optional Desktop Advanced Layout Engine:** Includes `scripts/pymupdf_layout_extractor.py` & Settings toggle supporting **PyMuPDF 2.0** GNN layout (`pymupdf.layout` / `pymupdf4llm`) and local **Marker** / **MinerU** when installed on Desktop.
-          - **Live 100% Client-Side `/web` PWA Companion:** https://siwakotiutsav.com.np/research-reader-by-utsav/ (Pure White default + True AMOLED `#000000` + all 10 `siwakotiutsav.com.np` palettes).
+          ### What's New in v2.3.0 (Instant Just-In-Time Streaming + 3-Chunk Lookahead Buffer)
+          - **Zero Upfront Full-Paper Batch Blocker on Import:**
+            - Importing any PDF immediately renders Page 1 in the visual viewer, runs the millisecond deterministic sanitizer on Page 1 (Chunk 0 `"<Title>. By <First Author> et al."` & Chunk 1), and extracts remaining pages' text + bounding boxes in the background — **no heavy upfront TTS batch saturating CPU/battery on startup**.
+          - **Warm Singleton Kokoro (`af_heart`) + 3-Chunk Lookahead Streaming Buffer:**
+            - Pre-warms **Kokoro-ONNX (`af_heart`)** + `voices.bin` at launch with a silent 1-word warmup call (`Warming Engine...` → `Engine Ready (Offline)`), tuned on Android with **INT8 + XNNPACK** (`session.intra_op.allow_spinning = "0"`, performance-core threads).
+            - Pressing **Listen** or tapping any sentence immediately synthesizes **only that single chunk** on Priority 0 (~1 second startup), while a quiet single background worker pre-synthesizes **only Chunks `N+1`, `N+2`, and `N+3`** into the in-memory lookahead buffer (`JIT Buffer · 3/3 ahead`) and pauses once full to keep CPU, RAM, and battery low.
+            - Tapping another sentence, seeking, or switching voices immediately cancels in-flight lookahead, flushes stale buffers (keeping Kokoro loaded in memory), synthesizes the target chunk immediately, and refills the 3-chunk window.
+          - **Lazy Persistent Cache + Opt-In "Download Full Audio for Offline":**
+            - Every chunk synthesized during listening is quietly saved to local cache (`appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` on Native; IndexedDB honoring Clear-on-Close on `/web`) so re-reading previously listened sections plays with zero synthesis wait.
+            - Added an optional **"Download Full Audio for Offline"** toggle in Settings (and `/web`, OFF by default) for users who explicitly want to pre-bake a full paper for flights or offline travel.
+          - **All Core Features Intact:** 2-Pass XY-Cut + Page-1 Tall-Box Gate multi-column extraction, live bounding-box highlighting, Pure White (`#FFFFFF`) / True AMOLED (`#000000`) + 10 `siwakotiutsav.com.np` palettes, downloadable Narration AI (Gemma 3 1B with local HF token + ungated Qwen2.5-1.5B GGUF + Ollama), GitHub Auto-Updater, and live `/web` PWA Companion at **https://siwakotiutsav.com.np/research-reader-by-utsav/**.
 
           ## Attached Verified Installers & Packages
 

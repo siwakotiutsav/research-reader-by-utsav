@@ -620,18 +620,17 @@ void main() {
     expect(controller.currentSegment?.bounds?.top, closeTo(0.27, 0.001));
   });
 
-  test('full-paper background bake caches 100% of paper into appCacheDir/papers/<sha>/<voice>/manifest.json and reloads instantaneously on reopen', () async {
+  test('JIT streaming: zero upfront TTS on import, 3-chunk lookahead [N+1..N+3] stops when full, lazy cache hit on reopen, and opt-in Offline Full-Paper Download', () async {
     final paper = Paper(
-      id: 'p_prebake',
-      title: 'Pre-Bake Instant Listen Paper',
-      fileName: 'prebake.pdf',
-      filePath: '/tmp/prebake.pdf',
-      fileHash: 'sha256_fullpaper_001',
+      id: 'p_jit',
+      title: 'JIT Lookahead Streaming Paper',
+      fileName: 'jit.pdf',
+      filePath: '/tmp/jit.pdf',
+      fileHash: 'sha256_jit_001',
       importedAt: DateTime.now(),
     );
     await repo.upsertPaper(paper);
 
-    // 7-chunk paper (> 3 chunks!) to prove full-paper bake does NOT stop early
     final doc = ParsedDocument(
       paperId: paper.id,
       detectedTitle: paper.title,
@@ -651,8 +650,8 @@ void main() {
           id: 'pb0',
           index: 0,
           type: DocumentBlockType.title,
-          rawText: 'Pre-Bake Instant Listen Paper',
-          cleanText: 'Pre-Bake Instant Listen Paper',
+          rawText: 'JIT Lookahead Streaming Paper',
+          cleanText: 'JIT Lookahead Streaming Paper',
           pageNumber: 1,
         ),
         DocumentBlock(
@@ -667,8 +666,8 @@ void main() {
           id: 'pb2',
           index: 2,
           type: DocumentBlockType.abstractBody,
-          rawText: 'Pre-baked chunks play immediately without waiting.',
-          cleanText: 'Pre-baked chunks play immediately without waiting.',
+          rawText: 'Chunk two sits inside the 3-chunk lookahead buffer.',
+          cleanText: 'Chunk two sits inside the 3-chunk lookahead buffer.',
           pageNumber: 1,
         ),
         DocumentBlock(
@@ -685,8 +684,8 @@ void main() {
           id: 'pb4',
           index: 4,
           type: DocumentBlockType.bodyParagraph,
-          rawText: 'First body paragraph continues baking automatically.',
-          cleanText: 'First body paragraph continues baking automatically.',
+          rawText: 'Chunk four waits until playback advances to chunk one.',
+          cleanText: 'Chunk four waits until playback advances to chunk one.',
           pageNumber: 1,
           sectionId: 's1',
           sectionTitle: '1. Introduction',
@@ -695,8 +694,8 @@ void main() {
           id: 'pb5',
           index: 5,
           type: DocumentBlockType.bodyParagraph,
-          rawText: 'Second body paragraph on page two is also pre-baked.',
-          cleanText: 'Second body paragraph on page two is also pre-baked.',
+          rawText: 'Chunk five on page two stays idle to save battery.',
+          cleanText: 'Chunk five on page two stays idle to save battery.',
           pageNumber: 2,
           sectionId: 's1',
           sectionTitle: '1. Introduction',
@@ -705,10 +704,8 @@ void main() {
           id: 'pb6',
           index: 6,
           type: DocumentBlockType.bodyParagraph,
-          rawText:
-              'Final conclusion paragraph finishes full paper offline cache.',
-          cleanText:
-              'Final conclusion paragraph finishes full paper offline cache.',
+          rawText: 'Chunk six finishes the paper on page two.',
+          cleanText: 'Chunk six finishes the paper on page two.',
           pageNumber: 2,
           sectionId: 's1',
           sectionTitle: '1. Introduction',
@@ -717,51 +714,64 @@ void main() {
       parsedAt: DateTime.now(),
     );
 
-    // Simulate realistic latency so parallel workers overlap concurrently!
-    fakeBackend.simulatedLatency = const Duration(milliseconds: 25);
+    // Default setting: Download Full Audio for Offline is OFF
+    expect(controller.settings.downloadFullAudioForOffline, isFalse);
 
-    // Simulate import opening visual PDF BEFORE clicking Listen (autoPlay: false)
+    // 1. Importing a paper performs ZERO upfront TTS synthesis (text + bboxes only!)
     await controller.startStreamingFromPageOne(
       quickPaper: paper,
       pageOneDocument: doc,
       autoPlay: false,
     );
+    await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(controller.isPlaying, isFalse);
+    expect(fakeBackend.synthesizedTexts, isEmpty);
+    expect(controller.prebakedChunkCount, 0);
 
-    // Wait for FULL-PAPER parallel worker pool to cache ALL 7 chunks (never stopping at 3!)
-    for (var i = 0; i < 80; i++) {
-      if (controller.isFullPaperCached) break;
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-    }
-    expect(controller.prebakedChunkCount, 7);
-    expect(controller.prebakeTotalChunks, 7);
-    expect(controller.isFullPaperCached, isTrue);
-    expect(controller.prebakeStatusLabel, '100% Cached · Ready Offline');
-    // Confirm Priority 0 ran Chunk 0 & 1 first, AND Priority 1 ran multiple parallel workers!
+    // 2. Pressing Listen synthesizes Chunk 0 on Priority 0 immediately,
+    //    fills ONLY the 3-chunk lookahead buffer [1, 2, 3], and STOPS!
+    await controller.resume();
+    expect(controller.isPlaying, isTrue);
     expect(fakeBackend.synthesizedPriorities.first, TtsJobPriority.instant);
-    expect(fakeBackend.peakConcurrentSyntheses, greaterThanOrEqualTo(2));
 
-    // Verify persistent directory layout: appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json
+    for (var i = 0; i < 40; i++) {
+      if (controller.prefetchedSegmentIndices.containsAll(const [1, 2, 3]) &&
+          !controller.isFillingLookahead) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    expect(controller.prefetchedSegmentIndices, {1, 2, 3});
+    // Chunks 4, 5, 6 were NOT synthesized upfront (CPU/battery saved!)
+    expect(controller.isChunkPrebaked(4), isFalse);
+    expect(controller.isChunkPrebaked(5), isFalse);
+    expect(controller.isChunkPrebaked(6), isFalse);
+    expect(controller.prebakedChunkCount, 4); // [0, 1, 2, 3]
+    expect(controller.prebakeStatusLabel, 'JIT Buffer · 3/3 ahead');
+
+    // 3. Advancing to Chunk 1 plays from lookahead with 0ms wait and tops up ONLY Chunk 4!
+    await controller.nextParagraph();
+    expect(controller.currentIndex, 1);
+    for (var i = 0; i < 40; i++) {
+      if (controller.prefetchedSegmentIndices.contains(4) &&
+          !controller.isFillingLookahead) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    expect(controller.prefetchedSegmentIndices, {2, 3, 4});
+    expect(controller.isChunkPrebaked(5), isFalse);
+
+    // 4. Reopening the paper serves lazily cached Chunk 0 straight from disk
+    //    with ZERO synthesis calls!
     final manifest = await cacheManager.loadPaperManifest(
-      pdfSha256: 'sha256_fullpaper_001',
+      pdfSha256: 'sha256_jit_001',
       voiceId: VoiceCatalog.defaultVoiceId,
       expectedSpeed: 1.0,
     );
     expect(manifest, isNotNull);
-    expect(manifest!.isComplete, isTrue);
-    expect(manifest.completedChunks, 7);
-    expect(manifest.chunks[0]?.audioPath, contains('papers'));
-    expect(manifest.chunks[0]?.audioPath, contains('sha256_fullpaper_001'));
-    expect(manifest.chunks[6]?.pageIndex, 2);
+    expect(manifest!.chunks.containsKey(0), isTrue);
 
-    // Pressing Listen plays directly from cache with 0 additional TTS calls!
-    final synthCallsBeforeListen = fakeBackend.synthesizedTexts.length;
-    await controller.resume();
-    expect(controller.isPlaying, isTrue);
-    expect(fakeBackend.synthesizedTexts.length, synthCallsBeforeListen);
-
-    // Reopening the same paper in a fresh NarrationController hydrates 100%
-    // instantaneously from manifest.json with ZERO re-synthesis!
     final reopened = NarrationController(
       repository: repo,
       audioCache: cacheManager,
@@ -769,10 +779,30 @@ void main() {
       neuralBackend: fakeBackend,
       enablePlatformAudio: false,
     );
-    await reopened.loadPaper(paper: paper, document: doc, autoPlay: true);
+    final synthBeforeReopen = fakeBackend.synthesizedTexts.length;
+    await reopened.loadPaper(
+      paper: paper,
+      document: doc,
+      mode: ReadingMode.fullPaper,
+      autoPlay: true,
+    );
+    // Chunk 0 (and lookahead 1, 2, 3) were ALL served from lazy cache -> 0 new TTS calls!
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(fakeBackend.synthesizedTexts.length, synthBeforeReopen);
+
+    // 5. Opt-in "Download Full Audio for Offline" bakes remaining chunks to 100%!
+    fakeBackend.simulatedLatency = const Duration(milliseconds: 20);
+    reopened.updateSettings(
+      reopened.settings.copyWith(downloadFullAudioForOffline: true),
+    );
+    reopened.downloadFullPaperForOffline(startIndex: 0);
+    for (var i = 0; i < 80; i++) {
+      if (reopened.isFullPaperCached) break;
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+    }
     expect(reopened.isFullPaperCached, isTrue);
     expect(reopened.prebakeStatusLabel, '100% Cached · Ready Offline');
-    expect(fakeBackend.synthesizedTexts.length, synthCallsBeforeListen);
+    expect(fakeBackend.peakConcurrentSyntheses, greaterThanOrEqualTo(2));
     reopened.dispose();
   });
 }

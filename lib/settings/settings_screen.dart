@@ -759,9 +759,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     const Divider(),
+                    SwitchListTile(
+                      title: const Text('Download Full Audio for Offline'),
+                      subtitle: const Text(
+                        'OFF by default (recommended): streams Just-In-Time with a 3-chunk lookahead buffer and lazily caches listened chunks to save CPU & battery. Enable to pre-bake an entire paper for flights or offline travel.',
+                      ),
+                      value: nSet.downloadFullAudioForOffline,
+                      onChanged: (v) {
+                        saveNarration(
+                          nSet.copyWith(downloadFullAudioForOffline: v),
+                        );
+                        if (v && narration.hasActivePaper) {
+                          narration.downloadFullPaperForOffline(
+                            startIndex: narration.currentIndex,
+                          );
+                        }
+                      },
+                    ),
+                    const Divider(),
                     ListTile(
                       title: Text(
-                        'Parallel Full-Paper Synthesis Workers (${nSet.parallelSynthesisWorkers == 0 ? 'Auto' : '${nSet.parallelSynthesisWorkers} workers'})',
+                        'Parallel Offline-Download Workers (${nSet.parallelSynthesisWorkers == 0 ? 'Auto' : '${nSet.parallelSynthesisWorkers} workers'})',
                       ),
                       subtitle: Padding(
                         padding: const EdgeInsets.only(top: 6),

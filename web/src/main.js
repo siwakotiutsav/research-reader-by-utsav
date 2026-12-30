@@ -19,6 +19,7 @@ let workerEpoch = 0;
 let nextReqId = 1;
 const pendingWorkerReqs = new Map();
 
+const LOOKAHEAD_WINDOW = 3;
 let currentPdfDoc = null;
 let currentPdfHash = '';
 let currentChunks = [];
@@ -26,8 +27,11 @@ let currentIndex = 0;
 let isPlaying = false;
 let currentAudio = null;
 let currentAudioUrl = null;
-let prebakeCancelled = false;
+let lookaheadCancelled = false;
+let offlineBakeCancelled = false;
+let isDownloadingOffline = false;
 const prebakedIndices = new Set();
+const lookaheadBuffer = new Map(); // chunkIndex -> ArrayBuffer (strictly [N+1..N+3])
 
 const paletteSelect = document.getElementById('palette-select');
 const paletteDot = document.getElementById('palette-dot');
@@ -43,6 +47,7 @@ const engineBadge = document.getElementById('engine-badge');
 const topEnginePill = document.getElementById('top-engine-pill');
 const prebakeBadge = document.getElementById('prebake-badge');
 const ephemeralCheckbox = document.getElementById('ephemeral-checkbox');
+const offlineBakeCheckbox = document.getElementById('offline-bake-checkbox');
 const clearCacheBtn = document.getElementById('clear-cache-btn');
 const nowTitleEl = document.getElementById('now-reading-title');
 const nowSubEl = document.getElementById('now-reading-sub');
@@ -114,12 +119,28 @@ window.addEventListener('pagehide', () => {
 
 clearCacheBtn.addEventListener('click', async () => {
   stopPlayback();
-  prebakeCancelled = true;
+  lookaheadCancelled = true;
+  offlineBakeCancelled = true;
+  isDownloadingOffline = false;
   prebakedIndices.clear();
+  lookaheadBuffer.clear();
   await cache.clearAllLocalCaches();
   updatePrebakeBadge();
   engineBadge.textContent = 'Local cache & Kokoro model cache cleared';
 });
+
+if (offlineBakeCheckbox) {
+  offlineBakeCheckbox.checked = false;
+  offlineBakeCheckbox.addEventListener('change', () => {
+    if (offlineBakeCheckbox.checked && currentChunks.length > 0) {
+      startOptInOfflineDownload(currentIndex);
+    } else {
+      offlineBakeCancelled = true;
+      isDownloadingOffline = false;
+      updatePrebakeBadge();
+    }
+  });
+}
 
 // Register PWA service worker
 if ('serviceWorker' in navigator) {
@@ -255,43 +276,97 @@ function updatePrebakeBadge() {
     prebakeBadge.classList.add('hidden');
     return;
   }
-  prebakeBadge.classList.remove('hidden');
   const done = prebakedIndices.size;
   const total = currentChunks.length;
   if (done >= total) {
+    prebakeBadge.classList.remove('hidden');
     prebakeBadge.textContent = '100% Cached · Ready Offline';
-  } else {
+    return;
+  }
+  if (isDownloadingOffline) {
+    prebakeBadge.classList.remove('hidden');
     const pct = Math.min(99, Math.max(0, Math.round((done / total) * 100)));
-    prebakeBadge.textContent = `Caching full paper: ${done}/${total} chunks (${pct}%)`;
+    prebakeBadge.textContent = `Downloading offline audio: ${done}/${total} chunks (${pct}%)`;
+    return;
+  }
+  if (isPlaying) {
+    let buffered = 0;
+    const maxEnd = Math.min(total - 1, currentIndex + LOOKAHEAD_WINDOW);
+    const maxAhead = Math.max(0, maxEnd - currentIndex);
+    for (let i = currentIndex + 1; i <= maxEnd; i++) {
+      if (lookaheadBuffer.has(i) || prebakedIndices.has(i)) buffered++;
+    }
+    if (maxAhead > 0) {
+      prebakeBadge.classList.remove('hidden');
+      prebakeBadge.textContent = `JIT Buffer · ${buffered}/${maxAhead} ahead`;
+      return;
+    }
+  }
+  if (done > 0) {
+    prebakeBadge.classList.remove('hidden');
+    prebakeBadge.textContent = `${done}/${total} chunks cached`;
+  } else {
+    prebakeBadge.classList.add('hidden');
   }
 }
 
-let prebakeRunId = 0;
+let lookaheadRunId = 0;
+let offlineRunId = 0;
 
-async function startBackgroundPrebake(startFrom = 0) {
-  prebakeCancelled = false;
-  const myRunId = ++prebakeRunId;
+/**
+ * Quiet single-worker 3-chunk JIT lookahead buffer `[N+1, N+2, N+3]`:
+ * Pre-synthesizes ONLY 3 upcoming sentences into memory + lazy IndexedDB cache,
+ * then pauses so CPU, RAM, and battery stay low!
+ */
+async function fillLookaheadBuffer(fromIndex) {
+  lookaheadCancelled = false;
+  const myRunId = ++lookaheadRunId;
+
+  // Evict stale lookahead entries outside `[fromIndex+1 .. fromIndex+3]`
+  const minKeep = fromIndex + 1;
+  const maxKeep = Math.min(currentChunks.length - 1, fromIndex + LOOKAHEAD_WINDOW);
+  for (const k of Array.from(lookaheadBuffer.keys())) {
+    if (k < minKeep || k > maxKeep) lookaheadBuffer.delete(k);
+  }
   updatePrebakeBadge();
 
-  // Loop until 100% of currentChunks are baked into IndexedDB — never stop early!
-  while (!prebakeCancelled && myRunId === prebakeRunId) {
+  for (let i = minKeep; i <= maxKeep; i++) {
+    if (lookaheadCancelled || myRunId !== lookaheadRunId || !isPlaying) break;
+    if (lookaheadBuffer.has(i)) continue;
+    const wav = await synthesizeChunkCached(i);
+    if (wav && !lookaheadCancelled && myRunId === lookaheadRunId) {
+      lookaheadBuffer.set(i, wav);
+      updatePrebakeBadge();
+    }
+  }
+}
+
+/**
+ * Opt-in "Download Full Audio for Offline" (OFF by default).
+ */
+async function startOptInOfflineDownload(startFrom = 0) {
+  offlineBakeCancelled = false;
+  isDownloadingOffline = true;
+  const myRunId = ++offlineRunId;
+  updatePrebakeBadge();
+  try {
     const total = currentChunks.length;
-    if (total === 0 || prebakedIndices.size >= total) break;
     const clampedStart = Math.max(0, Math.min(total - 1, startFrom));
     const order = [];
     for (let i = clampedStart; i < total; i++) order.push(i);
     for (let i = 0; i < clampedStart; i++) order.push(i);
 
-    let bakedAny = false;
     for (const idx of order) {
-      if (prebakeCancelled || myRunId !== prebakeRunId || idx >= currentChunks.length) break;
+      if (offlineBakeCancelled || myRunId !== offlineRunId || idx >= currentChunks.length) break;
       if (prebakedIndices.has(idx)) continue;
-      const wav = await synthesizeChunkCached(idx);
-      if (wav) bakedAny = true;
+      await synthesizeChunkCached(idx);
     }
-    if (!bakedAny || prebakedIndices.size >= currentChunks.length) break;
+  } finally {
+    if (myRunId === offlineRunId) {
+      isDownloadingOffline = false;
+      updatePrebakeBadge();
+    }
   }
-  updatePrebakeBadge();
 }
 
 // ---------------------------------------------------------------------------
@@ -433,9 +508,12 @@ function handlePdfTap(pageNumber, nx, ny) {
 
 async function handlePdfFile(file) {
   stopPlayback();
-  prebakeCancelled = true;
+  lookaheadCancelled = true;
+  offlineBakeCancelled = true;
+  isDownloadingOffline = false;
   cancelWorkerQueue();
   prebakedIndices.clear();
+  lookaheadBuffer.clear();
 
   engineBadge.textContent = `Loading ${file.name}...`;
   const rawBuffer = await file.arrayBuffer();
@@ -449,7 +527,7 @@ async function handlePdfFile(file) {
   pdfPagesEl.innerHTML = '';
   playerBar.classList.remove('hidden');
 
-  // 1. Immediately render & extract Page 1 so Chunk 0 & Chunk 1 pre-bake within ~1s
+  // 1. Immediately render & extract Page 1 text + bounding boxes (ZERO upfront TTS batch!)
   const page1 = await currentPdfDoc.getPage(1);
   await renderVisualPdfPage(page1, 1);
   const page1Extracted = await extractPageLines(page1, 1);
@@ -462,9 +540,9 @@ async function handlePdfFile(file) {
   nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
   renderActiveHighlight();
   await hydrateCachedPaperFromManifest();
-  startBackgroundPrebake(0);
+  updatePrebakeBadge();
 
-  // 2. Render & extract remaining pages 2..N in background without blocking UI
+  // 2. Extract remaining pages' text + bounding boxes in background (text only — NO upfront TTS!)
   const allPages = [page1Extracted];
   for (let p = 2; p <= currentPdfDoc.numPages; p++) {
     const pg = await currentPdfDoc.getPage(p);
@@ -477,7 +555,13 @@ async function handlePdfFile(file) {
   nowTitleEl.textContent = fullParsed.title;
   await hydrateCachedPaperFromManifest();
   updatePrebakeBadge();
-  startBackgroundPrebake(currentIndex);
+
+  // If user is already listening, top up the 3-chunk JIT lookahead window
+  if (isPlaying) {
+    fillLookaheadBuffer(currentIndex);
+  } else if (offlineBakeCheckbox?.checked) {
+    startOptInOfflineDownload(currentIndex);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -505,7 +589,14 @@ async function playCurrentChunk() {
   nowSubEl.textContent = chunk.displayText;
   renderActiveHighlight();
 
-  const wavBuf = await synthesizeChunkCached(currentIndex);
+  // Check in-memory 3-chunk lookahead buffer first, then lazy IndexedDB cache,
+  // then JIT-synthesize ONLY this single chunk on Priority 0!
+  let wavBuf = lookaheadBuffer.get(currentIndex) || null;
+  if (wavBuf) {
+    lookaheadBuffer.delete(currentIndex);
+  } else {
+    wavBuf = await synthesizeChunkCached(currentIndex);
+  }
   if (!isPlaying) return;
 
   if (!wavBuf) {
@@ -537,21 +628,30 @@ async function playCurrentChunk() {
     } else {
       isPlaying = false;
       playBtn.textContent = 'Listen';
+      updatePrebakeBadge();
     }
   };
   await currentAudio.play();
 
-  // Resume full-paper background baking from next sentence if not yet 100% cached
-  if (prebakedIndices.size < currentChunks.length) {
-    startBackgroundPrebake(currentIndex + 1);
+  // Fill ONLY the 3-chunk JIT lookahead buffer `[N+1, N+2, N+3]` (pauses once full!)
+  if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
+    startOptInOfflineDownload(currentIndex + 1);
+  } else {
+    fillLookaheadBuffer(currentIndex);
   }
 }
 
 function jumpAndPlay(targetIndex) {
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
-  if (!prebakedIndices.has(clamped)) {
-    prebakeCancelled = true;
+  lookaheadCancelled = true;
+  if (!lookaheadBuffer.has(clamped) && !prebakedIndices.has(clamped)) {
     cancelWorkerQueue();
+  }
+  // Flush stale lookahead entries outside the new target window
+  for (const k of Array.from(lookaheadBuffer.keys())) {
+    if (k < clamped || k > clamped + LOOKAHEAD_WINDOW) {
+      lookaheadBuffer.delete(k);
+    }
   }
   currentIndex = clamped;
   playCurrentChunk();
@@ -559,9 +659,11 @@ function jumpAndPlay(targetIndex) {
 
 function stopPlayback() {
   isPlaying = false;
+  lookaheadCancelled = true;
   stopAudioElement();
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   playBtn.textContent = 'Listen';
+  updatePrebakeBadge();
 }
 
 playBtn.addEventListener('click', () => {
@@ -584,22 +686,32 @@ stopBtn.addEventListener('click', stopPlayback);
 
 voiceSelect.addEventListener('change', () => {
   const wasPlaying = isPlaying;
-  prebakeCancelled = true;
+  lookaheadCancelled = true;
+  offlineBakeCancelled = true;
+  isDownloadingOffline = false;
   cancelWorkerQueue();
   prebakedIndices.clear();
+  lookaheadBuffer.clear();
   updatePrebakeBadge();
   if (wasPlaying) playCurrentChunk();
-  else if (currentChunks.length > 0) startBackgroundPrebake(currentIndex);
+  else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
+    startOptInOfflineDownload(currentIndex);
+  }
 });
 
 speedSelect.addEventListener('change', () => {
   const wasPlaying = isPlaying;
-  prebakeCancelled = true;
+  lookaheadCancelled = true;
+  offlineBakeCancelled = true;
+  isDownloadingOffline = false;
   cancelWorkerQueue();
   prebakedIndices.clear();
+  lookaheadBuffer.clear();
   updatePrebakeBadge();
   if (wasPlaying) playCurrentChunk();
-  else if (currentChunks.length > 0) startBackgroundPrebake(currentIndex);
+  else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
+    startOptInOfflineDownload(currentIndex);
+  }
 });
 
 pdfInput.addEventListener('change', (e) => {

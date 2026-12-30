@@ -4,7 +4,7 @@
 
 **Research Reader by Utsav** is an offline-first, cross-platform academic paper reader and research library featuring native Desktop & Android apps (Flutter + PDFium + SQLite FTS5 + Sherpa-ONNX **Kokoro v1.0 `af_heart`** + **LiteRT-LM** & **`llama.cpp`** on-device AI) AND a **100% client-side PWA Web Companion** (`/web`, deployed via GitHub Pages).
 
-> **Current Version:** `2.2.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Current Version:** `2.3.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
 ---
 
@@ -13,13 +13,11 @@
 - **Pure White (`#FFFFFF`) Default + True Black AMOLED (`#000000`) + 10 Palettes from `siwakotiutsav.com.np`**
   - **Pure White (`#FFFFFF`)** default light mode for crisp academic reading clarity, plus **True Black AMOLED (`#000000`)** dark mode so OLED displays turn black pixels completely off.
   - All **10 curated palettes** from [siwakotiutsav.com.np](https://siwakotiutsav.com.np) (**Prism** [default], **Classic**, **Imperial**, **Nebula**, **Forest**, **Ember**, **Arctic**, **Amber**, **Aurora**, **Sakura**) shared between native apps and `/web`, driving both UI chrome and translucent PDF reading highlights.
-- **Pre-Warmed Startup Engine & High-Speed FULL-PAPER Parallel Synthesis Cache**
+- **Instant Just-In-Time (JIT) Streaming + 3-Chunk Lookahead Buffer & Lazy Cache**
   - Immediately on app launch (Desktop, Android, & `/web`), pre-warms **Kokoro-ONNX (`af_heart`)** + `voices.bin` with a **silent 1-word warmup synthesis** so ONNX Runtime / XNNPACK / WebGPU / WASM kernels compile before any PDF is imported (`Warming Engine...` → `Engine Ready (Offline)`).
-  - **Priority 0 (Instant Play) + Priority 1 Parallel Worker Pool (0% → 100%):** Synthesizes Chunk 0 (`"<Title>. By <First Author> et al."`) & Chunk 1 first straight from the deterministic sanitizer, then runs **2–4 concurrent chunk workers** on multi-core Desktop (and **1–2** on Android with ORT spinning disabled + XNNPACK performance-core tuning) into persistent cache:
-    - **Native:** `appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` + `chunk_XXXX.wav`
-    - **Web (`/web`):** Browser IndexedDB (`manifests` + `chunks` stores; never uploaded to GitHub)
-  - Real-time progress badge: `"Caching full paper: X/Y chunks (Z%)"` → `"100% Cached · Ready Offline"`. Reopening any previously baked PDF loads instantaneously with zero re-synthesis; tapping any uncached sentence promotes it to Priority 0 immediately.
-  - **Decoupled Asynchronous AI Lane:** Optional Smart Narration AI runs in a separate enhancement lane so Kokoro full-paper caching is never stalled behind an LLM.
+  - **Zero Upfront TTS Blocker on Import:** Importing a PDF renders Page 1 immediately, sanitizes Page 1 in milliseconds, and extracts remaining pages' text + bounding boxes cleanly in the background — without saturating CPU or battery with upfront whole-paper synthesis.
+  - **JIT Streaming + 3-Chunk Lookahead (`[N+1, N+2, N+3]`):** Clicking **Listen** or tapping any sentence immediately synthesizes **only that single chunk** on Priority 0 (~1s startup), while a quiet single background worker pre-synthesizes only the next 3 chunks (`JIT Buffer · 3/3 ahead`) for gapless transitions and pauses once full. Jumping or switching voices cancels stale lookahead instantly without reloading Kokoro.
+  - **Lazy Background Cache + Opt-In Offline Download:** Every listened chunk is lazily saved to local cache (`appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` on Native; IndexedDB honoring Clear-on-Close on `/web`) so re-reading already-listened sections plays with zero synthesis. An optional **"Download Full Audio for Offline"** toggle (OFF by default) lets users pre-bake a full paper for flights or travel.
 - **Multi-Column 2-Pass XY-Cut + Page-1 Tall-Box Gate (Native + `/web` + Optional Desktop PyMuPDF 2.0 GNN)**
   - Enforces an explicit **Page-1 Tall-Box Gate** keeping Title & multi-column author/affiliation grids strictly row-major so the **First Author** is never scrambled behind later columns/rows.
   - Splits pages via **2-Pass XY-Cut** around spanning Figures, Tables, and Abstracts with bottom footnote isolation, reading each true column completely top-to-bottom across pages with synchronized bounding-box highlighting.
@@ -48,15 +46,15 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 ### 2. Native Desktop & Android Installers
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-2.2.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-2.3.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-2.2.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-2.3.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-2.2.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-2.3.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-2.2.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-2.2.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-2.3.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-2.3.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
 
 ### 3. Voice & On-Device AI Setup
 - **Kokoro (`af_heart`) Voice (All Native Platforms):** Click **Install Kokoro (`af_heart`)** in the Setup Wizard (~114 MB, Apache 2.0). Android uses INT8 + **XNNPACK CPU** tuned to performance cores by default (opt-in experimental NNAPI toggle in Settings, default OFF).

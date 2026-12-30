@@ -56,6 +56,10 @@
           <span id="prebake-badge" class="badge badge-secondary hidden"></span>
         </div>
         <div class="status-right">
+          <label class="ephemeral-toggle" title="Optional: pre-synthesize the entire paper for offline travel (OFF by default — JIT streams with a 3-chunk lookahead buffer)">
+            <input type="checkbox" id="offline-bake-checkbox" />
+            <span>Download full audio offline</span>
+          </label>
           <label class="ephemeral-toggle" title="Clears uploaded PDF & synthesized audio from browser storage when tab closes">
             <input type="checkbox" id="ephemeral-checkbox" checked />
             <span>Clear PDF &amp; audio on tab close</span>

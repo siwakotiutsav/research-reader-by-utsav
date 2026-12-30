@@ -29,6 +29,7 @@ class NarrationSettings {
     this.ollamaModel = AppConstants.recommendedQwenModel,
     this.androidLanOllamaUrl = '',
     this.androidExperimentalNnapi = false,
+    this.downloadFullAudioForOffline = false,
     this.parallelSynthesisWorkers = 0,
     this.useAdvancedDesktopLayout = false,
     this.equationMode = EquationReadingMode.skip,
@@ -73,6 +74,11 @@ class NarrationSettings {
   /// Android defaults to INT8 Kokoro + XNNPACK tuned to performance cores).
   final bool androidExperimentalNnapi;
 
+  /// Optional "Download Full Audio for Offline" mode (OFF by default).
+  /// When OFF (default), Research Reader streams Just-In-Time (JIT) with a
+  /// 3-chunk lookahead buffer and lazily caches every listened chunk.
+  final bool downloadFullAudioForOffline;
+
   /// Tunable parallel chunk synthesis workers (0 = auto: 2-4 Desktop, 1-2 Mobile).
   final int parallelSynthesisWorkers;
 
@@ -104,6 +110,7 @@ class NarrationSettings {
     String? ollamaModel,
     String? androidLanOllamaUrl,
     bool? androidExperimentalNnapi,
+    bool? downloadFullAudioForOffline,
     int? parallelSynthesisWorkers,
     bool? useAdvancedDesktopLayout,
     EquationReadingMode? equationMode,
@@ -135,6 +142,8 @@ class NarrationSettings {
       androidLanOllamaUrl: androidLanOllamaUrl ?? this.androidLanOllamaUrl,
       androidExperimentalNnapi:
           androidExperimentalNnapi ?? this.androidExperimentalNnapi,
+      downloadFullAudioForOffline:
+          downloadFullAudioForOffline ?? this.downloadFullAudioForOffline,
       parallelSynthesisWorkers:
           parallelSynthesisWorkers ?? this.parallelSynthesisWorkers,
       useAdvancedDesktopLayout:
@@ -165,6 +174,7 @@ class NarrationSettings {
     'ollamaModel': ollamaModel,
     'androidLanOllamaUrl': androidLanOllamaUrl,
     'androidExperimentalNnapi': androidExperimentalNnapi,
+    'downloadFullAudioForOffline': downloadFullAudioForOffline,
     'parallelSynthesisWorkers': parallelSynthesisWorkers,
     'useAdvancedDesktopLayout': useAdvancedDesktopLayout,
     'equationMode': equationMode.name,
@@ -210,6 +220,8 @@ class NarrationSettings {
       androidLanOllamaUrl: json['androidLanOllamaUrl'] as String? ?? '',
       androidExperimentalNnapi:
           json['androidExperimentalNnapi'] as bool? ?? false,
+      downloadFullAudioForOffline:
+          json['downloadFullAudioForOffline'] as bool? ?? false,
       parallelSynthesisWorkers: json['parallelSynthesisWorkers'] as int? ?? 0,
       useAdvancedDesktopLayout:
           json['useAdvancedDesktopLayout'] as bool? ?? false,
