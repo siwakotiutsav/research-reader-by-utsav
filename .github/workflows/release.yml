@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.0.0)'
+        description: 'Release tag (e.g. v3.1.0)'
         required: true
-        default: 'v3.0.0'
+        default: 'v3.1.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.0.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.1.0' }}
 
 jobs:
   verify:
@@ -257,7 +257,7 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v3.0.0
+          ### What's New in v3.1.0
           - Analyze regions separately to follow uneven columns and changes around figures.
           - In the native headphones menu, show PDF order numbers, edit order or exclusions, and reanalyze older papers. Reanalysis replaces local corrections after confirmation.
           - In Settings choose **Explain** for brief equation descriptions or **Skip** to omit them. Existing saved equation choices carry over.

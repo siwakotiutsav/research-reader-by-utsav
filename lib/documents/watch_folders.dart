@@ -79,8 +79,9 @@ class WatchFolders {
     await for (final entity in Directory(
       root,
     ).list(recursive: true, followLinks: false)) {
-      if (entity is! File || !entity.path.toLowerCase().endsWith('.pdf'))
+      if (entity is! File || !entity.path.toLowerCase().endsWith('.pdf')) {
         continue;
+      }
       final stat = await entity.stat();
       if (stat.type != FileSystemEntityType.file) continue;
       yield {
@@ -116,8 +117,9 @@ class WatchFolders {
                 item['size'] != null &&
                 (item['modified'] as int? ?? 0) > 0 &&
                 old['size'] == item['size'] &&
-                old['modified'] == item['modified'])
+                old['modified'] == item['modified']) {
               continue;
+            }
             final hash = path.startsWith('content://')
                 ? (await watchChannel.invokeMethod<String>('hash', path))!
                 : await HashUtils.sha256File(File(path));

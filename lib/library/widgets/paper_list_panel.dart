@@ -104,12 +104,13 @@ class _PaperListPanelState extends State<PaperListPanel> {
                           final tag = matches.isEmpty
                               ? await model.createTag(name, '#2563EB')
                               : matches.first;
-                          if (!current.tagIds.contains(tag.id))
+                          if (!current.tagIds.contains(tag.id)) {
                             await model.togglePaperTag(
                               current.id,
                               tag.id,
                               false,
                             );
+                          }
                         },
                       ),
                     ),

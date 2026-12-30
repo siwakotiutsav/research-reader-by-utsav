@@ -228,6 +228,41 @@ void main() {
     },
   );
 
+  testWidgets('Buffer pill and dual tracks expose contiguous duration', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              ReadyPill(ms: 38900, offline: false),
+              ReadyPill(ms: 700, offline: true),
+              PaperProgress(played: .2, ready: .4),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('● 38s ready'), findsOneWidget);
+    expect(find.text('● Offline Ready'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(
+            find.byKey(const ValueKey('play-track')),
+          )
+          .value,
+      .2,
+    );
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(
+            find.byKey(const ValueKey('ready-track')),
+          )
+          .value,
+      .4,
+    );
+  });
   Future<void> openSmartPaper() async {
     controller.updateSettings(const NarrationSettings());
     fakeBackend.audioMs = 3000;
@@ -274,6 +309,9 @@ void main() {
       }
       expect(controller.isPlaying, isFalse);
       expect(controller.bufferedMs, 15000);
+      expect(controller.readyAheadMs, 15000);
+      expect(controller.readyFraction, .1);
+      expect(controller.playedFraction, 0);
       expect(fakeBackend.synthesizedTexts, hasLength(5));
       await controller.resume();
       expect(controller.isPlaying, isTrue);

@@ -1,4 +1,5 @@
-import {durationMs, readyMs, targetMs} from './reserve.js';
+import {cleanRaisedSpans} from "./paper.js";
+import {dockProgress,durationMs, readyMs, targetMs} from './reserve.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
@@ -187,7 +188,7 @@ review.onclick=()=>{
 
 function parsePages(pages,raw=false) {
   const options = Object.fromEntries([...filters.querySelectorAll('input')].map(el => [el.name, el.checked]));
-  const parsed=buildSanitizedChunksFromPages(pages, {fallbackTitle, ...options, skipReferences: !options.references});
+  const parsed=buildSanitizedChunksFromPages(pages, {fallbackTitle, ...options, footnotes:!skipNotes.checked, skipReferences: !options.references});
   return raw?parsed:applyOrder(parsed);
 }
 for(const el of filters.querySelectorAll('input')){
@@ -236,7 +237,38 @@ document.addEventListener('keydown', event => {
   if (button && currentChunks.length) { event.preventDefault(); button.click(); }
 });
 
+const skipNotes=document.querySelector('#skip-notes');
+skipNotes.checked=localStorage.getItem('rr-filter-footnotes')!=='true';
+skipNotes.onchange=()=>{
+  localStorage.setItem('rr-filter-footnotes',String(!skipNotes.checked));
+  filters.onchange();
+};
+const inversion=document.querySelectorAll('.invert-page');
+function applyInversion(){
+  const value=localStorage.getItem('rr-invert-'+activeThemeMode);
+  const enabled=value===null?activeThemeMode==='dark':value==='true';
+  document.body.classList.toggle('invert-pdf',enabled);
+  for(const box of inversion)box.checked=enabled;
+}
+for(const box of inversion)box.onchange=()=>{
+  localStorage.setItem('rr-invert-'+activeThemeMode,String(box.checked));
+  applyInversion();
+};
+function updateDock(){
+  const total=currentChunks.length;
+  const fraction=currentAudio?.duration?currentAudio.currentTime/currentAudio.duration:0;
+  const offline=total>0&&prebakedIndices.size===total;
+  const stats=dockProgress(currentIndex,total,fraction,!!currentAudio,lookaheadBuffer,offline);
+  const pill=document.querySelector('#ready-pill');
+  pill.textContent='● '+stats.label;
+  pill.classList.toggle('low',stats.low);
+  const track=document.querySelector('#position');
+  track.style.setProperty('--played',stats.played*100+'%');
+  track.style.setProperty('--ready',stats.ready*100+'%');
+}
+
 function renderPaletteChrome() {
+  applyInversion();
   const { palette } = applyThemeToDocument(activePaletteId, activeThemeMode);
   if (palette.stripe.length === 4) {
     paletteStripe.style.background = `linear-gradient(90deg, ${palette.stripe[0]} 0% 25%, ${palette.stripe[1]} 25% 50%, ${palette.stripe[2]} 50% 75%, ${palette.stripe[3]} 75% 100%)`;
@@ -491,6 +523,7 @@ async function hydrateCachedPaperFromManifest() {
 }
 
 function updatePrebakeBadge() {
+  updateDock();
   if (currentChunks.length === 0) {
     prebakeBadge.classList.add('hidden');
     return;
@@ -656,7 +689,7 @@ async function extractPageLines(pdfPage, pageNumber) {
   // Group horizontally aligned items into lines
   rawItems.sort((a, b) => a.top - b.top || a.left - b.left);
   const lines = [];
-  for (const item of rawItems) {
+  for (const item of cleanRaisedSpans(rawItems)) {
     const last = lines[lines.length - 1];
     if (last && Math.abs(last.top - item.top) < 0.009 && item.left >= last.left && item.left - last.right < 0.016) {
       const needsSpace = item.left - last.right > 0.004;
@@ -723,6 +756,7 @@ async function renderVisualPdfPage(pdfPage, pageNumber) {
 
 const observers = [];
 function renderActiveHighlight(force = false) {
+  updateDock();
   position.max = Math.max(0, currentChunks.length - 1);
   position.value = currentIndex;
   pdfPagesEl.querySelectorAll('.highlight-box').forEach((box) => {
@@ -965,6 +999,8 @@ async function playCurrentChunk() {
   const blob = new Blob([wavBuf], { type: 'audio/wav' });
   currentAudioUrl = URL.createObjectURL(blob);
   currentAudio = audio;
+  audio.ontimeupdate=updateDock;
+  updateDock();
   audio.src = currentAudioUrl;
   audio.onplaying = () => {
     record(endedAt ? 'transitionMs' : 'playToPlayingMs', performance.now() - (endedAt || requested));

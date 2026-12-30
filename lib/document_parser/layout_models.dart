@@ -74,8 +74,9 @@ List<ExtractedTextSpan> cleanRaisedSpans(List<ExtractedTextSpan> source) {
           gap > size * .6 ||
           rise < size * .15 ||
           rise > size * .85 ||
-          mark.estimatedFontSize >= size * .78)
+          mark.estimatedFontSize >= size * .78) {
         continue;
+      }
       if (base == null || candidate.right > base.right) {
         base = candidate;
       }

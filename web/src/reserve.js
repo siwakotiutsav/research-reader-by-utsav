@@ -25,3 +25,17 @@ export function targetMs(ratio, missed) {
   if (missed || ratio >= .85) return 60000;
   return ratio >= .45 ? 40000 : 25000;
 }
+
+export function dockProgress(index,count,fraction,started,buffer,offline) {
+  const first=index+Number(started);
+  let end=first, ms=0;
+  while(end<count && buffer.has(end)){
+    const duration=durationMs(buffer.get(end));
+    if(!duration)break;
+    ms+=duration;
+    end++;
+  }
+  const played=count?Math.min(1,(index+fraction)/count):0;
+  return {played,ready:offline?1:end>first?end/count:played,
+    label:offline?'Offline Ready':Math.floor(ms/1000)+'s ready',low:!offline&&ms<10000};
+}

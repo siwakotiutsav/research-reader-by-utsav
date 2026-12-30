@@ -128,10 +128,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
         if (data == null) throw StateError('Missing file');
         setState(() => _treeBytes = data);
       } catch (_) {
-        if (mounted)
+        if (mounted) {
           setState(
             () => _treeError = 'PDF unavailable. Reconnect the folder or download it for offline use.',
           );
+        }
         return;
       }
     }
@@ -980,8 +981,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Widget _buildPdfView(BuildContext context, NarrationSegment? activeSeg) {
     final file = File(widget.paper.filePath);
     if (_treeError != null) return Center(child: Text(_treeError!));
-    if (_treeBytes == null && widget.paper.filePath.startsWith('content://'))
+    if (_treeBytes == null && widget.paper.filePath.startsWith('content://')) {
       return const Center(child: CircularProgressIndicator());
+    }
     if (_treeBytes == null && !file.existsSync()) {
       return Center(
         child: Padding(

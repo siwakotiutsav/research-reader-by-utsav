@@ -94,3 +94,23 @@ export function explainEquation(text){
   if(/∫|\\int\b/.test(core))return label+' contains an integral.';
   return number?'See equation '+number[1]+' in the paper.':'See the displayed equation in the paper.';
 }
+
+// Compare baselines in page coordinates before PDF.js items become lines.
+export function cleanRaisedSpans(items) {
+  const removed=new Set(), powers=new Map();
+  for (const mark of items) {
+    const t=mark.text.trim();
+    if(!/^[+−-]?\d+(?:\s*[,–—−-]\s*\d+)*$/.test(t))continue;
+    let base;
+    for(const candidate of items){
+      const h=candidate.bottom-candidate.top, gap=mark.left-candidate.right;
+      const rise=candidate.bottom-mark.bottom;
+      if(mark.fontSize>=.78*candidate.fontSize || gap<-.15*h || gap>h || rise<h*.15 || rise>h*.85)continue;
+      if(!base||candidate.right>base.right)base=candidate;
+    }
+    if(!base)continue;
+    if(/(?:\b(?:[a-zA-Z]|cm|mm|km|nm|µm|kg|mol)|\d|\))$/.test(base.text.trimEnd())&&/^[+−-]?\d+$/.test(t))powers.set(base,'^'+t);
+    removed.add(mark);
+  }
+  return items.filter(i=>!removed.has(i)).map(i=>powers.has(i)?{...i,text:i.text.trimEnd()+powers.get(i)}:i);
+}

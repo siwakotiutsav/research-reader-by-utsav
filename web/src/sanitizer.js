@@ -25,7 +25,7 @@ const REFERENCES_HEADING_RE =
 const TRAILING_BOILERPLATE_RE =
   /^(?:(?:\d+|[IVXLCDM]+|[A-Z])\.?\s+)?(?:acknowledg(?:e)?ments?|funding(?:\s+statement|\s+information)?|financial\s+support|conflict(?:s)?\s+of\s+interest|competing\s+interests?|declarations?|appendix(?:\s+[A-Z0-9]+.*)?|appendices)\s*$/i;
 const ABSTRACT_HEADING_RE = /^(?:abstract|summary)\s*[:.\-—–]?\s*$/i;
-const INLINE_ABSTRACT_RE = /^(?:abstract|summary)\s*[:.\-—–]+\s*(.+)$/i;
+const INLINE_ABSTRACT_RE = /^(?:abstract|summary)(?:\s*[:.\-—–]+\s*|\s+)(.+)$/i;
 const SECTION_HEADING_RE =
   /^(?:(?:\d+(?:\.\d+)*|[IVXLCDM]+)\.?\s+[A-Za-z].{1,80}|introduction|background|related\s+work|methods?|methodology|results?|discussion|limitations?|conclusion(?:s)?)$/i;
 const FIGURE_CAPTION_RE = /^(?:fig(?:ure)?\.?\s*\d+[a-z]?)\s*[:.\-—–]/i;
@@ -82,6 +82,9 @@ export function cleanAcademicText(raw) {
 
 export function prepareSpokenText(displayText) {
   let spoken = displayText
+    .replace(/(?<![\w^])(\d+(?:\.\d+)?)\s*[-–—−]\s*(\d+(?:\.\d+)?)(\s*%)?/g,(_,a,b,pct)=>a+' to '+b+(pct?' percent':''))
+    .replace(/(\b[a-zA-Z]{1,3}|\d+)\^([−+-]?\d+)/g,(_,base,n)=>base+(n==='2'?' squared':n==='3'?' cubed':' to the power of '+n.replace(/^[−-]/,'minus ')))
+    .replace(/\b([a-zA-Z]{1,3})⁻([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g,(_,unit,n)=>unit+' to the power of minus '+[...n].map(d=>'⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d)).join(''))
     .replace(/\bE\s*=\s*mc²(?![\p{L}\p{N}])/gu, 'E equals m c squared')
     .replace(/([a-zA-Z])²/g, '$1 squared')
     .replace(/([a-zA-Z])³/g, '$1 cubed')
@@ -115,7 +118,7 @@ export function extractFirstAuthorClean(authors) {
   if (!authors || authors.length === 0) return '';
   let first = String(authors[0] || '').trim();
   first = first
-    .split(/,|;|\band\b|&/i)[0]
+    .split(/,|;|\band\b|&|\bet al\b/i)[0]
     .replace(/\S+@\S+/g, '')
     .replace(/[*†‡§∗\d¹²³⁴⁵⁶⁷⁸⁹⁰]+/g, '')
     .replace(/\s+/g, ' ')
@@ -128,7 +131,7 @@ export function formatMandatoryChunkZero(title, authors = []) {
   if (!cleanTitle) return '';
   const firstAuthor = extractFirstAuthorClean(authors);
   if (!firstAuthor) return `${cleanTitle}.`;
-  return authors.length > 1
+  return authors.length > 1 || /[,;&]|\band\b|\bet al\b/i.test(authors[0])
     ? `${cleanTitle}. By ${firstAuthor} et al.`
     : `${cleanTitle}. By ${firstAuthor}.`;
 }
@@ -403,7 +406,7 @@ export function buildSanitizedChunksFromPages(
       const t = l.text.trim();
       if (marginKey(l) && (PAGE_NUM_ONLY_RE.test(t) ||
           (margins.get(marginKey(l)) >= 2 && !(pg.pageNumber === 1 && l.fontSize > typical)))) return false;
-      if (!footnotes && l.top > .85 && l.fontSize < typical*.9 && /^(?:\d{1,2}\s|[*†‡])/.test(t)) return false;
+      if (!footnotes && l.bottom > .82 && l.fontSize < typical*.88) return false;
       return !/^(?:doi:\s*10\.|https?:\/\/doi\.org\/10\.|orcid:\s*\d|©\s*\d{4}|(?:received|accepted)\s+\d{1,2}\s+\w+\s+\d{4}|\S+@\S+\.\S+$)/i.test(t);
     });
     const sorted = sortLinesColumnAware(gridRows(sortLinesRowMajor(filtered)), { pageNumber: pg.pageNumber });
@@ -440,7 +443,7 @@ export function buildSanitizedChunksFromPages(
     const parts = t
       .replace(/\S+@\S+/g, '')
       .replace(/[*†‡§∗\d¹²³⁴⁵⁶⁷⁸⁹⁰]+/g, '')
-      .replace(/\band\b/gi, ',')
+      .replace(/\band\b|&/gi, ',')
       .split(/[,;]/);
     for (const part of parts) {
       const name = part.replace(/\s+/g, ' ').trim();
@@ -478,7 +481,8 @@ export function buildSanitizedChunksFromPages(
   }
 
   // Locate start of Abstract or first body section (hard-drop front matter!)
-  let bodyStartIdx = orderedLines.findIndex(
+  let bodyStartIdx=orderedLines.findIndex(l=>l.pageNumber<=2&&(ABSTRACT_HEADING_RE.test(l.text)||INLINE_ABSTRACT_RE.test(l.text)));
+  if(bodyStartIdx<0)bodyStartIdx = orderedLines.findIndex(
     (l) =>
       !titleSet.has(l) &&
       (ABSTRACT_HEADING_RE.test(l.text) ||
