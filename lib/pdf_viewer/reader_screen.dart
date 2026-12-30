@@ -52,6 +52,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _isParsing = false;
   int _currentPage = 1;
   String? _lastAutoScrolledSegmentKey;
+  int? _seenLocate;
+  final _interaction = Stopwatch();
+  void _holdFollow() {
+    _interaction
+      ..reset()
+      ..start();
+  }
 
   ParsedDocument? _parsedDoc;
   List<ResearchNote> _notes = const [];
@@ -187,50 +194,66 @@ class _ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  void _syncScrollToActiveBlock(NarrationSegment? seg) {
-    if (seg == null) return;
-    final segKey =
-        '${seg.blockId}:${seg.sentenceIndexInBlock}:${seg.pageNumber}';
-    if (segKey == _lastAutoScrolledSegmentKey) return;
-    _lastAutoScrolledSegmentKey = segKey;
+  void _syncScrollToActiveBlock(
+    NarrationController narration,
+    NarrationSegment? seg,
+  ) {
+    final locate =
+        _seenLocate != null && _seenLocate != narration.locateRequest;
+    _seenLocate = narration.locateRequest;
+    if (seg == null ||
+        (!locate && (!narration.followReading || !narration.isPlaying))) {
+      return;
+    }
+    final key = '${seg.blockId}:${seg.sentenceIndexInBlock}:${seg.pageNumber}';
+    if (!locate && key == _lastAutoScrolledSegmentKey) return;
+    _lastAutoScrolledSegmentKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          narration.currentSegment != seg ||
+          (!locate &&
+              (!narration.followReading ||
+                  !narration.isPlaying ||
+                  (_interaction.isRunning &&
+                      _interaction.elapsed.inSeconds < 4)))) {
+        return;
+      }
+      _reveal(seg);
+    });
+  }
 
-    // Smoothly auto-turn pages and scroll PDF viewport so the active sentence
-    // or figure/table highlight stays comfortably centered across columns & pages.
-    if (_pdfController.isReady) {
+  void _reveal(NarrationSegment seg) {
+    final controller = _pdfController;
+    if (_viewMode != ReaderViewMode.clean &&
+        controller.isReady &&
+        seg.pageNumber > 0 &&
+        seg.pageNumber <= controller.layout.pageLayouts.length) {
+      final page = controller.layout.pageLayouts[seg.pageNumber - 1];
       final b = seg.bounds;
-      if (b != null) {
-        try {
-          final pages = _pdfController.pages;
-          if (seg.pageNumber >= 1 && seg.pageNumber <= pages.length) {
-            final page = pages[seg.pageNumber - 1];
-            final pdfLeft = (b.left * page.width).clamp(0.0, page.width);
-            final pdfRight = (b.right * page.width).clamp(pdfLeft, page.width);
-            // Convert top-left normalized Y back to PDF bottom-left coordinates
-            final pdfTop = ((1.0 - b.top) * page.height).clamp(
-              0.0,
-              page.height,
+      final view = controller.visibleRect;
+      final target = b == null
+          ? page.topLeft & const Size(1, 1)
+          : Rect.fromLTRB(
+              page.left + b.left * page.width,
+              page.top + b.top * page.height,
+              page.left + b.right * page.width,
+              page.top + b.bottom * page.height,
             );
-            final pdfBottom = ((1.0 - b.bottom) * page.height).clamp(
-              0.0,
-              pdfTop,
-            );
-            _pdfController.goToRectInsidePage(
-              pageNumber: seg.pageNumber,
-              rect: PdfRect(pdfLeft, pdfTop, pdfRight, pdfBottom),
-            );
-          } else if (seg.pageNumber != _currentPage) {
-            _pdfController.goToPage(pageNumber: seg.pageNumber);
-          }
-        } catch (_) {
-          if (seg.pageNumber != _currentPage) {
-            _pdfController.goToPage(pageNumber: seg.pageNumber);
-          }
-        }
-      } else if (seg.pageNumber != _currentPage) {
-        _pdfController.goToPage(pageNumber: seg.pageNumber);
+      final dy = target.top < view.top || target.bottom > view.bottom;
+      final dx =
+          b != null && (target.right < view.left || target.left > view.right);
+      if (dx || dy) {
+        controller.goTo(
+          controller.calcMatrixFor(
+            Offset(
+              dx ? target.center.dx : view.center.dx,
+              dy ? target.top + view.height * .2 : view.center.dy,
+            ),
+            zoom: controller.currentZoom,
+          ),
+        );
       }
     }
-
     // Sync Clean Reading View scroll
     final key = _blockKeys[seg.blockId];
     if (key?.currentContext != null) {
@@ -475,9 +498,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     _parsedDoc!.blocks.length)) {
           _parsedDoc = narration.activeDocument;
         }
-        if (narration.isPlaying || narration.isSynthesizing) {
-          _syncScrollToActiveBlock(activeSeg);
-        }
+        _syncScrollToActiveBlock(narration, activeSeg);
 
         return CallbackShortcuts(
           bindings: {
@@ -674,10 +695,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: _buildReaderContent(
-                          context,
-                          narration,
-                          activeSeg,
+                        child: Listener(
+                          onPointerDown: (_) => _holdFollow(),
+                          onPointerSignal: (_) => _holdFollow(),
+                          onPointerMove: (_) => _holdFollow(),
+                          child: _buildReaderContent(
+                            context,
+                            narration,
+                            activeSeg,
+                          ),
                         ),
                       ),
                       if (_showSideTools) ...[
@@ -742,6 +768,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           initialPageNumber: _currentPage,
           passwordProvider: _promptPdfPassword,
           params: PdfViewerParams(
+            sizeDelegateProvider: const PdfViewerSizeDelegateProviderSmart(),
             onPageChanged: (pageNumber) {
               if (pageNumber != null && pageNumber != _currentPage) {
                 setState(() => _currentPage = pageNumber);

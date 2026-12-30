@@ -9,7 +9,16 @@ let ttsInstance = null;
 let activeBackend = 'loading';
 let activeEpoch = 0;
 
-async function ensureKokoroLoaded() {
+let loading;
+function ensureKokoroLoaded() {
+  return loading ??= loadKokoro().catch(error => {
+    loading = null;
+    ttsInstance = null;
+    throw error;
+  });
+}
+
+async function loadKokoro() {
   if (ttsInstance) return { tts: ttsInstance, backend: activeBackend };
   const { KokoroTTS } = await import('kokoro-js');
 

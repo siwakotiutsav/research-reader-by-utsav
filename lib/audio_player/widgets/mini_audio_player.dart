@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../speech_engine/voice_catalog.dart';
 import '../narration_controller.dart';
 import 'full_audio_player_sheet.dart';
 
@@ -58,187 +59,125 @@ class MiniAudioPlayer extends StatelessWidget {
                         theme.colorScheme.secondary,
                       ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.secondaryContainer,
-                              borderRadius: BorderRadius.circular(10),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final controls = Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            IconButton(
+                              tooltip: 'Previous sentence',
+                              icon: const Icon(Icons.skip_previous_rounded),
+                              onPressed: narration.currentIndex > 0
+                                  ? () => narration.playFromSegmentIndex(
+                                      narration.currentIndex - 1,
+                                    )
+                                  : null,
                             ),
-                            child: Icon(
-                              narration.isPlaying
-                                  ? Icons.graphic_eq_rounded
-                                  : Icons.headphones_rounded,
-                              color: theme.colorScheme.secondary,
-                              size: 20,
+                            IconButton.filled(
+                              tooltip: narration.isPlaying ? 'Pause' : 'Play',
+                              onPressed: narration.togglePlayPause,
+                              icon: Icon(
+                                narration.isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        paper?.title ?? narration.statusLabel,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.titleSmall
-                                            ?.copyWith(fontSize: 13.5),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    if (narration.prebakeStatusLabel !=
-                                        null) ...[
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 1.5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: theme
-                                              .colorScheme
-                                              .secondaryContainer
-                                              .withValues(alpha: 0.8),
-                                          borderRadius: BorderRadius.circular(
-                                            5,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          narration.prebakeStatusLabel!,
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                                color:
-                                                    theme.colorScheme.secondary,
-                                              ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                    ] else if (narration.isAiReady) ...[
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 1.5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: theme
-                                              .colorScheme
-                                              .secondaryContainer
-                                              .withValues(alpha: 0.75),
-                                          borderRadius: BorderRadius.circular(
-                                            5,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          'AI Ready',
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                                color:
-                                                    theme.colorScheme.secondary,
-                                              ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                    ],
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 1.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: theme
-                                            .colorScheme
-                                            .primaryContainer
-                                            .withValues(alpha: 0.7),
-                                        borderRadius: BorderRadius.circular(5),
-                                      ),
-                                      child: Text(
-                                        seg?.isFigureOrTableHighlight == true
-                                            ? (seg!.isAiSummarized
-                                                  ? 'AI Summary'
-                                                  : 'Figure/Table')
-                                            : narration.statusLabel,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: theme.colorScheme.primary,
-                                            ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  narration.statusMessage ??
-                                      (narration.isSynthesizing
-                                          ? 'Synthesizing offline audio in background...'
-                                          : (seg?.sectionTitle ??
-                                                'Sentence ${narration.currentIndex + 1} of ${narration.queue.length}')),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    fontSize: 12,
+                            IconButton(
+                              tooltip: 'Next sentence',
+                              icon: const Icon(Icons.skip_next_rounded),
+                              onPressed:
+                                  narration.currentIndex + 1 <
+                                      narration.queue.length
+                                  ? () => narration.playFromSegmentIndex(
+                                      narration.currentIndex + 1,
+                                    )
+                                  : null,
+                            ),
+                            _SpeedChip(
+                              speed: narration.settings.playbackSpeed,
+                              onSelected: narration.setSpeed,
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: 'Select voice',
+                              icon: const Icon(
+                                Icons.record_voice_over_outlined,
+                              ),
+                              onSelected: narration.setVoice,
+                              initialValue: narration.settings.selectedVoiceId,
+                              itemBuilder: (_) => [
+                                for (final voice in VoiceCatalog.profiles)
+                                  PopupMenuItem(
+                                    value: voice.id,
+                                    child: Text(voice.displayName),
                                   ),
-                                ),
                               ],
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          _SpeedChip(
-                            speed: narration.settings.playbackSpeed,
-                            onSelected: narration.setSpeed,
-                          ),
-                          IconButton(
-                            tooltip: 'Previous paragraph',
-                            icon: const Icon(Icons.skip_previous_rounded),
-                            onPressed: narration.previousParagraph,
-                          ),
-                          FilledButton(
-                            onPressed: narration.togglePlayPause,
-                            style: FilledButton.styleFrom(
-                              shape: const CircleBorder(),
-                              padding: const EdgeInsets.all(10),
-                              minimumSize: const Size(42, 42),
+                            IconButton(
+                              tooltip: 'Follow reading',
+                              isSelected: narration.followReading,
+                              onPressed: narration.toggleFollow,
+                              selectedIcon: const Icon(Icons.sync),
+                              icon: const Icon(Icons.sync_disabled),
                             ),
-                            child: Icon(
-                              narration.isPlaying
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              size: 22,
+                            IconButton(
+                              tooltip: 'Locate sentence',
+                              onPressed: narration.locateSentence,
+                              icon: const Icon(Icons.my_location),
                             ),
-                          ),
-                          IconButton(
-                            tooltip: 'Next paragraph',
-                            icon: const Icon(Icons.skip_next_rounded),
-                            onPressed: narration.nextParagraph,
-                          ),
-                          IconButton(
-                            tooltip: 'Expand player',
-                            icon: const Icon(Icons.expand_less_rounded),
-                            onPressed: () => showModalBottomSheet<void>(
-                              context: context,
-                              isScrollControlled: true,
-                              useSafeArea: true,
-                              builder: (_) => const FullAudioPlayerSheet(),
+                            IconButton(
+                              tooltip: 'Expand player',
+                              icon: const Icon(Icons.expand_less_rounded),
+                              onPressed: () => showModalBottomSheet<void>(
+                                context: context,
+                                isScrollControlled: true,
+                                useSafeArea: true,
+                                builder: (_) => const FullAudioPlayerSheet(),
+                              ),
                             ),
+                          ],
+                        );
+                        final preview = Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
                           ),
-                        ],
-                      ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                [
+                                  paper?.title,
+                                  narration.statusLabel,
+                                  narration.prebakeStatusLabel,
+                                ].whereType<String>().join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall,
+                              ),
+                              Text(
+                                narration.statusMessage ??
+                                    seg?.displayText ??
+                                    '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        );
+                        return constraints.maxWidth >= 700 &&
+                                MediaQuery.textScalerOf(context).scale(12) < 20
+                            ? Row(
+                                children: [
+                                  Expanded(child: preview),
+                                  controls,
+                                ],
+                              )
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [preview, controls],
+                              );
+                      },
                     ),
                   ],
                 ),

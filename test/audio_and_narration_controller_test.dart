@@ -3,6 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+import 'package:research_reader/audio_player/widgets/mini_audio_player.dart';
 import 'package:path/path.dart' as p;
 import 'package:research_reader/ai_engine/smart_narration_provider.dart';
 import 'package:research_reader/audio_player/audio_cache_manager.dart';
@@ -190,6 +193,38 @@ void main() {
       }
     }
   });
+
+  testWidgets(
+    'compact player wraps, follows on request and expands during import',
+    (tester) async {
+      controller.setLoadingPdfState(true);
+      await tester.pumpWidget(
+        ChangeNotifierProvider.value(
+          value: controller,
+          child: const MaterialApp(
+            home: Scaffold(bottomNavigationBar: MiniAudioPlayer()),
+          ),
+        ),
+      );
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final width in [320.0, 768.0, 1280.0]) {
+        await tester.binding.setSurfaceSize(Size(width, 800));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(tester.getBottomLeft(find.byType(MiniAudioPlayer)).dy, 800);
+        expect(find.byTooltip('Next sentence'), findsOneWidget);
+      }
+      expect(controller.followReading, isFalse);
+      await tester.tap(find.byTooltip('Follow reading'));
+      await tester.pump();
+      expect(controller.followReading, isTrue);
+      await tester.tap(find.byTooltip('Expand player'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('No active narration session.'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   test('Android XNNPACK default execution provider and performance-core thread tuning', () {
     expect(
@@ -778,6 +813,21 @@ void main() {
       voiceModelManager: voiceManager,
       neuralBackend: fakeBackend,
       enablePlatformAudio: false,
+    );
+    expect(reopened.followReading, isFalse);
+    await reopened.toggleFollow();
+    expect(reopened.followReading, isTrue);
+    final locate = reopened.locateRequest;
+    reopened.locateSentence();
+    expect(reopened.locateRequest, locate + 1);
+    expect(
+      await cacheManager.getPaperChunkWav(
+        pdfSha256: 'sha256_jit_001',
+        voiceId: VoiceCatalog.defaultVoiceId,
+        chunkId: 0,
+        expectedText: 'Different narration at the same index',
+      ),
+      isNull,
     );
     final synthBeforeReopen = fakeBackend.synthesizedTexts.length;
     await reopened.loadPaper(

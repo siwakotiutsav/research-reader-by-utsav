@@ -179,3 +179,42 @@ test('WebAudioCache saves full-paper manifest + audio chunks, restores on reopen
   assert.equal(await cache.get(key), null);
   assert.equal(await cache.getManifest('abc123', 'af_heart', 1.0), null);
 });
+
+import {sortLinesColumnAware} from '../src/sanitizer.js';
+
+test('Three sustained tracks stay ordered around a spanning heading', () => {
+  const lines = [];
+  for (let i=0; i<6; i++) for (const left of [.06,.37,.69]) {
+    lines.push({text:'Column '+left, left, right:left+.24, top:.1+i*.1, bottom:.12+i*.1});
+  }
+  lines.push({text:'Discussion',left:.05,right:.95,top:.35,bottom:.37});
+  assert.deepEqual(sortLinesColumnAware(lines).map(l=>l.left),
+    [.06,.06,.06,.37,.37,.37,.69,.69,.69,.05,.06,.06,.06,.37,.37,.37,.69,.69,.69]);
+});
+
+test('Scientific readings preserve display math and unknown notation', () => {
+  assert.equal(prepareSpokenText(cleanAcademicText('E = mc²')), 'E equals m c squared');
+  assert.equal(prepareSpokenText('3 × 10⁻⁴'), '3 times ten to the negative 4');
+  assert.equal(prepareSpokenText('∫ f(x) dx'), '∫ f(x) dx');
+});
+
+test('Repeated margins are removed while page-spanning sentence retains both rectangles', () => {
+  const line = (text,top,fontSize=11)=>({text,top,bottom:top+.02,left:.1,right:.85,fontSize});
+  const pages = [
+    {pageNumber:1,lines:[line('Running Journal',.01),line('Testing Light',.1,22),line('Abstract',.18),line('We report a new',.88)]},
+    {pageNumber:2,lines:[line('Running Journal',.01),line('measurement of light.',.1),line('Figure 1. Test.',.3),
+      line('1 Additional detail.',.87,8),line('References',.91),line('Some bibliography.',.94)]}
+  ];
+  const chunks=buildSanitizedChunksFromPages(pages,{figures:false}).chunks;
+  assert.deepEqual(chunks.find(c=>c.displayText.includes('measurement')).rects.map(r=>r.pageNumber),[1,2]);
+  assert.doesNotMatch(chunks.map(c=>c.displayText).join(' '),/Journal|Figure|Additional|bibliography/);
+  const all=buildSanitizedChunksFromPages(pages,{footnotes:true,skipReferences:false}).chunks.map(c=>c.displayText).join(' ');
+  for(const token of ['Figure','Additional','bibliography']) assert.ok(all.includes(token));
+});
+
+test('Repeated sentence highlights advance to the next line', () => {
+  const lines = ['Study of light', 'Abstract', 'We measured light.', 'We measured light.']
+    .map((text,i)=>({text,left:.1,right:.9,top:.1+i*.03,bottom:.12+i*.03,fontSize:i?11:20}));
+  const {chunks} = buildSanitizedChunksFromPages([{pageNumber:1,lines}]);
+  assert.deepEqual(chunks.slice(-2).map(c=>c.rects[0].top), lines.slice(-2).map(l=>l.top));
+});

@@ -867,11 +867,11 @@ class ScientificDocumentParser {
             (span.centerY - ref.centerY).abs() <= math.max(3.0, verticalTol);
         if (!sameBaseline) continue;
 
-        // Wide horizontal gap (> 4.2% of page width) splits column spans cleanly
+        // Cap word spacing so a narrow gutter survives line grouping.
         final gap = span.left - ref.right;
-        final maxInlineGap = math.max(
-          page.pageWidth * 0.042,
-          ref.estimatedFontSize * 2.1,
+        final maxInlineGap = math.min(
+          page.pageWidth * 0.026,
+          ref.estimatedFontSize * 1.5,
         );
         if (gap >= -ref.estimatedFontSize * 0.8 && gap <= maxInlineGap) {
           g.add(span);
@@ -972,6 +972,12 @@ class ScientificDocumentParser {
     }
 
     final orderedFront = _orderRowMajorLines(frontMatterLines);
+
+    final thirds = _orderThreeColumns(bodyCandidateLines);
+    if (thirds != null) {
+      // Keep the legacy document flag specific to two-column layouts.
+      return (lines: [...orderedFront, ...thirds], isTwoColumn: false);
+    }
 
     // Pass 1: Detect genuine vertical gutter passing the Tall-Box Gate
     final gutterX = _detectColumnGutterWithTallBoxGate(
@@ -1087,6 +1093,74 @@ class ScientificDocumentParser {
       result.addAll(row);
     }
     return result;
+  }
+
+  // Require substantial overlapping prose in all thirds. Short author grids
+  // and isolated captions should continue through the two-column detector.
+  List<_TextLine>? _orderThreeColumns(List<_TextLine> lines) {
+    if (lines.length < 12) return null;
+    int track(_TextLine l) =>
+        ((l.leftRatio + l.rightRatio) * 1.5).floor().clamp(0, 2);
+    final tracks = List.generate(3, (_) => <_TextLine>[]);
+    var count = 0;
+    for (final l in lines) {
+      final col = track(l);
+      if (l.widthRatio >= .14 &&
+          l.leftRatio >= col / 3 - .005 &&
+          l.rightRatio <= (col + 1) / 3 + .005 &&
+          l.text.length >= 5) {
+        tracks[col].add(l);
+        count++;
+      }
+    }
+    if (count < lines.length * .75 || tracks.any((t) => t.length < 4)) {
+      return null;
+    }
+    final start = tracks
+        .map((t) => t.map((l) => l.topRatio).reduce(math.min))
+        .reduce(math.max);
+    final end = tracks
+        .map((t) => t.map((l) => l.bottomRatio).reduce(math.max))
+        .reduce(math.min);
+    if (end - start <= .12) return null;
+    for (final t in tracks) {
+      t.clear();
+    }
+    final ordered = <_TextLine>[];
+    void flush() {
+      for (final t in tracks) {
+        ordered.addAll(t);
+        t.clear();
+      }
+    }
+
+    for (final l in _orderRowMajorLines(lines)) {
+      if (const [
+        1 / 3,
+        2 / 3,
+      ].any((x) => l.leftRatio < x - .025 && l.rightRatio > x + .025)) {
+        flush();
+        ordered.add(l);
+      } else {
+        final col = track(l);
+        tracks[col].add(
+          _TextLine(
+            text: l.text,
+            left: l.left,
+            right: l.right,
+            top: l.top,
+            bottom: l.bottom,
+            fontSize: l.fontSize,
+            pageWidth: l.pageWidth,
+            pageHeight: l.pageHeight,
+            pageNumber: l.pageNumber,
+            columnIndex: col + 1,
+          ),
+        );
+      }
+    }
+    flush();
+    return ordered;
   }
 
   /// Pass 1: Dynamically detects the vertical column gutter X position via 1D
