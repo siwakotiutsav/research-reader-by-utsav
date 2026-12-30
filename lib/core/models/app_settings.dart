@@ -29,6 +29,7 @@ class NarrationSettings {
     this.ollamaModel = AppConstants.recommendedQwenModel,
     this.androidLanOllamaUrl = '',
     this.androidExperimentalNnapi = false,
+    this.smartPreparation = true,
     this.downloadFullAudioForOffline = false,
     this.parallelSynthesisWorkers = 0,
     this.useAdvancedDesktopLayout = false,
@@ -74,9 +75,8 @@ class NarrationSettings {
   /// Android defaults to INT8 Kokoro + XNNPACK tuned to performance cores).
   final bool androidExperimentalNnapi;
 
-  /// Optional "Download Full Audio for Offline" mode (OFF by default).
-  /// When OFF (default), Research Reader streams Just-In-Time (JIT) with a
-  /// 3-chunk lookahead buffer and lazily caches every listened chunk.
+  /// Build a bounded opening reserve while the user reads.
+  final bool smartPreparation;
   final bool downloadFullAudioForOffline;
 
   /// Tunable parallel chunk synthesis workers (0 = auto: 2-4 Desktop, 1-2 Mobile).
@@ -110,6 +110,7 @@ class NarrationSettings {
     String? ollamaModel,
     String? androidLanOllamaUrl,
     bool? androidExperimentalNnapi,
+    bool? smartPreparation,
     bool? downloadFullAudioForOffline,
     int? parallelSynthesisWorkers,
     bool? useAdvancedDesktopLayout,
@@ -142,6 +143,7 @@ class NarrationSettings {
       androidLanOllamaUrl: androidLanOllamaUrl ?? this.androidLanOllamaUrl,
       androidExperimentalNnapi:
           androidExperimentalNnapi ?? this.androidExperimentalNnapi,
+      smartPreparation: smartPreparation ?? this.smartPreparation,
       downloadFullAudioForOffline:
           downloadFullAudioForOffline ?? this.downloadFullAudioForOffline,
       parallelSynthesisWorkers:
@@ -174,6 +176,7 @@ class NarrationSettings {
     'ollamaModel': ollamaModel,
     'androidLanOllamaUrl': androidLanOllamaUrl,
     'androidExperimentalNnapi': androidExperimentalNnapi,
+    'smartPreparation': smartPreparation,
     'downloadFullAudioForOffline': downloadFullAudioForOffline,
     'parallelSynthesisWorkers': parallelSynthesisWorkers,
     'useAdvancedDesktopLayout': useAdvancedDesktopLayout,
@@ -220,6 +223,7 @@ class NarrationSettings {
       androidLanOllamaUrl: json['androidLanOllamaUrl'] as String? ?? '',
       androidExperimentalNnapi:
           json['androidExperimentalNnapi'] as bool? ?? false,
+      smartPreparation: json['smartPreparation'] as bool? ?? true,
       downloadFullAudioForOffline:
           json['downloadFullAudioForOffline'] as bool? ?? false,
       parallelSynthesisWorkers: json['parallelSynthesisWorkers'] as int? ?? 0,

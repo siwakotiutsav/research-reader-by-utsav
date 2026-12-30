@@ -9,6 +9,7 @@ import 'package:research_reader/audio_player/widgets/mini_audio_player.dart';
 import 'package:path/path.dart' as p;
 import 'package:research_reader/ai_engine/smart_narration_provider.dart';
 import 'package:research_reader/audio_player/audio_cache_manager.dart';
+import 'package:research_reader/audio_player/speech_buffer.dart';
 import 'package:research_reader/audio_player/narration_controller.dart';
 import 'package:research_reader/core/models/app_settings.dart';
 import 'package:research_reader/core/models/paper.dart';
@@ -34,6 +35,7 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
   final List<TtsJobPriority> synthesizedPriorities = [];
   Completer<void>? synthesisGate;
   Duration simulatedLatency = Duration.zero;
+  int audioMs = 400;
   int _inFlightNow = 0;
   int peakConcurrentSyntheses = 0;
 
@@ -112,7 +114,7 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
       return SynthesizedAudioResult(
         wavBytes: WavEncoder.encodePcm16(samples: samples, sampleRate: 24000),
         sampleRate: 24000,
-        durationMs: 400,
+        durationMs: audioMs,
       );
     } finally {
       _inFlightNow--;
@@ -223,6 +225,147 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('No active narration session.'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  Future<void> openSmartPaper() async {
+    controller.updateSettings(const NarrationSettings());
+    fakeBackend.audioMs = 3000;
+    final paper = Paper(
+      id: 'reserve',
+      title: 'Reserve test',
+      fileName: 'test.pdf',
+      filePath: '/test.pdf',
+      fileHash: 'reserve_test',
+      importedAt: DateTime.now(),
+    );
+    await repo.upsertPaper(paper);
+    final doc = ParsedDocument(
+      paperId: paper.id,
+      detectedTitle: paper.title,
+      detectedAuthors: const [],
+      sections: const [],
+      parsedAt: DateTime.now(),
+      blocks: List.generate(
+        50,
+        (i) => DocumentBlock(
+          id: 'line$i',
+          index: i,
+          type: DocumentBlockType.bodyParagraph,
+          rawText: 'We observed a sample in trial $i.',
+          cleanText: 'We observed a sample in trial $i.',
+          pageNumber: i < 5 ? 1 : 2,
+        ),
+      ),
+    );
+    await controller.startStreamingFromPageOne(
+      quickPaper: paper,
+      pageOneDocument: doc,
+      autoPlay: false,
+    );
+  }
+
+  test(
+    'smart preparation starts on open, stays silent and stops at 15 seconds',
+    () async {
+      await openSmartPaper();
+      for (var i = 0; i < 200 && controller.preparingOpening; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.isPlaying, isFalse);
+      expect(controller.bufferedMs, 15000);
+      expect(fakeBackend.synthesizedTexts, hasLength(5));
+      await controller.resume();
+      expect(controller.isPlaying, isTrue);
+      expect(controller.currentIndex, 0);
+      await controller.pause();
+      expect(controller.isPaused, isTrue);
+      expect(controller.isFillingLookahead, isFalse);
+      expect(controller.prebakedChunkCount, greaterThanOrEqualTo(5));
+      await controller.resume();
+      expect(controller.isPlaying, isTrue);
+    },
+  );
+
+  test(
+    'Play now promotes pending audio without duplicate generation',
+    () async {
+      fakeBackend.synthesisGate = Completer<void>();
+      await openSmartPaper();
+      final start = controller.resume();
+      expect(controller.waitingForReserve, isTrue);
+      controller.playNow();
+      fakeBackend.synthesisGate!.complete();
+      await start;
+      expect(controller.isPlaying, isTrue);
+      expect(
+        fakeBackend.synthesizedTexts.where(
+          (t) => t == controller.currentSegment!.spokenText,
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
+  test('stop during preparation cancels requested playback', () async {
+    fakeBackend.synthesisGate = Completer<void>();
+    await openSmartPaper();
+    final start = controller.resume();
+    await controller.stop();
+    fakeBackend.synthesisGate!.complete();
+    await start;
+    expect(controller.isPlaying, isFalse);
+    expect(controller.preparingOpening, isFalse);
+    expect(controller.waitingForReserve, isFalse);
+  });
+
+  test('reserve stops at holes, adapts to synthesis cost and caps work', () {
+    final buffer = SpeechBuffer();
+    for (var i = 0; i < 100; i++) {
+      buffer.observe(i, 1000, 200);
+    }
+    expect(buffer.targetMs, 25000);
+    expect(buffer.contiguousMs(0, 100, (i) => i != 2), 2000);
+    expect(buffer.contiguousMs(0, 100, (_) => true), 32000);
+    for (var i = 0; i < 10; i++) {
+      buffer.observe(i, 1000, 1200);
+    }
+    expect(buffer.targetMs, 60000);
+    expect(SpeechBuffer.deadline.inSeconds, 20);
+    expect(NarrationSettings.fromJson({}).smartPreparation, isTrue);
+    expect(
+      NarrationSettings.fromJson(
+        const NarrationSettings(smartPreparation: false).toJson(),
+      ).smartPreparation,
+      isFalse,
+    );
+  });
+
+  test(
+    'continuous playback keeps an in-flight refill and refills across pages',
+    () async {
+      await openSmartPaper();
+      await controller.resume();
+      for (var i = 0; i < 7; i++) {
+        final before = controller.currentIndex;
+        controller.simulateSegmentCompletion();
+        for (
+          var wait = 0;
+          wait < 100 &&
+              (controller.currentIndex == before || !controller.isPlaying);
+          wait++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(controller.currentIndex, before + 1);
+        expect(controller.isPlaying, isTrue);
+        expect(controller.currentSegment!.pageNumber, before + 1 >= 5 ? 2 : 1);
+      }
+      await controller.pause();
+      expect(
+        fakeBackend.synthesizedTexts.toSet().length,
+        fakeBackend.synthesizedTexts.length,
+      );
     },
   );
 

@@ -131,6 +131,17 @@ class FullAudioPlayerSheet extends StatelessWidget {
                   ),
                 ),
 
+                if (narration.prebakeStatusLabel != null)
+                  Text(narration.prebakeStatusLabel!),
+                if (narration.waitingForReserve)
+                  TextButton(
+                    onPressed: narration.playNow,
+                    child: const Text('Play now'),
+                  ),
+                if (narration.synthesisRatio != null)
+                  Text(
+                    'Synthesis ${narration.synthesisRatio!.toStringAsFixed(2)}× real time (lower is faster) · ${narration.bufferMisses} buffer misses',
+                  ),
                 if (narration.statusMessage != null) ...[
                   const SizedBox(height: 10),
                   Text(

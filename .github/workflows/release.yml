@@ -2,21 +2,21 @@ name: Build & Publish Release
 
 on:
   push:
-    branches: [codex/reader-performance-and-reading-experience]
+    branches: [codex/smart-preparation-2.5]
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.4.0)'
+        description: 'Release tag (e.g. v2.5.0)'
         required: true
-        default: 'v2.4.0'
+        default: 'v2.5.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v2.4.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v2.5.0' }}
 
 jobs:
   verify:
@@ -258,14 +258,14 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v2.4.0
-          - Keep zoom and manual scrolling independent of narration, with optional Follow Reading and Locate.
-          - Navigate by sentence from the compact player.
-          - Improve column ordering, cache matching and web rendering of long papers.
+          ### What's New in v2.5.0
+          - Smart preparation begins on paper open without autoplay. Listen starts once a reserve is ready, or use Play now.
+          - Adaptive lookahead uses measured audio duration and synthesis speed. Turn off Smart preparation for instant streaming.
+          - Keep prepared speech across transitions and give upcoming speech priority over optional AI.
 
           ### Android migration from 2.3.0 and earlier
 
-          The previous Android build used a debug certificate. Version 2.4.0 uses a permanent release key, so Android will reject an in-place update from a different signer. Uninstalling removes app data.
+          Version 2.3.0 used a debug certificate. Versions starting with 2.4.0 use a permanent release key, so Android will reject an in-place update from a different signer. Uninstalling removes app data.
 
           1. Keep the old app installed. In Settings, open **Backup, Cache & Privacy** and choose **Export Full Library Backup (.zip)**. Save it outside app storage and copy it to a computer.
           2. Check that the ZIP opens, contains library_backup.json and includes your PDFs. Ideally test a restore on another device first. **If export fails or the archive is incomplete, do not uninstall.** Older Android builds may fail at the save dialog. Keep the original app and files until you have a verified backup.

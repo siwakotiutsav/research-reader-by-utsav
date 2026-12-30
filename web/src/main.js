@@ -1,3 +1,4 @@
+import {durationMs, readyMs, targetMs} from './reserve.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
@@ -43,6 +44,16 @@ let nextReqId = 1;
 const pendingWorkerReqs = new Map();
 
 const LOOKAHEAD_WINDOW = 3;
+let ratio = null, missed = false, opening = null, requestedPlay = false, openingDeadline = 0;
+const smart = document.querySelector('#smart-buffer');
+try { smart.checked = localStorage.getItem('rr-smart-buffer') !== 'off'; } catch {}
+function smartEnabled() { return smart.checked && !offlineBakeCheckbox.checked; }
+smart.onchange = () => {
+  try { localStorage.setItem('rr-smart-buffer', smart.checked ? 'on' : 'off'); } catch {}
+  finishOpening();
+  if (isPlaying) fillLookaheadBuffer(currentIndex);
+  else if (!currentAudio && smartEnabled()) prepareOpening();
+};
 let currentPdfDoc = null;
 let currentPdfHash = '';
 let currentChunks = [];
@@ -54,7 +65,7 @@ let lookaheadCancelled = false;
 let offlineBakeCancelled = false;
 let isDownloadingOffline = false;
 const prebakedIndices = new Set();
-const lookaheadBuffer = new Map(); // chunkIndex -> ArrayBuffer (strictly [N+1..N+3])
+const lookaheadBuffer = new Map(); // chunk index to WAV
 
 const paletteSelect = document.getElementById('palette-select');
 const paletteDot = document.getElementById('palette-dot');
@@ -203,6 +214,8 @@ clearCacheBtn.addEventListener('click', async () => {
 if (offlineBakeCheckbox) {
   offlineBakeCheckbox.checked = false;
   offlineBakeCheckbox.addEventListener('change', () => {
+    smart.disabled = offlineBakeCheckbox.checked;
+    finishOpening();
     if (offlineBakeCheckbox.checked && currentChunks.length > 0) {
       startOptInOfflineDownload(currentIndex);
     } else {
@@ -335,9 +348,15 @@ async function prepareChunk(chunkIndex) {
     });
   });
 
-  if (!res || res.cancelled || !res.ok || !res.wavBuffer) return null;
+  if (!res || res.cancelled || !res.ok || !res.wavBuffer || currentChunks[chunkIndex]?.spokenText !== chunk.spokenText) return null;
   if (epoch !== workerEpoch) return null;
-  record('synthesisMs', performance.now() - started);
+  const elapsed = performance.now() - started;
+  const duration = durationMs(res.wavBuffer);
+  if (duration > 0) {
+    ratio = ratio === null ? elapsed/duration : .75*ratio + .25*elapsed/duration;
+    record('synthesisRatio', elapsed/duration);
+  }
+  record('synthesisMs', elapsed);
   await cache.saveBakedChunk({
     pdfSha256: currentPdfHash,
     voiceId: voice,
@@ -383,6 +402,12 @@ function updatePrebakeBadge() {
     prebakeBadge.classList.add('hidden');
     return;
   }
+  if (smartEnabled() && (opening || isPlaying || lookaheadBuffer.size)) {
+    const seconds = Math.floor(readyMs(lookaheadBuffer, currentIndex + (currentAudio ? 1 : 0))/1000);
+    prebakeBadge.classList.remove('hidden');
+    prebakeBadge.textContent = (opening ? 'Preparing · ' : '') + seconds + (currentAudio ? ' s ahead' : ' s ready');
+    return;
+  }
   const done = prebakedIndices.size;
   const total = currentChunks.length;
   if (done >= total) {
@@ -420,18 +445,49 @@ function updatePrebakeBadge() {
 let lookaheadRunId = 0;
 let offlineRunId = 0;
 
-/**
- * Quiet single-worker 3-chunk JIT lookahead buffer `[N+1, N+2, N+3]`:
- * Pre-synthesizes ONLY 3 upcoming sentences into memory + lazy IndexedDB cache,
- * then pauses so CPU, RAM, and battery stay low!
- */
+function finishOpening(cancel = false) {
+  if (!opening) return;
+  clearTimeout(opening.timer);
+  opening = null;
+  const start = requestedPlay && !cancel;
+  requestedPlay = false;
+  updatePrebakeBadge();
+  if (start) void playCurrentChunk();
+}
+
+async function prepareOpening() {
+  if (!smartEnabled() || isPlaying || opening || !currentChunks.length || currentAudio) return;
+  if (!openingDeadline) openingDeadline = performance.now() + 20000;
+  const remaining = openingDeadline - performance.now();
+  if (remaining <= 0 || readyMs(lookaheadBuffer,currentIndex) >= 15000) return;
+  const run = {timer: setTimeout(() => finishOpening(), remaining)};
+  opening = run;
+  updatePrebakeBadge();
+  try {
+    for (let i=currentIndex; i<currentChunks.length && i<currentIndex+32; i++) {
+      if (run !== opening || readyMs(lookaheadBuffer,currentIndex) >= 15000) break;
+      if (lookaheadBuffer.has(i)) continue;
+      const text = currentChunks[i].spokenText;
+      const wav = await synthesizeChunkCached(i);
+      if (!wav || run !== opening) break;
+      if (text !== currentChunks[i]?.spokenText) break;
+      lookaheadBuffer.set(i,wav);
+      updatePrebakeBadge();
+    }
+  } catch {
+    record('preparationFailure');
+  } finally {
+    if (run === opening) finishOpening();
+  }
+}
+
 async function fillLookaheadBuffer(fromIndex) {
   lookaheadCancelled = false;
   const myRunId = ++lookaheadRunId;
 
-  // Evict stale lookahead entries outside `[fromIndex+1 .. fromIndex+3]`
+  // Bound memory even for unusually short sentences.
   const minKeep = fromIndex + 1;
-  const maxKeep = Math.min(currentChunks.length - 1, fromIndex + LOOKAHEAD_WINDOW);
+  const maxKeep = Math.min(currentChunks.length - 1, fromIndex + (smartEnabled() ? 32 : LOOKAHEAD_WINDOW));
   for (const k of Array.from(lookaheadBuffer.keys())) {
     if (k < minKeep || k > maxKeep) lookaheadBuffer.delete(k);
   }
@@ -439,6 +495,7 @@ async function fillLookaheadBuffer(fromIndex) {
 
   for (let i = minKeep; i <= maxKeep; i++) {
     if (lookaheadCancelled || myRunId !== lookaheadRunId || !isPlaying) break;
+    if (smartEnabled() && readyMs(lookaheadBuffer,minKeep) >= targetMs(ratio ?? .5, missed)) break;
     if (lookaheadBuffer.has(i)) continue;
     const wav = await synthesizeChunkCached(i);
     if (wav && !lookaheadCancelled && myRunId === lookaheadRunId) {
@@ -706,6 +763,11 @@ async function openPdf(file, id) {
 
   // 2. Extract remaining pages' text + bounding boxes in background (text only — NO upfront TTS!)
   const allPages = extracted = [page1Extracted];
+  ratio = null;
+  missed = false;
+  openingDeadline = 0;
+  const initialPlayId = playId;
+  void prepareOpening();
   for (let p = 2; p <= currentPdfDoc.numPages; p++) {
     const pg = await currentPdfDoc.getPage(p);
     if (id !== documentId) return;
@@ -731,11 +793,13 @@ async function openPdf(file, id) {
   void hydrateCachedPaperFromManifest();
   updatePrebakeBadge();
 
-  // If user is already listening, top up the 3-chunk JIT lookahead window
+  // A short first page may have ended before the rest was extracted.
   if (isPlaying) {
     fillLookaheadBuffer(currentIndex);
   } else if (offlineBakeCheckbox?.checked) {
     startOptInOfflineDownload(currentIndex);
+  } else if (playId === initialPlayId) {
+    void prepareOpening();
   }
 }
 
@@ -767,13 +831,13 @@ async function playCurrentChunk() {
   nowSubEl.textContent = chunk.displayText;
   renderActiveHighlight();
 
-  // Check in-memory 3-chunk lookahead buffer first, then lazy IndexedDB cache,
+  // Check the in-memory reserve first, then lazy IndexedDB cache,
   // then JIT-synthesize ONLY this single chunk on Priority 0!
   let wavBuf = lookaheadBuffer.get(currentIndex) || null;
   if (wavBuf) {
     lookaheadBuffer.delete(currentIndex);
   } else {
-    if (endedAt) record('bufferMiss');
+    if (endedAt) { missed = true; record('bufferMiss'); }
     wavBuf = await synthesizeChunkCached(currentIndex);
   }
   if (!isPlaying || ticket !== playId) return;
@@ -827,7 +891,7 @@ async function playCurrentChunk() {
   }
   if (ticket !== playId || !isPlaying) return;
 
-  // Fill ONLY the 3-chunk JIT lookahead buffer `[N+1, N+2, N+3]` (pauses once full!)
+  // Refill in playback order.
   if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
     startOptInOfflineDownload(currentIndex + 1);
   } else {
@@ -836,6 +900,7 @@ async function playCurrentChunk() {
 }
 
 function jumpAndPlay(targetIndex) {
+  finishOpening(true);
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
   lookaheadCancelled = true;
   if (!lookaheadBuffer.has(clamped) && !prebakedIndices.has(clamped)) {
@@ -843,7 +908,7 @@ function jumpAndPlay(targetIndex) {
   }
   // Flush stale lookahead entries outside the new target window
   for (const k of Array.from(lookaheadBuffer.keys())) {
-    if (k < clamped || k > clamped + LOOKAHEAD_WINDOW) {
+    if (k < clamped || k > clamped + (smartEnabled() ? 32 : LOOKAHEAD_WINDOW)) {
       lookaheadBuffer.delete(k);
     }
   }
@@ -853,6 +918,7 @@ function jumpAndPlay(targetIndex) {
 }
 
 function stopPlayback() {
+  finishOpening(true);
   playId++;
   endedAt = 0;
   isPlaying = false;
@@ -864,6 +930,11 @@ function stopPlayback() {
 }
 
 playBtn.addEventListener('click', () => {
+  if (opening) {
+    if (requestedPlay) finishOpening();
+    else { requestedPlay = true; playBtn.textContent = 'Play now'; }
+    return;
+  }
   if (isPlaying) {
     if (currentAudio && !audio.ended) {
       isPlaying = false;
@@ -892,7 +963,8 @@ nextBtn.addEventListener('click', () => {
 stopBtn.addEventListener('click', stopPlayback);
 
 voiceSelect.addEventListener('change', () => {
-  const wasPlaying = isPlaying;
+  const wasPlaying = isPlaying || requestedPlay;
+  ratio = null; missed = false; openingDeadline = 0;
   stopPlayback();
   lookaheadCancelled = true;
   offlineBakeCancelled = true;
@@ -902,13 +974,15 @@ voiceSelect.addEventListener('change', () => {
   lookaheadBuffer.clear();
   updatePrebakeBadge();
   if (wasPlaying) playCurrentChunk();
+  else if (smartEnabled()) void prepareOpening();
   else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
     startOptInOfflineDownload(currentIndex);
   }
 });
 
 speedSelect.addEventListener('change', () => {
-  const wasPlaying = isPlaying;
+  const wasPlaying = isPlaying || requestedPlay;
+  ratio = null; missed = false; openingDeadline = 0;
   stopPlayback();
   lookaheadCancelled = true;
   offlineBakeCancelled = true;
@@ -918,6 +992,7 @@ speedSelect.addEventListener('change', () => {
   lookaheadBuffer.clear();
   updatePrebakeBadge();
   if (wasPlaying) playCurrentChunk();
+  else if (smartEnabled()) void prepareOpening();
   else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
     startOptInOfflineDownload(currentIndex);
   }

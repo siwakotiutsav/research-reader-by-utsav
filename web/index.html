@@ -56,7 +56,11 @@
           <span id="prebake-badge" class="badge badge-secondary hidden"></span>
         </div>
         <div class="status-right">
-          <label class="ephemeral-toggle" title="Optional: pre-synthesize the entire paper for offline travel (OFF by default — JIT streams with a 3-chunk lookahead buffer)">
+          <label class="ephemeral-toggle" title="Prepare 15 seconds while reading. Listen waits up to 20 seconds from opening. Press Play now to skip.">
+            <input type="checkbox" id="smart-buffer" checked />
+            <span>Smart preparation</span>
+          </label>
+          <label class="ephemeral-toggle" title="Prepare the entire document for offline playback">
             <input type="checkbox" id="offline-bake-checkbox" />
             <span>Download full audio offline</span>
           </label>
