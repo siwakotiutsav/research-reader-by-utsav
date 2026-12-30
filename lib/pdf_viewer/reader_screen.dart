@@ -390,7 +390,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         );
         if (updated.blocks.isEmpty) throw StateError('No text');
       } catch (_) {
-        if (mounted)
+        if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
@@ -398,6 +398,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ),
             ),
           );
+        }
         return;
       } finally {
         if (mounted) setState(() => _isParsing = false);
@@ -758,8 +759,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       return;
                     }
                     if (value == 'order' || value == 'rebuild') {
-                      if (!_isParsing)
+                      if (!_isParsing) {
                         await _paperOrder(doc, rebuild: value == 'rebuild');
+                      }
                       return;
                     }
                     if (value == 'full') {

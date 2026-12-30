@@ -43,12 +43,14 @@ class EquationDetector {
     if (RegExp(
       r'^(?:p|n|r|CI)\s*[<>=≤≥]\s*[\d.]+[%.]?$',
       caseSensitive: false,
-    ).hasMatch(core))
+    ).hasMatch(core)) {
       return false;
+    }
     if (RegExp(r'^[A-Za-zα-ω]\s*=\s*[\dA-Za-zα-ω²³^+*/.() -]+$')
             .hasMatch(core) &&
-        !RegExp(r'[A-Za-z]{4}').hasMatch(core))
+        !RegExp(r'[A-Za-z]{4}').hasMatch(core)) {
       return true;
+    }
 
     // Heavy LaTeX commands in a relatively short line
     final latexMatches = _latexCommandRegex.allMatches(core).length;
@@ -106,25 +108,30 @@ class EquationDetector {
         return 'An equation is presented here.';
       case EquationReadingMode.explain:
         final compact = core.replaceAll(RegExp(r'\s+'), '');
-        if (compact == 'E=mc²' || compact == 'E=mc^2')
+        if (compact == 'E=mc²' || compact == 'E=mc^2') {
           return 'Energy equals mass times the speed of light squared.';
+        }
         if (compact == 'F=ma') return 'Force equals mass times acceleration.';
         final ratio = RegExp(r'^([a-zA-Z])=([a-zA-Z])/([a-zA-Z])$')
             .firstMatch(compact);
-        if (ratio != null)
+        if (ratio != null) {
           return '${ratio[1]} is the ratio of ${ratio[2]} to ${ratio[3]}.';
+        }
         if (RegExp(r'^[A-Za-z]=[a-zA-Z0-9](?:[+*/×-][a-zA-Z0-9]|²|³|\^[23])?$')
-            .hasMatch(compact))
+            .hasMatch(compact)) {
           return _trySpeakSimpleEquation(compact);
+        }
         final number = _equationNumberSuffix
             .firstMatch(raw)
             ?.group(0)
             ?.replaceAll(RegExp(r'[()\s]'), '');
         final label = number == null ? 'This equation' : 'Equation $number';
-        if (RegExp(r'∑|\\sum\b').hasMatch(core))
+        if (RegExp(r'∑|\\sum\b').hasMatch(core)) {
           return '$label contains a sum.';
-        if (RegExp(r'∫|\\int\b').hasMatch(core))
+        }
+        if (RegExp(r'∫|\\int\b').hasMatch(core)) {
           return '$label contains an integral.';
+        }
         return number == null
             ? 'See the displayed equation in the paper.'
             : 'See equation $number in the paper.';

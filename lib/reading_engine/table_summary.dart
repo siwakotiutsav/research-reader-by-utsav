@@ -12,8 +12,9 @@ String tableRange(List<String> rows) {
       .toList();
   final header = grid.first;
   if (header.length < 2 ||
-      grid.any((r) => r.length != header.length || r.contains('')))
+      grid.any((r) => r.length != header.length || r.contains(''))) {
     return '';
+  }
   for (var col = 1; col < header.length; col++) {
     final label = header[col];
     if (!RegExp('[A-Za-z]').hasMatch(label) || label.length > 48) continue;
@@ -22,8 +23,9 @@ String tableRange(List<String> rows) {
       (v) =>
           RegExp(r'^[+-]?\d+(?:\.\d+)?%?$').hasMatch(v) &&
           v.endsWith('%') == values.first.endsWith('%'),
-    ))
+    )) {
       continue;
+    }
     double number(String v) => double.parse(v.replaceAll('%', ''));
     values.sort((a, b) => number(a).compareTo(number(b)));
     return ' Across ${values.length} rows, $label ranges from ${values.first} to ${values.last}.';

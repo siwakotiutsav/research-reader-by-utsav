@@ -1005,16 +1005,20 @@ class ScientificDocumentParser {
       var score = 0;
       for (var k = 18; k <= 82; k++) {
         final x = k / 100;
-        if (band.any((l) => l.leftRatio < x - .002 && l.rightRatio > x + .002))
+        if (band.any(
+          (l) => l.leftRatio < x - .002 && l.rightRatio > x + .002,
+        )) {
           continue;
+        }
         final left = prose.where((l) => l.rightRatio <= x + .002).toList();
         final right = prose.where((l) => l.leftRatio >= x - .002).toList();
         final support = math.min(left.length, right.length);
         if (support < 3 || support <= score) continue;
         if (math.min(left.last.bottomRatio, right.last.bottomRatio) -
                 math.max(left.first.topRatio, right.first.topRatio) <
-            .035)
+            .035) {
           continue;
+        }
         cut = x;
         score = support;
       }
@@ -1101,11 +1105,12 @@ class ScientificDocumentParser {
     final orderedFront = _orderRowMajorLines(frontMatterLines);
 
     final regional = _regionalOrder(bodyCandidateLines);
-    if (regional != null)
+    if (regional != null) {
       return (
         lines: [...orderedFront, ...regional],
         isTwoColumn: !regional.any((l) => l.columnIndex > 2),
       );
+    }
     final thirds = _orderThreeColumns(bodyCandidateLines);
     if (thirds != null) {
       // Keep the legacy document flag specific to two-column layouts.

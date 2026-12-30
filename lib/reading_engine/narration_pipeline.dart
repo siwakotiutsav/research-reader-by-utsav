@@ -278,8 +278,9 @@ class NarrationPipeline {
           continue;
         }
 
-        if (isFigure ? settings.skipFigureCaptions : settings.skipTables)
+        if (isFigure ? settings.skipFigureCaptions : settings.skipTables) {
           continue;
+        }
         if (settings.summarizeFiguresAndTables &&
             (isFigure || isTableCaption)) {
           final captionClean = prepareDisplayText(
@@ -294,8 +295,9 @@ class NarrationPipeline {
             if (row.muted ||
                 row.pageNumber != block.pageNumber ||
                 row.type != DocumentBlockType.table ||
-                _tableCaptionPrefix.hasMatch(row.effectiveText))
+                _tableCaptionPrefix.hasMatch(row.effectiveText)) {
               break;
+            }
             rows.add(row.effectiveText);
           }
           final fallbackAnnouncement =
