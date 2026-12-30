@@ -100,11 +100,102 @@ let activeThemeMode = localStorage.getItem('rr-theme-mode') || DEFAULT_THEME_MOD
 
 let extracted = [], fallbackTitle = '';
 const filters = document.querySelector('.filters');
-function parsePages(pages) {
-  const options = Object.fromEntries([...filters.querySelectorAll('input')].map(el => [el.name, el.checked]));
-  return buildSanitizedChunksFromPages(pages, {fallbackTitle, ...options, skipReferences: !options.references});
+// Persist only source positions and exclusions. Never store PDF text in localStorage.
+let order = {};
+const orderKey=()=> 'rr-order-v3-'+currentPdfHash;
+const editor=document.querySelector('#order-editor');
+const review=document.querySelector('#review-order');
+function clearOrders(){
+  for(const key of Object.keys(localStorage))if(key.startsWith('rr-order-v3-'))localStorage.removeItem(key);
+  order={};
 }
-filters.onchange = () => {
+function applyOrder(parsed){
+  const pages=new Map(), seen=new Map();
+  for(const chunk of parsed.chunks){
+    const r=chunk.rects?.[0];
+    const anchor=[chunk.kind,r?.left,r?.top,chunk.pageNumber].join('/');
+    const serial=seen.get(anchor)||0;
+    seen.set(anchor,serial+1);
+    chunk.anchor=anchor+'/'+serial;
+    if(!pages.has(chunk.pageNumber))pages.set(chunk.pageNumber,[]);
+    pages.get(chunk.pageNumber).push(chunk);
+  }
+  const chunks=[];
+  for(const [page,list] of pages){
+    const edits=order[page];
+    if(!edits){chunks.push(...list);continue;}
+    const byKey=new Map(list.map(c=>[c.anchor,c]));
+    const ordered=edits.filter(e=>byKey.has(e.anchor));
+    const controlled=new Set(ordered.map(e=>e.anchor));
+    let n=0;
+    for(const c of list){
+      if(!controlled.has(c.anchor)){chunks.push(c);continue;}
+      const e=ordered[n++];
+      if(!e.muted)chunks.push(byKey.get(e.anchor));
+    }
+  }
+  return {...parsed,chunks:chunks.map((c,id)=>({...c,id}))};
+}
+review.onclick=()=>{
+  const page=currentChunks[currentIndex]?.pageNumber||1;
+  const original=parsePages(extracted,true).chunks;
+  const list=applyOrder({chunks:original}).chunks.filter(c=>c.pageNumber===page);
+  const items=list.map(c=>({...c,muted:false}));
+  for(const c of original.filter(c=>c.pageNumber===page)){
+    if(!items.some(i=>i.anchor===c.anchor))items.push({...c,muted:true});
+  }
+  const target=editor.querySelector('section');
+  editor.querySelector('h2').textContent='Reading order · Page '+page;
+  function draw(){
+    target.replaceChildren();
+    items.forEach((item,i)=>{
+      const row=document.createElement('div');
+      const text=document.createElement('span');
+      text.textContent=(i+1)+'. '+item.displayText;
+      if(item.muted)text.style.textDecoration='line-through';
+      row.append(text);
+      for(const [label,step] of [['↑',-1],['↓',1],[item.muted?'Restore':'Skip',0]]){
+        const button=document.createElement('button');
+        button.className='btn-outline';
+        button.textContent=label;
+        button.disabled=!items[i+step];
+        button.onclick=()=>{
+          if(step) [items[i],items[i+step]]=[items[i+step],items[i]];
+          else item.muted=!item.muted;
+          draw();
+        };
+        row.append(button);
+      }
+      target.append(row);
+    });
+  }
+  draw();
+  editor.showModal();
+  editor.querySelector('#save-order').onclick=()=>{
+    order[page]=items.map(({anchor,muted})=>({anchor,muted}));
+    save();
+  };
+  editor.querySelector('#reset-order').onclick=()=>{order={};save();};
+  function save(){
+    if(!cache.ephemeralMode){
+      try{localStorage.setItem(orderKey(),JSON.stringify(order));}catch{engineBadge.textContent='Storage full. Order saved for this session only.';}
+    }
+    editor.close();
+    filters.onchange();
+  }
+};
+
+function parsePages(pages,raw=false) {
+  const options = Object.fromEntries([...filters.querySelectorAll('input')].map(el => [el.name, el.checked]));
+  const parsed=buildSanitizedChunksFromPages(pages, {fallbackTitle, ...options, skipReferences: !options.references});
+  return raw?parsed:applyOrder(parsed);
+}
+for(const el of filters.querySelectorAll('input')){
+  const saved=localStorage.getItem('rr-filter-'+el.name);
+  if(saved!==null)el.checked=saved==='true';
+}
+filters.onchange = (event) => {
+  if(event?.target?.name)localStorage.setItem('rr-filter-'+event.target.name,String(event.target.checked));
   if (!extracted.length) return;
   stopPlayback();
   cancelWorkerQueue();
@@ -187,6 +278,7 @@ if (cache.ephemeralMode) {
 }
 ephemeralCheckbox.addEventListener('change', () => {
   cache.ephemeralMode = ephemeralCheckbox.checked;
+  if(cache.ephemeralMode)clearOrders();
   if (cache.ephemeralMode) {
     cache.clearPdfAndAudioOnly();
   }
@@ -206,6 +298,7 @@ clearCacheBtn.addEventListener('click', async () => {
   prebakedIndices.clear();
   lookaheadBuffer.clear();
   cancelWorkerQueue();
+  clearOrders();
   await cache.clearAllLocalCaches();
   updatePrebakeBadge();
   engineBadge.textContent = 'Local cache & Kokoro model cache cleared';
@@ -565,7 +658,7 @@ async function extractPageLines(pdfPage, pageNumber) {
   const lines = [];
   for (const item of rawItems) {
     const last = lines[lines.length - 1];
-    if (last && Math.abs(last.top - item.top) < 0.009 && item.left >= last.left && item.left - last.right < 0.024) {
+    if (last && Math.abs(last.top - item.top) < 0.009 && item.left >= last.left && item.left - last.right < 0.016) {
       const needsSpace = item.left - last.right > 0.004;
       last.text += (needsSpace ? ' ' : '') + item.text;
       last.right = Math.max(last.right, item.right);
@@ -709,6 +802,7 @@ async function handlePdfFile(file) {
 async function openPdf(file, id) {
   const start = performance.now();
   observers.splice(0).forEach(o => o.disconnect());
+  review.disabled=true;
   currentChunks = [];
   extracted = [];
   playerBar.classList.add('hidden');
@@ -748,6 +842,10 @@ async function openPdf(file, id) {
   const digest = await hash;
   if (id !== documentId) return;
   currentPdfHash = digest;
+  order={};
+  if(!cache.ephemeralMode){
+    try{order=JSON.parse(localStorage.getItem(orderKey()))||{};}catch{}
+  }
   record('importToFirstTextMs', performance.now() - start);
   fallbackTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
 
@@ -786,6 +884,7 @@ async function openPdf(file, id) {
     prebakedIndices.clear();
   }
   currentChunks = fullParsed.chunks;
+  review.disabled=false;
   currentIndex = Math.min(currentIndex, Math.max(0, currentChunks.length - 1));
   renderActiveHighlight();
   nowTitleEl.textContent = fullParsed.title;

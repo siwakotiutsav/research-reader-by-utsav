@@ -1,34 +1,28 @@
-// Lightweight PWA service worker for static app shell caching only.
-// Never uploads or intercepts user PDF files or private audio blobs.
-const SHELL_CACHE = 'rr-web-shell-v2';
-
-self.addEventListener('install', (event) => {
-  self.skipWaiting();
-  event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) =>
-      cache.addAll(['./', './manifest.webmanifest', './icon.svg']).catch(() => {})
-    )
-  );
+// Vite fills this list with the exact production JS, worker, CSS and WASM files.
+const assets = /* precache */ [];
+const namePrefix = 'rr-web-shell-';
+const name = namePrefix + '3-BUILD_ID';
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(name);
+    await cache.addAll(['./','./index.html','./manifest.webmanifest','./icon.svg',...assets]
+      .map(path => new Request(new URL(path,self.registration.scope), {cache:'reload'})));
+    await self.skipWaiting();
+  })());
 });
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k.startsWith('rr-web-shell-') && k !== SHELL_CACHE)
-          .map((k) => caches.delete(k))
-      )
-    )
-  );
-  self.clients.claim();
+self.addEventListener('activate',event => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) {
+      if (key.startsWith(namePrefix) && key!==name) await caches.delete(key);
+    }
+    await self.clients.claim();
+  })());
 });
-
-self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-  event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
-  );
+self.addEventListener('fetch',event => {
+  const request=event.request;
+  if(request.method!=='GET'||!request.url.startsWith(self.registration.scope))return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(name);
+    return (await cache.match(request,{ignoreSearch:true})) || fetch(request);
+  })());
 });

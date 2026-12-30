@@ -738,7 +738,10 @@ class ScientificDocumentParser {
           final captionEnded =
               (bufferType == DocumentBlockType.figureCaption ||
                   bufferType == DocumentBlockType.table) &&
-              (startsNew || line.columnIndex != prev.columnIndex);
+              (startsNew ||
+                  line.columnIndex != prev.columnIndex ||
+                  (RegExp(r'[.!?]$').hasMatch(prev.text.trim()) &&
+                      line.fontSize > prev.fontSize * 1.08));
           if (startsNew || captionEnded) {
             flushParagraph();
           }
@@ -1050,7 +1053,16 @@ class ScientificDocumentParser {
 
     final result = <_TextLine>[], band = <_TextLine>[];
     for (final l in rows) {
-      if (l.widthRatio > .69 ||
+      final detachedCaption =
+          band.isNotEmpty &&
+          l.top - band.last.bottom > l.height * 1.25 &&
+          (_figureCaptionRegex.hasMatch(l.text) ||
+              _tableCaptionRegex.hasMatch(l.text)) &&
+          !rows.any(
+            (other) => other != l && (other.top - l.top).abs() < l.height * .6,
+          );
+      if (detachedCaption ||
+          l.widthRatio > .69 ||
           (l.leftRatio < .39 &&
               l.rightRatio > .61 &&
               (_figureCaptionRegex.hasMatch(l.text) ||

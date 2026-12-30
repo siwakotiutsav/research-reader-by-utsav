@@ -2,7 +2,6 @@ name: Build & Publish Release
 
 on:
   push:
-    branches: [codex/paper-aware-3]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -69,7 +68,7 @@ jobs:
   build-macos-arm64:
     name: Build macOS Apple Silicon DMG
     needs: verify
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -259,9 +258,11 @@ jobs:
           **Read research. Naturally.**
 
           ### What's New in v3.0.0
-          - Smart preparation begins on paper open without autoplay. Listen starts once a reserve is ready, or use Play now.
-          - Adaptive lookahead uses measured audio duration and synthesis speed. Turn off Smart preparation for instant streaming.
-          - Keep prepared speech across transitions and give upcoming speech priority over optional AI.
+          - Analyze regions separately to follow uneven columns and changes around figures.
+          - In the native headphones menu, show PDF order numbers, edit order or exclusions, and reanalyze older papers. Reanalysis replaces local corrections after confirmation.
+          - In Settings choose **Explain** for brief equation descriptions or **Skip** to omit them. Existing saved equation choices carry over.
+          - Toggle figure and table captions separately. Clear numeric grids can include a range for one labeled column. Ambiguous layouts may need manual correction.
+          - On web, expand the player for filters and reading order. Open online first and prepare the voice and audio before going offline. Turn off clear-on-close to retain audio and order edits.
 
           ### Android migration from 2.3.0 and earlier
 
@@ -300,3 +301,13 @@ jobs:
 
           gh release create "$TAG" release_assets/* --target "$GITHUB_SHA" \
             --title "Research Reader by Utsav $TAG" --notes-file "$NOTES_FILE" $PRE_FLAG
+
+  packages:
+    needs: publish-release
+    if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !contains(github.event.inputs.tag || github.ref_name, '-')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/packages.yml
+    with:
+      tag: ${{ github.event.inputs.tag || github.ref_name }}

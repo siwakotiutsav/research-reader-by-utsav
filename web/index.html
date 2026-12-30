@@ -138,16 +138,25 @@
         </select>
       </div>
       <div class="filters" hidden>
+        <button class="btn-outline" id="review-order" disabled>Reading order</button>
         <strong>Narrate</strong>
-        <label><input type="checkbox" name="figures" checked>Figures</label>
-        <label><input type="checkbox" name="tables" checked>Tables</label>
+        <label><input type="checkbox" name="figures" checked>Figure captions</label>
+        <label><input type="checkbox" name="tables" checked>Table summaries</label>
         <label><input type="checkbox" name="footnotes">Footnotes</label>
         <label><input type="checkbox" name="references">References</label>
         <label><input type="checkbox" name="appendices">Appendices</label>
-        <label><input type="checkbox" name="equations" checked>Equations</label>
+        <label><input type="checkbox" name="equations" checked>Explain equations</label>
       </div>
     </footer>
 
+    <dialog id="order-editor">
+      <h2>Reading order</h2>
+      <p>Move or skip passages on the current sentence’s page. Turn off clear-on-close to remember edits.</p>
+      <section></section>
+      <button class="btn-outline" id="reset-order">Reset whole paper</button>
+      <button class="btn-outline" onclick="this.closest('dialog').close()">Cancel</button>
+      <button class="btn-primary" id="save-order">Apply</button>
+    </dialog>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

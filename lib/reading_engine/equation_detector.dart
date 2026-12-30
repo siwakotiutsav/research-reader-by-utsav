@@ -63,6 +63,10 @@ class EquationDetector {
         core.contains('≤') ||
         core.contains('≥') ||
         core.contains('∝');
+    if (RegExp(r'[∫∑∏]').hasMatch(core) &&
+        !RegExp(r'\b[A-Za-z]{4,}\b').hasMatch(core)) {
+      return true;
+    }
     if (!hasEquals && latexMatches == 0) return false;
 
     final words = core
@@ -160,6 +164,22 @@ class EquationDetector {
       final numCheck = inner.replaceAll(r'\%', '%');
       if (RegExp(r'^-?\d+(?:\.\d+)?%?$').hasMatch(numCheck)) {
         return numCheck;
+      }
+      if (RegExp(
+        r'^(?:p|n|r|CI)\s*[<>=≤≥]\s*[\d.]+[%.]?$',
+        caseSensitive: false,
+      ).hasMatch(numCheck)) {
+        return numCheck;
+      }
+      if (mode == EquationReadingMode.explain) {
+        if (RegExp(r'^[A-Za-zα-ω]$').hasMatch(inner)) return inner;
+        if (isStandaloneEquation(inner)) {
+          return processStandaloneEquation(
+            inner,
+            mode,
+          )!.replaceFirst(RegExp(r'\.$'), '');
+        }
+        return 'the expression';
       }
       if (mode == EquationReadingMode.readSimple) {
         final spoken = _trySpeakSimpleEquation(inner);

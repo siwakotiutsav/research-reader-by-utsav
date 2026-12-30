@@ -1,115 +1,34 @@
-name: Publish verified 2.5.0 packages
-on: workflow_dispatch
+name: Mirror published installers
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag
+        required: true
+        type: string
 permissions:
-  contents: write
-  actions: read
+  contents: read
   packages: write
 jobs:
-  publish:
-    if: github.ref == 'refs/heads/main'
+  mirror:
     runs-on: ubuntu-latest
     env:
-      RELEASE_TAG: v2.5.0
+      RELEASE_TAG: ${{ inputs.tag }}
       GH_REPO: ${{ github.repository }}
-      REV: 6708c7b18dcae7323e995781d1d12ef571299c9a
     steps:
-      - name: Confirm validated build matches tag
-        id: check
+      - name: Confirm release and resolve its commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh api repos/$GH_REPO/commits/$RELEASE_TAG --jq .sha)" = "$REV"
-          gh api repos/$GH_REPO/actions/runs/52680980911 | jq -e --arg rev "$REV" '.head_sha == $rev and .conclusion == "success" and .event == "push" and .path == ".github/workflows/release.yml"'
-          if ! gh release view "$RELEASE_TAG"; then
-            test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v2.4.0
-            echo create=yes >> "$GITHUB_OUTPUT"
-          fi
-      - name: Download all built artifacts
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52680980911
-          path: release_assets
-          merge-multiple: true
-
-      - name: Verify non-empty artifacts and compute SHA-256 checksums
-        run: |
-          cd release_assets
-          ls -lh
-          shopt -s nullglob
-          files=(ResearchReader-*)
-          if [ ${#files[@]} -ne 8 ]; then
-            echo "Expected eight release packages."
-            exit 1
-          fi
-          for suffix in Windows-x64-Setup.exe macOS-AppleSilicon.dmg Ubuntu-{x64,ARM64}.deb Android-{arm64,armeabi-v7a,x64}.apk Android.aab; do
-            test -s "ResearchReader-${RELEASE_TAG#v}-$suffix"
-          done
-          for file in *.deb; do dpkg-deb --info "$file"; done
-          for file in *.apk *.aab; do unzip -tq "$file"; done
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Create GitHub Release
-        if: steps.check.outputs.create == 'yes'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="${{ env.RELEASE_TAG }}"
-          IS_PRE=false
-          if [[ "$TAG" == *-* ]]; then
-            IS_PRE=true
-          fi
-
-          NOTES_FILE="release_notes.md"
-          cat > "$NOTES_FILE" << 'EOF'
-          # Research Reader by Utsav
-
-          **Read research. Naturally.**
-
-          ### What's New in v2.5.0
-          - Smart preparation begins on paper open without autoplay. Listen starts once a reserve is ready, or use Play now.
-          - Adaptive lookahead uses measured audio duration and synthesis speed. Turn off Smart preparation for instant streaming.
-          - Keep prepared speech across transitions and give upcoming speech priority over optional AI.
-
-          ### Android migration from 2.3.0 and earlier
-
-          Version 2.3.0 used a debug certificate. Versions starting with 2.4.0 use a permanent release key, so Android will reject an in-place update from a different signer. Uninstalling removes app data.
-
-          1. Keep the old app installed. In Settings, open **Backup, Cache & Privacy** and choose **Export Full Library Backup (.zip)**. Save it outside app storage and copy it to a computer.
-          2. Check that the ZIP opens, contains library_backup.json and includes your PDFs. Ideally test a restore on another device first. **If export fails or the archive is incomplete, do not uninstall.** Older Android builds may fail at the save dialog. Keep the original app and files until you have a verified backup.
-          3. Only after verification, remove the old app, install the matching APK and choose **Restore Library from Backup (.zip)**. Check papers, notes and progress. Download voice models again if needed.
-
-          Release certificate SHA-256 is 376d8203b868ae65c2c05651f4caa89dbe9f8b8f4692df250b1263fa89d78d0b.
-
-          ## Release packages
-
-          Verify every download against `SHA256SUMS.txt`:
-
-          EOF
-          for f in release_assets/ResearchReader-*; do
-            fname="$(basename "$f")"
-            fsize="$(du -h "$f" | cut -f1)"
-            echo "- \`${fname}\` (${fsize})" >> "$NOTES_FILE"
-          done
-          cat >> "$NOTES_FILE" << 'EOF'
-
-          ## Installation Instructions
-
-          - **Windows x64:** Run `ResearchReader-*-Windows-x64-Setup.exe` (includes Start Menu entry & uninstaller).
-          - **macOS Apple Silicon (arm64):** Open `ResearchReader-*-macOS-AppleSilicon.dmg` and drag `Research Reader.app` into `Applications`.
-          - **Ubuntu / Debian (x64 or ARM64):** `sudo apt install ./ResearchReader-*-Ubuntu-*.deb`
-          - **Android:** Install the matching APK (`arm64` for modern phones/tablets, `armeabi-v7a` for 32-bit ARM, `x64` for x86_64).
-          EOF
-
-          PRE_FLAG=""
-          if [ "$IS_PRE" = "true" ]; then
-            PRE_FLAG="--prerelease"
-          fi
-
-          gh release create "$TAG" release_assets/* --verify-tag \
-            --title "Research Reader by Utsav $TAG" --notes-file "$NOTES_FILE" $PRE_FLAG
-
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$RELEASE_TAG" --json isDraft,isPrerelease | jq -e '(.isDraft or .isPrerelease) | not'
+          rev=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          echo "REV=$rev" >> "$GITHUB_ENV"
       - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6
         with:
           version: 1.2.3
@@ -120,11 +39,11 @@ jobs:
           gh release download "$RELEASE_TAG" -D downloads
           cd downloads
           test "$(ls -1 | wc -l)" = 9
-          diff <(cd ../release_assets && ls -1) <(ls -1)
+          test "$(ls ResearchReader-* | wc -l)" = 8
           sha256sum ResearchReader-* | diff - SHA256SUMS.txt
           echo "$GH_TOKEN" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
-          ref="ghcr.io/$GH_REPO:2.5.0"
-          oras push "$ref" --annotation "org.opencontainers.image.source=https://github.com/$GH_REPO" --annotation "org.opencontainers.image.revision=$REV" --annotation "org.opencontainers.image.description=Research Reader 2.5.0 installers and SHA-256 checksums for Android, Windows, macOS and Ubuntu" ResearchReader-* SHA256SUMS.txt
+          ref="ghcr.io/$GH_REPO:${RELEASE_TAG#v}"
+          oras push "$ref" --annotation "org.opencontainers.image.source=https://github.com/$GH_REPO" --annotation "org.opencontainers.image.revision=$REV" --annotation "org.opencontainers.image.description=Research Reader $RELEASE_TAG installers and SHA-256 checksums for Android, Windows, macOS and Ubuntu" ResearchReader-* SHA256SUMS.txt
           oras pull "$ref" -o ../verified
           cd ../verified
           cmp SHA256SUMS.txt ../downloads/SHA256SUMS.txt

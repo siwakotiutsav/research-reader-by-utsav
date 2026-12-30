@@ -1,3 +1,4 @@
+import {regions,gridRows,tableRange,explainEquation} from './paper.js';
 /**
  * Always-on deterministic Academic Paper Sanitizer & Column-Aware Extractor
  * for `/web` companion app — mirroring the exact native Dart rules:
@@ -133,6 +134,7 @@ export function formatMandatoryChunkZero(title, authors = []) {
 }
 
 export function looksLikeRawTableCells(text) {
+  if((text.match(/\|/g)||[]).length>=2)return true;
   const tokens = text.trim().split(/\s+/);
   if (tokens.length < 4) return false;
   const numeric = tokens.filter((t) => /^[+-]?\d+(?:\.\d+)?%?$/.test(t)).length;
@@ -224,6 +226,8 @@ export function sortLinesColumnAware(lines, { pageNumber = 2 } = {}) {
 
   const orderedFront = sortLinesRowMajor(frontLines);
 
+  const local=regions(sortLinesRowMajor(bodyLines));
+  if(local)return [...orderedFront,...local];
   // Accept thirds only with three sustained, overlapping tracks and two clear gutters.
   const thirds = [[], [], []];
   for (const line of bodyLines) {
@@ -402,7 +406,7 @@ export function buildSanitizedChunksFromPages(
       if (!footnotes && l.top > .85 && l.fontSize < typical*.9 && /^(?:\d{1,2}\s|[*†‡])/.test(t)) return false;
       return !/^(?:doi:\s*10\.|https?:\/\/doi\.org\/10\.|orcid:\s*\d|©\s*\d{4}|(?:received|accepted)\s+\d{1,2}\s+\w+\s+\d{4}|\S+@\S+\.\S+$)/i.test(t);
     });
-    const sorted = sortLinesColumnAware(filtered, { pageNumber: pg.pageNumber });
+    const sorted = sortLinesColumnAware(gridRows(sortLinesRowMajor(filtered)), { pageNumber: pg.pageNumber });
     for (const line of sorted) {
       orderedLines.push({ ...line, pageNumber: pg.pageNumber });
     }
@@ -517,7 +521,13 @@ export function buildSanitizedChunksFromPages(
       }
     }
 
-    const cleaned = cleanAcademicText(joined);
+    const cleaned = cleanAcademicText(joined.replace(/\$([^$\n]{1,120})\$/g,(_,inner)=>{
+      const value=inner.trim().replace(/\\%/g,'%');
+      if(/^(?:(?:p|n|r|CI)\s*[<>=≤≥]\s*)?[+-]?[\d.]+%?$/i.test(value))return value;
+      if(!equations)return '';
+      if(/^[a-zα-ω]$/i.test(value))return value;
+      return explainEquation(value)?.replace(/\.$/,'') || 'the expression';
+    }));
     if (cleaned && !looksLikeRawTableCells(cleaned)) {
       const sentences = splitAcademicSentences(cleaned);
       let cursor = 0;
@@ -599,9 +609,6 @@ export function buildSanitizedChunksFromPages(
       inSkippedTrailing = false;
     }
     if (reachedReferences && skipReferences) continue;
-    if (!equations && /^[\p{L}\d\s+\-*/²³()=]+$/u.test(t) && t.includes('=') &&
-        !/[a-z]{4}/i.test(t)) continue;
-
     if (TRAILING_BOILERPLATE_RE.test(t)) {
       flushParagraph();
       inSkippedTrailing = skipTrailing && !(appendices && /^append(?:ix|ices)\b/i.test(t));
@@ -644,9 +651,22 @@ export function buildSanitizedChunksFromPages(
     if (FIGURE_CAPTION_RE.test(t) || TABLE_CAPTION_RE.test(t)) {
       flushParagraph();
       const isTable = TABLE_CAPTION_RE.test(t);
+      let caption=t;
+      const rows=[];
       const captionRects = [
         { pageNumber: l.pageNumber, left: l.left, top: l.top, right: l.right, bottom: l.bottom },
       ];
+      // A tightly wrapped caption belongs to the same filter and highlight.
+      while(i+1<orderedLines.length && !/[.!?]$/.test(caption)){
+        const next=orderedLines[i+1],prev=orderedLines[i];
+        if(next.pageNumber!==l.pageNumber || next.col!==l.col || next.top<prev.top ||
+          next.top-prev.bottom>.012 || Math.abs(next.fontSize-l.fontSize)>1 ||
+          FIGURE_CAPTION_RE.test(next.text)||TABLE_CAPTION_RE.test(next.text)||
+          SECTION_HEADING_RE.test(next.text)||looksLikeRawTableCells(next.text)||explainEquation(next.text))break;
+        caption+=' '+next.text;
+        captionRects.push({...next});
+        i++;
+      }
       // Absorb immediately adjacent raw table rows into the Table bounding box without speaking them
       if (isTable) {
         while (
@@ -655,7 +675,7 @@ export function buildSanitizedChunksFromPages(
           looksLikeRawTableCells(orderedLines[i + 1].text)
         ) {
           i++;
-          const row = orderedLines[i];
+          const row = orderedLines[i]; rows.push(row.text);
           captionRects[0].left = Math.min(captionRects[0].left, row.left);
           captionRects[0].top = Math.min(captionRects[0].top, row.top);
           captionRects[0].right = Math.max(captionRects[0].right, row.right);
@@ -663,9 +683,9 @@ export function buildSanitizedChunksFromPages(
         }
       }
       if (isTable ? !tables : !figures) continue;
-      const cleanCap = cleanAcademicText(t);
+      const cleanCap = cleanAcademicText(caption);
       const summaryText = isTable
-        ? `Table summary: ${cleanCap}`
+        ? `Table summary: ${cleanCap}` + tableRange(rows)
         : `Figure summary: ${cleanCap}`;
       chunks.push({
         id: chunks.length,
@@ -684,6 +704,12 @@ export function buildSanitizedChunksFromPages(
       continue;
     }
 
+    const explanation=explainEquation(t);
+    if(explanation){
+      flushParagraph();
+      if(equations)chunks.push({id:chunks.length,kind:'equation',pageNumber:l.pageNumber,displayText:explanation,spokenText:prepareSpokenText(explanation),rects:[{...l}],isFigureOrTable:false});
+      continue;
+    }
     if (SECTION_HEADING_RE.test(t) && t.length < 95) {
       flushParagraph();
       const spokenHeading = t.replace(/^(?:\d+(?:\.\d+)*|[IVXLCDM]+)\.?\s+/, '');

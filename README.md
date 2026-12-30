@@ -4,16 +4,24 @@
 
 **Research Reader by Utsav** is an offline-first, cross-platform academic paper reader and research library featuring native Desktop & Android apps (Flutter + PDFium + SQLite FTS5 + Sherpa-ONNX **Kokoro v1.0 `af_heart`** + **LiteRT-LM** & **`llama.cpp`** on-device AI) AND a **100% client-side PWA Web Companion** (`/web`, deployed via GitHub Pages).
 
-> **Current Version:** `2.5.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Current Version:** `3.0.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
 ---
+
+## Paper-aware reading
+
+Open **Reading mode** (headphones) on a tablet or desktop. Use **Reanalyze paper offline** for older imports after checking the warning about saved corrections. Toggle order numbers on the PDF, then edit the current page to move blocks within a section or exclude them. Settings offers separate controls for figure captions, table captions and equation handling. Saved equation preferences carry over. Select **Explain** to hear short rule-based explanations. Unknown formulas get a pointer to the paper.
+
+The built-in parser looks for local gutters around spanning material. Check the order on unusual layouts and scanned pages. Table ranges require a clearly separated header and consistent numeric cells. Always consult the original before relying on extracted numbers.
+
+Download a native voice while online. The web companion caches its shell after the first successful online load. Expand the player for reading order and filters. For offline playback, turn off clear-on-close, prepare the full audio online, keep the original PDF, then reopen it in the same browser profile with the same voice and speed. Browser storage can be evicted.
 
 ## Key Features
 
 - **Pure White (`#FFFFFF`) Default + True Black AMOLED (`#000000`) + 10 Palettes from `siwakotiutsav.com.np`**
   - **Pure White (`#FFFFFF`)** default light mode for crisp academic reading clarity, plus **True Black AMOLED (`#000000`)** dark mode so OLED displays turn black pixels completely off.
   - All **10 curated palettes** from [siwakotiutsav.com.np](https://siwakotiutsav.com.np) (**Prism** [default], **Classic**, **Imperial**, **Nebula**, **Forest**, **Ember**, **Arctic**, **Amber**, **Aurora**, **Sakura**) shared between native apps and `/web`, driving both UI chrome and translucent PDF reading highlights.
-- **Smart preparation (2.5 development branch)**
+- **Smart preparation**
   - Opening a paper starts a limited speech reserve without autoplay. The PDF stays interactive. Listen can start early at 15 seconds of contiguous audio, at the end of a short queue, or when the 20-second preparation budget expires. The first audio still requires a working voice. Use Play now to skip the reserve wait.
   - During playback the target is 25, 40 or 60 seconds, capped at 32 upcoming segments. Faster synthesis needs a smaller reserve. Pausing stops new lookahead. Explicit jumps skip the preparation window.
   - Disable Smart preparation for the original three-segment streaming policy. Download Full Audio for Offline remains available when sustained synthesis is too slow.
@@ -55,24 +63,24 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 
 ### 2. Native Desktop & Android Installers
 
-For a single installer, use GitHub Releases. To download all eight 2.5.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
+For a single installer, use GitHub Releases. To download all eight 3.0.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
 
 ```sh
-oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:2.5.0
+oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:3.0.0
 sha256sum -c SHA256SUMS.txt
 ```
 
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-2.5.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-3.0.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-2.5.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-3.0.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-2.5.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-3.0.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-2.5.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-2.5.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-3.0.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-3.0.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
 
 ### 3. Voice & On-Device AI Setup
 - **Kokoro (`af_heart`) Voice (All Native Platforms):** Click **Install Kokoro (`af_heart`)** in the Setup Wizard (~114 MB, Apache 2.0). Android uses INT8 + **XNNPACK CPU** tuned to performance cores by default (opt-in experimental NNAPI toggle in Settings, default OFF).

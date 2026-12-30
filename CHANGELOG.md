@@ -2,6 +2,12 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [3.0.0] - 2026-12-30
+
+- Detect uneven columns within page regions and support manual order and exclusion corrections.
+- Explain common equations offline, control captions separately and summarize consistent numeric table columns.
+- Cache web workers and runtime files for offline PDF reading and preserve web narration filters.
+
 ## [2.5.0] - 2026-12-30
 
 - Prepare a short speech reserve on open, with a 20-second wait budget, early start and manual override.

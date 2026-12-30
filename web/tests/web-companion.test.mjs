@@ -230,3 +230,35 @@ test('Smart reserve uses measured WAV seconds and stops at a hole',()=>{
   assert.equal(readyMs(new Map([[0,wav],[2,wav]]),0),2000);
   assert.deepEqual([targetMs(.2,false),targetMs(.6,false),targetMs(1,false),targetMs(.2,true)],[25000,40000,60000,60000]);
 });
+
+import {regions,gridRows,explainEquation,tableRange} from '../src/paper.js';
+test('Unequal double columns, full width caption, then three tracks',()=>{
+  const rows=[];
+  for(const cols of [[[.06,.31],[.33,.96]],[[.05,.28],[.32,.58],[.62,.94]]]){
+    const base=rows.length ? .51:.2;
+    for(let i=0;i<4;i++)cols.forEach(([left,right],c)=>rows.push({left,right,top:base+i*.024,bottom:base+i*.024+.016,text:'Track '+c+' row '+i}));
+    if(base===.2)rows.push({left:.1,right:.9,top:.4,bottom:.43,text:'Figure 1: Overview.'});
+  }
+  const result=regions(rows);
+  assert.deepEqual(result.map(l=>l.col),[0,0,0,0,1,1,1,1,undefined,0,0,0,0,1,1,1,1,2,2,2,2]);
+});
+test('Read source ranges only when numeric columns align',()=>{
+  const rows=[{text:'Table 1: Outcomes',left:.1,right:.8,top:.2,bottom:.22}];
+  for(const [i,pair] of [['Group','Score'],['A','9.5%'],['B','11%']].entries()){
+    pair.forEach((text,c)=>rows.push({text,left:.1+.2*c,right:.2+.2*c,top:.23+i*.03,bottom:.25+i*.03}));
+  }
+  const grid=gridRows(rows).slice(1).map(l=>l.text);
+  assert.match(tableRange(grid),/9.5% to 11%/);
+  assert.equal(tableRange([...grid,'C|2']),'');
+  assert.equal(tableRange([...grid,'C|2|3']),'');
+});
+test('Equation and figure switches remove narration without swallowing results',()=>{
+  const pages=[{pageNumber:1,lines:['Study title','Abstract','Results were significant (p = 0.02).','E = mc²','Figure 1: Change over time.','We found no other effects.'].map((text,i)=>({text,left:.1,right:.9,top:.1+i*.1,bottom:.13+i*.1,fontSize:i?12:24}))}];
+  const read=opts=>buildSanitizedChunksFromPages(pages,opts).chunks.map(c=>c.displayText).join(' ');
+  assert.match(read({}),/speed of light/);
+  assert.match(read({}),/Change over time/);
+  assert.doesNotMatch(read({figures:false,equations:false}),/speed of light|Change over time|mc/);
+  assert.match(read({figures:false,equations:false}),/0.02/);
+  assert.equal(explainEquation('p = 0.005'),null);
+  assert.equal(explainEquation('S = ∑ x (2)'),'Equation 2 contains a sum.');
+});

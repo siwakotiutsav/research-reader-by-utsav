@@ -481,7 +481,10 @@ class NarrationPipeline {
     if (!settings.enableAiSmartReading || cancelToken?.isCancelled == true) {
       return segment;
     }
-    if (segment.isAiSummarized) return segment;
+    if (segment.isAiSummarized ||
+        segment.blockType == DocumentBlockType.table) {
+      return segment;
+    }
 
     if (segment.isFigureOrTableHighlight && segment.rawCaptionForAi != null) {
       final out = await provider.summarizeFigureOrTable(
