@@ -187,14 +187,19 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/ResearchReader-${VER}-Android-armeabi-v7a.apk"
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk "dist/ResearchReader-${VER}-Android-x64.apk"
           cp build/app/outputs/bundle/release/app-release.aab "dist/ResearchReader-${VER}-Android.aab"
+          echo "Checking release certificates"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           expected=376d8203b868ae65c2c05651f4caa89dbe9f8b8f4692df250b1263fa89d78d0b
           for apk in dist/*.apk; do
-            "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/signer.txt"
-            grep -Fi "Signer #1 certificate SHA-256 digest: $expected" "$RUNNER_TEMP/signer.txt"
+            echo "Verifying $apk"
+            "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/signer.txt" || { cat "$RUNNER_TEMP/signer.txt"; exit 1; }
+            cat "$RUNNER_TEMP/signer.txt"
+            awk '/[Cc]ertificate SHA-256 digest:/ && !/Source Stamp/ {print tolower($NF)}' "$RUNNER_TEMP/signer.txt" > "$RUNNER_TEMP/digest.txt"
+            test "$(cat "$RUNNER_TEMP/digest.txt")" = "$expected" || { echo "Unexpected APK signing identity"; exit 1; }
           done
+          echo "Verifying signed app bundle"
           jarsigner -verify dist/*.aab
-          keytool -printcert -jarfile dist/*.aab | tr -d ':' | grep -Fi "$expected"
+          keytool -printcert -jarfile dist/*.aab | tee "$RUNNER_TEMP/aab-cert.txt" | tr -d ':' | grep -Fi "$expected"
           ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
