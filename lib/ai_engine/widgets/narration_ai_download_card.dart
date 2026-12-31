@@ -72,6 +72,8 @@ class _NarrationAiDownloadCardState extends State<NarrationAiDownloadCard> {
   String _qwenGgufStage = '';
   String? _qwenGgufError;
   CancellationToken? _qwenGgufCancelToken;
+  bool _testingGguf = false;
+  LocalGgufTestResult? _ggufTestResult;
 
   // Optional Android AICore / Desktop Ollama
   AiCoreStatusResult? _aiCoreStatus;
@@ -369,8 +371,33 @@ class _NarrationAiDownloadCardState extends State<NarrationAiDownloadCard> {
     final gguf = context.read<LocalGgufLlmService>();
     final narration = context.read<NarrationController>();
     await gguf.deleteModel();
+    _ggufTestResult = null;
     await narration.warmupPlatformAi();
     await _refreshAll();
+  }
+
+  Future<void> _runGgufSanityTest() async {
+    final gguf = context.read<LocalGgufLlmService>();
+    final narration = context.read<NarrationController>();
+    setState(() {
+      _testingGguf = true;
+      _ggufTestResult = null;
+      _qwenGgufError = null;
+    });
+    final result = await gguf.runSanityTest();
+    if (result.ok) {
+      await _enableSmartNarrationInSettings();
+      await narration.warmupPlatformAi();
+    }
+    if (mounted) {
+      setState(() {
+        _testingGguf = false;
+        _ggufTestResult = result;
+        if (!result.ok && result.error != null) {
+          _qwenGgufError = result.error;
+        }
+      });
+    }
   }
 
   Future<void> _downloadAiCoreAdapter() async {
@@ -707,10 +734,55 @@ class _NarrationAiDownloadCardState extends State<NarrationAiDownloadCard> {
                     ],
                   ),
                 ] else if (qwenGgufInstalled)
-                  OutlinedButton.icon(
-                    onPressed: _deleteQwenGguf,
-                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                    label: const Text('Delete Qwen2.5-1.5B (~0.92 GB)'),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: _testingGguf ? null : _runGgufSanityTest,
+                            icon: _testingGguf
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.play_arrow_rounded,
+                                    size: 16,
+                                  ),
+                            label: Text(
+                              _testingGguf ? 'Testing AI...' : 'Test AI',
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _deleteQwenGguf,
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 16,
+                            ),
+                            label: const Text('Delete Qwen2.5-1.5B (~0.92 GB)'),
+                          ),
+                        ],
+                      ),
+                      if (_ggufTestResult != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          _ggufTestResult!.ok
+                              ? 'OK (${_ggufTestResult!.tokensPerSecond.toStringAsFixed(1)} tok/s · ${_ggufTestResult!.elapsedMs} ms): ${_ggufTestResult!.output}'
+                              : 'Test failed: ${_ggufTestResult!.error}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: _ggufTestResult!.ok
+                                ? theme.colorScheme.secondary
+                                : theme.colorScheme.error,
+                          ),
+                        ),
+                      ],
+                    ],
                   )
                 else
                   Wrap(

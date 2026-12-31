@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -97,308 +98,373 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
         return Semantics(
           label:
               'Audio narration player for ${paper?.title ?? 'Research Reader'}',
-          child: Material(
-            color: theme.colorScheme.surface,
-            elevation: 0,
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: theme.colorScheme.outlineVariant),
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface.withValues(
+                    alpha: dark ? 0.84 : 0.88,
+                  ),
+                  border: Border(
+                    top: BorderSide(
+                      color: theme.colorScheme.outlineVariant.withValues(
+                        alpha: 0.7,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PaperProgress(
-                    played: narration.playedFraction,
-                    ready: narration.readyFraction,
-                  ),
-                  // Compact mode morph selector bar
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final (id, label, icon) in [
-                            ('full', 'Full', Icons.menu_book_rounded),
-                            ('summary', 'Summary', Icons.summarize_rounded),
-                            ('podcast', 'Podcast', Icons.podcasts_rounded),
-                            ('qa', 'Q&A', Icons.question_answer_outlined),
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                visualDensity: VisualDensity.compact,
-                                avatar: Icon(icon, size: 15),
-                                label: Text(label),
-                                selected: activeTab == id,
-                                onSelected: (_) {
-                                  if (id == 'qa') {
-                                    narration.setPanelQaMode(true);
-                                  } else {
-                                    narration.setPanelQaMode(false);
-                                    narration.setListeningMode(
-                                      ListeningMode.values.firstWhere(
-                                        (m) => m.name == id,
-                                      ),
-                                    );
-                                  }
-                                },
-                              ),
-                            ),
-                          const SizedBox(width: 6),
-                          if (narration.isExportingWav)
-                            TextButton.icon(
-                              onPressed: narration.cancelWavExport,
-                              icon: const Icon(Icons.close_rounded, size: 15),
-                              label: Text(
-                                '${(narration.exportProgress * 100).round()}% Cancel',
-                              ),
-                            )
-                          else
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                              ),
-                              onPressed: narration.queue.isEmpty
-                                  ? null
-                                  : () => _exportWav(context, narration),
-                              icon: const Icon(
-                                Icons.download_rounded,
-                                size: 15,
-                              ),
-                              label: const Text('Export WAV'),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (narration.isExportingWav)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    heightFactor: 1.0,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1080),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          LinearProgressIndicator(
-                            value: narration.exportProgress,
+                          PaperProgress(
+                            played: narration.playedFraction,
+                            ready: narration.readyFraction,
                           ),
-                          Text(
-                            narration.exportStatus,
-                            style: theme.textTheme.labelSmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                  // Morphed body section (Summary Notes / Podcast Script / Q&A)
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    child: switch (activeTab) {
-                      'qa' => _buildQaPanel(theme, narration),
-                      'summary' => _buildNotesPanel(
-                        theme,
-                        narration,
-                        heading: 'Summary Notes (5-Part Briefing)',
-                      ),
-                      'podcast' => _buildNotesPanel(
-                        theme,
-                        narration,
-                        heading: 'Podcast Script Notes',
-                      ),
-                      _ => const SizedBox.shrink(),
-                    },
-                  ),
-                  // Persistent transport & live sentence caption
-                  InkWell(
-                    onTap: () => showModalBottomSheet<void>(
-                      context: context,
-                      isScrollControlled: true,
-                      useSafeArea: true,
-                      builder: (_) => const FullAudioPlayerSheet(),
-                    ),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final controls = Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            IconButton(
-                              tooltip: 'Previous sentence',
-                              icon: const Icon(Icons.skip_previous_rounded),
-                              onPressed: narration.currentIndex > 0
-                                  ? () => narration.playFromSegmentIndex(
-                                      narration.currentIndex - 1,
-                                    )
-                                  : null,
-                            ),
-                            IconButton.filled(
-                              tooltip: narration.waitingForReserve
-                                  ? 'Play now'
-                                  : narration.isPlaying ||
-                                        narration.isSynthesizing
-                                  ? 'Pause'
-                                  : 'Play',
-                              onPressed: narration.togglePlayPause,
-                              icon: Icon(
-                                narration.waitingForReserve
-                                    ? Icons.fast_forward_rounded
-                                    : narration.isPlaying ||
-                                          narration.isSynthesizing
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                              ),
-                            ),
-                            ReadyPill(
-                              ms: narration.readyAheadMs,
-                              offline: narration.isFullPaperCached,
-                            ),
-                            IconButton(
-                              tooltip: 'Next sentence',
-                              icon: const Icon(Icons.skip_next_rounded),
-                              onPressed:
-                                  narration.currentIndex + 1 <
-                                      narration.queue.length
-                                  ? () => narration.playFromSegmentIndex(
-                                      narration.currentIndex + 1,
-                                    )
-                                  : null,
-                            ),
-                            _SpeedChip(
-                              speed: narration.settings.playbackSpeed,
-                              onSelected: narration.setSpeed,
-                            ),
-                            PopupMenuButton<String>(
-                              tooltip: 'Select voice',
-                              onSelected: narration.setVoice,
-                              initialValue: narration.settings.selectedVoiceId,
-                              itemBuilder: (_) => [
-                                for (final voice in VoiceCatalog.profiles)
-                                  PopupMenuItem(
-                                    value: voice.id,
-                                    child: Text(voice.displayName),
-                                  ),
-                              ],
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Text(
-                                  'Voice · ${narration.settings.selectedVoiceId.replaceFirst("kokoro-", "").replaceAll("-", "_")}',
-                                ),
-                              ),
-                            ),
-                            FilterChip(
-                              label: const Text('Skip Footnotes'),
-                              selected: narration.settings.skipFootnotes,
-                              onSelected: (v) {
-                                final next = narration.settings.copyWith(
-                                  skipFootnotes: v,
-                                );
-                                narration.updateSettings(next);
-                                if (library != null) {
-                                  library.updateSettings(
-                                    library.settings.copyWith(narration: next),
-                                  );
-                                }
-                              },
-                            ),
-                            if (library != null)
-                              FilterChip(
-                                label: const Text('Invert PDF'),
-                                selected: library.settings.invertPdf(dark),
-                                onSelected: (v) => library.updateSettings(
-                                  library.settings.withInversion(dark, v),
-                                ),
-                              ),
-                            IconButton(
-                              tooltip: 'Follow reading',
-                              isSelected: narration.followReading,
-                              onPressed: narration.toggleFollow,
-                              selectedIcon: const Icon(Icons.sync),
-                              icon: const Icon(Icons.sync_disabled),
-                            ),
-                            IconButton(
-                              tooltip: 'Locate sentence',
-                              onPressed: narration.locateSentence,
-                              icon: const Icon(Icons.my_location),
-                            ),
-                            IconButton(
-                              tooltip: 'Expand player',
-                              icon: const Icon(Icons.expand_less_rounded),
-                              onPressed: () => showModalBottomSheet<void>(
-                                context: context,
-                                isScrollControlled: true,
-                                useSafeArea: true,
-                                builder: (_) => const FullAudioPlayerSheet(),
-                              ),
-                            ),
-                          ],
-                        );
-                        final preview = Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 4,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                [
-                                  narration.prebakeStatusLabel,
-                                  narration.statusLabel,
-                                  paper?.title,
-                                ].whereType<String>().join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall,
-                              ),
-                              LiveSentence(
-                                text:
-                                    seg?.displayText ??
-                                    narration.statusMessage ??
-                                    '',
-                              ),
-                            ],
-                          ),
-                        );
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (activeTab == 'full') preview,
-                            if (constraints.maxWidth >= 640)
-                              controls
-                            else
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
+                          // Compact sliding mode pill + AI status chip + Export WAV
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
                                 children: [
-                                  Wrap(
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    alignment: WrapAlignment.center,
-                                    children: controls.children
-                                        .take(4)
-                                        .toList(),
+                                  _SlidingModePill(
+                                    activeTab: activeTab,
+                                    onSelect: (id) {
+                                      if (id == 'qa') {
+                                        narration.setPanelQaMode(true);
+                                      } else {
+                                        narration.setPanelQaMode(false);
+                                        narration.setListeningMode(
+                                          ListeningMode.values.firstWhere(
+                                            (m) => m.name == id,
+                                          ),
+                                        );
+                                      }
+                                    },
                                   ),
-                                  SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: Row(
-                                      children: controls.children
-                                          .skip(4)
-                                          .toList(),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 5,
                                     ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          (narration.isAiReady
+                                                  ? theme.colorScheme.secondary
+                                                  : theme.colorScheme.primary)
+                                              .withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color:
+                                            (narration.isAiReady
+                                                    ? theme
+                                                          .colorScheme
+                                                          .secondary
+                                                    : theme.colorScheme.primary)
+                                                .withValues(alpha: 0.35),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      narration.compactAiChipLabel,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                            color: narration.isAiReady
+                                                ? theme.colorScheme.secondary
+                                                : theme.colorScheme.primary,
+                                          ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (narration.isExportingWav)
+                                    TextButton.icon(
+                                      onPressed: narration.cancelWavExport,
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 15,
+                                      ),
+                                      label: Text(
+                                        '${(narration.exportProgress * 100).round()}% Cancel',
+                                      ),
+                                    )
+                                  else
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                      ),
+                                      onPressed: narration.queue.isEmpty
+                                          ? null
+                                          : () =>
+                                                _exportWav(context, narration),
+                                      icon: const Icon(
+                                        Icons.download_rounded,
+                                        size: 15,
+                                      ),
+                                      label: const Text('Export WAV'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (narration.isExportingWav)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  LinearProgressIndicator(
+                                    value: narration.exportProgress,
+                                  ),
+                                  Text(
+                                    narration.exportStatus,
+                                    style: theme.textTheme.labelSmall,
                                   ),
                                 ],
                               ),
-                          ],
-                        );
-                      },
+                            ),
+                          // Morphed body section (Summary Notes / Podcast Script / Q&A)
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: switch (activeTab) {
+                              'qa' => _buildQaPanel(theme, narration),
+                              'summary' => _buildNotesPanel(
+                                theme,
+                                narration,
+                                heading: 'Summary Notes (5-Part Briefing)',
+                              ),
+                              'podcast' => _buildNotesPanel(
+                                theme,
+                                narration,
+                                heading: 'Podcast Script Notes',
+                              ),
+                              _ => const SizedBox.shrink(),
+                            },
+                          ),
+                          // Persistent transport & live sentence caption
+                          InkWell(
+                            onTap: () => showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              useSafeArea: true,
+                              builder: (_) => const FullAudioPlayerSheet(),
+                            ),
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final controls = Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Previous sentence',
+                                      icon: const Icon(
+                                        Icons.skip_previous_rounded,
+                                      ),
+                                      onPressed: narration.currentIndex > 0
+                                          ? () =>
+                                                narration.playFromSegmentIndex(
+                                                  narration.currentIndex - 1,
+                                                )
+                                          : null,
+                                    ),
+                                    IconButton.filled(
+                                      tooltip: narration.waitingForReserve
+                                          ? 'Play now'
+                                          : narration.isPlaying ||
+                                                narration.isSynthesizing
+                                          ? 'Pause'
+                                          : 'Play',
+                                      onPressed: narration.togglePlayPause,
+                                      icon: Icon(
+                                        narration.waitingForReserve
+                                            ? Icons.fast_forward_rounded
+                                            : narration.isPlaying ||
+                                                  narration.isSynthesizing
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                      ),
+                                    ),
+                                    ReadyPill(
+                                      ms: narration.readyAheadMs,
+                                      offline: narration.isFullPaperCached,
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Next sentence',
+                                      icon: const Icon(Icons.skip_next_rounded),
+                                      onPressed:
+                                          narration.currentIndex + 1 <
+                                              narration.queue.length
+                                          ? () =>
+                                                narration.playFromSegmentIndex(
+                                                  narration.currentIndex + 1,
+                                                )
+                                          : null,
+                                    ),
+                                    _SpeedChip(
+                                      speed: narration.settings.playbackSpeed,
+                                      onSelected: narration.setSpeed,
+                                    ),
+                                    PopupMenuButton<String>(
+                                      tooltip: 'Select voice',
+                                      onSelected: narration.setVoice,
+                                      initialValue:
+                                          narration.settings.selectedVoiceId,
+                                      itemBuilder: (_) => [
+                                        for (final voice
+                                            in VoiceCatalog.profiles)
+                                          PopupMenuItem(
+                                            value: voice.id,
+                                            child: Text(voice.displayName),
+                                          ),
+                                      ],
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(8),
+                                        child: Text(
+                                          'Voice · ${narration.settings.selectedVoiceId.replaceFirst("kokoro-", "").replaceAll("-", "_")}',
+                                        ),
+                                      ),
+                                    ),
+                                    FilterChip(
+                                      label: const Text('Skip Footnotes'),
+                                      selected:
+                                          narration.settings.skipFootnotes,
+                                      onSelected: (v) {
+                                        final next = narration.settings
+                                            .copyWith(skipFootnotes: v);
+                                        narration.updateSettings(next);
+                                        if (library != null) {
+                                          library.updateSettings(
+                                            library.settings.copyWith(
+                                              narration: next,
+                                            ),
+                                          );
+                                        }
+                                      },
+                                    ),
+                                    if (library != null)
+                                      FilterChip(
+                                        label: const Text('Invert PDF'),
+                                        selected: library.settings.invertPdf(
+                                          dark,
+                                        ),
+                                        onSelected: (v) =>
+                                            library.updateSettings(
+                                              library.settings.withInversion(
+                                                dark,
+                                                v,
+                                              ),
+                                            ),
+                                      ),
+                                    IconButton(
+                                      tooltip: 'Follow reading',
+                                      isSelected: narration.followReading,
+                                      onPressed: narration.toggleFollow,
+                                      selectedIcon: const Icon(Icons.sync),
+                                      icon: const Icon(Icons.sync_disabled),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Locate sentence',
+                                      onPressed: narration.locateSentence,
+                                      icon: const Icon(Icons.my_location),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Expand player',
+                                      icon: const Icon(
+                                        Icons.expand_less_rounded,
+                                      ),
+                                      onPressed: () =>
+                                          showModalBottomSheet<void>(
+                                            context: context,
+                                            isScrollControlled: true,
+                                            useSafeArea: true,
+                                            builder: (_) =>
+                                                const FullAudioPlayerSheet(),
+                                          ),
+                                    ),
+                                  ],
+                                );
+                                final preview = Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 4,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        [
+                                          narration.prebakeStatusLabel,
+                                          narration.statusLabel,
+                                          paper?.title,
+                                        ].whereType<String>().join(' · '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                      LiveSentence(
+                                        text:
+                                            seg?.displayText ??
+                                            narration.statusMessage ??
+                                            '',
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (activeTab == 'full') preview,
+                                    if (constraints.maxWidth >= 640)
+                                      controls
+                                    else
+                                      Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Wrap(
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            alignment: WrapAlignment.center,
+                                            children: controls.children
+                                                .take(4)
+                                                .toList(),
+                                          ),
+                                          SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              children: controls.children
+                                                  .skip(4)
+                                                  .toList(),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -545,6 +611,81 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SlidingModePill extends StatelessWidget {
+  const _SlidingModePill({required this.activeTab, required this.onSelect});
+
+  final String activeTab;
+  final ValueChanged<String> onSelect;
+
+  static const _tabs = [
+    ('full', 'Full'),
+    ('summary', 'Summary'),
+    ('podcast', 'Podcast'),
+    ('qa', 'Q&A'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final idx = _tabs.indexWhere((t) => t.$1 == activeTab).clamp(0, 3);
+    const tabWidth = 74.0;
+    const height = 34.0;
+
+    return Container(
+      width: tabWidth * _tabs.length,
+      height: height,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
+      child: Stack(
+        children: [
+          AnimatedAlign(
+            alignment: Alignment(-1.0 + (idx * (2.0 / (_tabs.length - 1))), 0),
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: Container(
+              width: tabWidth - 1,
+              height: height - 6,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              for (final (id, label) in _tabs)
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelect(id),
+                    child: Center(
+                      child: AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 180),
+                        style: theme.textTheme.labelMedium!.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: activeTab == id
+                              ? theme.colorScheme.onPrimary
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
+                        child: Text(label),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );

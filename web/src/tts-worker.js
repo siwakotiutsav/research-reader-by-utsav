@@ -23,6 +23,14 @@ async function loadKokoro() {
   const { KokoroTTS } = await import('kokoro-js');
 
   const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  const isolated = typeof self !== 'undefined' && self.crossOriginIsolated === true;
+  if (!isolated) {
+    self.postMessage({
+      type: 'diagnostic',
+      level: 'info',
+      message: 'crossOriginIsolated is false — WASM will run single-threaded (add COOP/COEP headers to enable multi-threaded WASM).',
+    });
+  }
   let chosenDevice = 'wasm';
   if (hasWebGpu) {
     try {
@@ -32,10 +40,16 @@ async function loadKokoro() {
       chosenDevice = 'wasm';
     }
   }
+  const tierLabel =
+    chosenDevice === 'webgpu'
+      ? 'WebGPU'
+      : isolated
+        ? 'WASM (Multi-Threaded)'
+        : 'WASM (Single-Threaded)';
 
   self.postMessage({
     type: 'status',
-    stage: `Loading Kokoro-82M-v1.0-ONNX (${chosenDevice.toUpperCase()})...`,
+    stage: `Loading Kokoro-82M-v1.0-ONNX (${tierLabel})...`,
     progress: 0.08,
   });
 
@@ -53,14 +67,14 @@ async function loadKokoro() {
         }
       },
     });
-    activeBackend = chosenDevice.toUpperCase();
+    activeBackend = tierLabel;
   } catch {
-    // Automatic WASM fallback if WebGPU shader compilation fails
+    // Automatic WASM fallback if WebGPU shader compilation fails (still Kokoro af_heart!)
     ttsInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
       dtype: 'q8',
       device: 'wasm',
     });
-    activeBackend = 'WASM';
+    activeBackend = isolated ? 'WASM (Multi-Threaded)' : 'WASM (Single-Threaded)';
   }
 
   // Run a tiny silent 1-word warmup synthesis right after load so WebGPU / WASM

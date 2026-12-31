@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Research Reader by Utsav",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "Gemini-style Side Panel that reads any webpage, arXiv paper, selection, or PDF with local Kokoro (af_heart) voice, Summary, Podcast, and Grounded Q&A.",
   "permissions": [
     "sidePanel",

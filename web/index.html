@@ -79,6 +79,14 @@
         <span id="release-status-note" class="release-status-note">Checking latest release...</span>
       </section>
 
+      <section id="kokoro-error-banner" class="kokoro-error-banner hidden" role="alert">
+        <span id="kokoro-error-text">Kokoro voice engine could not initialize.</span>
+        <div class="kokoro-error-actions">
+          <button type="button" id="kokoro-retry-btn" class="btn-primary">Retry Kokoro</button>
+          <a class="btn-outline" href="https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest" target="_blank" rel="noopener noreferrer">Download Native App</a>
+        </div>
+      </section>
+
       <section class="status-bar">
         <div class="status-left">
           <span id="engine-badge" class="badge">Warming Engine...</span>

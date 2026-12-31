@@ -2,6 +2,13 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [3.4.0] - 2026-12-30
+
+### Added & Fixed
+- **Modern Fluent UI & Selective Glassmorphism (Native & `/web`):** Subtle frosted glass (`BackdropFilter` / `backdrop-filter: blur(12px)`) applied strictly to top bars, docked morphing player chrome, and dialogs (keeping PDF canvases and long-form notes solid & high-contrast), plus a smooth sliding active indicator on the `Full | Summary | Podcast | Q&A` segmented pill and centered max-width dock on desktop/tablets.
+- **Android Offline GGUF Auto-Load, Live AI Chip & `Test AI` Diagnostics:** Automatically loads any downloaded `.gguf` model (`Qwen2.5-1.5B-Instruct-GGUF` or `Llama-3.2-1B-Instruct-GGUF`) at launch via `llama.cpp`, routes Summary/Podcast/Q&A directly through it, surfaces a compact live status chip (`AI: Qwen2.5-1.5B` or `Mode: Extractive`) inside the morphing bottom panel, and adds a **Test AI** button in Settings showing exact errors and measured `tok/s`.
+- **Strict Kokoro-Only Quality Policy & Micro-Chunk Start (`/web` & `/extension`):** Removed all `window.speechSynthesis` fallbacks. Dedicated Kokoro worker logs `crossOriginIsolated` status and prioritizes `WebGPU` → `WASM (Multi-Threaded)` → `WASM (Single-Threaded)`, caps the first 3 body chunks at ~155 chars for instant first audio, and displays an explicit error banner with **Retry Kokoro** and **Download Native App**.
+
 ## [3.3.0] - 2026-12-30
 
 ### Fixed & Added

@@ -76,3 +76,54 @@ export function dockProgress(index, count, fraction, started, buffer, offline, a
     readyChunks: end - first,
   };
 }
+
+/**
+ * Keeps Chunk 0 strictly `<Title>. By <First Author> et al.` and caps the
+ * first 3 body chunks at ~120–160 chars for instant first audio before ramping
+ * back up to normal chunk sizes once the lookahead reserve fills.
+ */
+export function applyMicroChunkStart(chunks = [], { maxChars = 155, microCount = 3 } = {}) {
+  const out = [];
+  let bodySeen = 0;
+  for (const c of chunks) {
+    if (c.kind === 'title' || c.kind === 'heading' || bodySeen >= microCount) {
+      out.push({ ...c, id: out.length });
+      continue;
+    }
+    const text = String(c.displayText || '').trim();
+    if (text.length <= maxChars) {
+      out.push({ ...c, id: out.length });
+      bodySeen++;
+      continue;
+    }
+    // Split on clause boundary (comma/semicolon/word) near maxChars
+    let remaining = text;
+    while (remaining.length > maxChars && bodySeen < microCount) {
+      let cut = remaining.lastIndexOf('; ', maxChars);
+      if (cut < 60) cut = remaining.lastIndexOf(', ', maxChars);
+      if (cut < 60) cut = remaining.lastIndexOf(' ', maxChars);
+      if (cut < 40) cut = maxChars;
+      const piece = remaining.slice(0, cut).trim();
+      remaining = remaining.slice(cut).replace(/^[,;\s]+/, '').trim();
+      if (piece) {
+        out.push({
+          ...c,
+          id: out.length,
+          displayText: piece,
+          spokenText: piece,
+        });
+        bodySeen++;
+      }
+    }
+    if (remaining) {
+      out.push({
+        ...c,
+        id: out.length,
+        displayText: remaining,
+        spokenText: remaining,
+      });
+      bodySeen++;
+    }
+  }
+  return out;
+}

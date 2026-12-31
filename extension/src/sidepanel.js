@@ -149,12 +149,9 @@ async function playCurrent() {
   if (!isPlaying) return;
 
   if (!wav) {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(chunk.spokenText);
-      u.onend = () => { if (isPlaying && currentIndex < currentChunks.length - 1) { currentIndex++; void playCurrent(); } else stop(); };
-      window.speechSynthesis.speak(u);
-    } else stop();
+    // Strict Kokoro-only quality policy: never fall back to robotic browser OS voices
+    statusEl.textContent = 'Kokoro unavailable — retry or open the Native App.';
+    stop();
     return;
   }
 
@@ -182,7 +179,6 @@ async function playCurrent() {
 function stop() {
   isPlaying = false;
   currentAudio.pause();
-  window.speechSynthesis?.cancel();
   playBtn.textContent = 'Listen';
   updateReadyPill();
 }

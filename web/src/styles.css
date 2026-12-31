@@ -597,3 +597,46 @@ body > header, .palette-stripe { flex: none; }
 }
 .morph-qa-history { max-height: 120px; margin: 0; }
 .ext-install-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+
+/* v3.4.0 Selective Frosted Glass (Text & PDF Stay Solid), Kokoro Error Banner & Smooth Active Indicator */
+.topbar {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+}
+.player-bar {
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+}
+.rr-dialog {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.morph-panel {
+  background: var(--surface);
+}
+.mode-tab {
+  transition: transform 160ms ease-out, opacity 160ms ease-out, background-color 180ms ease-out, color 180ms ease-out;
+}
+.mode-tab:active { transform: scale(0.96); }
+
+.kokoro-error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(217, 48, 37, 0.1);
+  border: 1px solid rgba(217, 48, 37, 0.45);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.kokoro-error-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

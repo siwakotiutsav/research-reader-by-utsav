@@ -1,5 +1,6 @@
 import {cleanRaisedSpans} from "./paper.js";
 import {
+  applyMicroChunkStart,
   dockProgress,
   durationMs,
   needsMoreBuffer,
@@ -240,14 +241,14 @@ function parsePages(pages,raw=false) {
   if (raw) return ordered;
   bm25Index.indexChunks(ordered.chunks);
   const qaMeta = document.getElementById('qa-meta');
-  if (qaMeta) qaMeta.textContent = `${bm25Index.chunkCount} chunks indexed locally · ${browserAiProvider.label} · temp 0.0`;
+  if (qaMeta) qaMeta.textContent = `${bm25Index.chunkCount} chunks indexed locally · ${browserAiProvider.available ? `AI: ${browserAiProvider.label}` : 'Mode: Extractive'} · temp 0.0`;
   if (activeListeningMode === 'summary') {
     return { ...ordered, chunks: buildSummaryModeChunks(ordered.chunks) };
   }
   if (activeListeningMode === 'podcast') {
     return { ...ordered, chunks: buildPodcastModeChunks(ordered.chunks, activeReadingRules) };
   }
-  return ordered;
+  return { ...ordered, chunks: applyMicroChunkStart(ordered.chunks) };
 }
 for(const el of filters.querySelectorAll('input')){
   const saved=localStorage.getItem('rr-filter-'+el.name);
@@ -436,6 +437,22 @@ function setEnginePill(ready, detailText) {
   }
 }
 
+function showKokoroError(message) {
+  const banner = document.getElementById('kokoro-error-banner');
+  const txt = document.getElementById('kokoro-error-text');
+  if (txt) txt.textContent = message;
+  banner?.classList.remove('hidden');
+}
+function hideKokoroError() {
+  document.getElementById('kokoro-error-banner')?.classList.add('hidden');
+}
+document.getElementById('kokoro-retry-btn')?.addEventListener('click', () => {
+  hideKokoroError();
+  ttsWorker?.terminate();
+  ttsWorker = null;
+  ensureWorker().postMessage({ type: 'init', voice: voiceSelect.value });
+});
+
 function ensureWorker() {
   if (ttsWorker) return ttsWorker;
   ttsWorker = new Worker(new URL('./tts-worker.js', import.meta.url), { type: 'module' });
@@ -445,16 +462,21 @@ function ensureWorker() {
     for (const resolve of pendingWorkerReqs.values()) resolve({ok:false});
     pendingWorkerReqs.clear();
     engineBadge.textContent = 'Kokoro unavailable';
+    showKokoroError('Kokoro-82M voice worker failed to start. Click Retry or install the Native App for offline Sherpa-ONNX Kokoro.');
   };
   ttsWorker.onmessage = (event) => {
     const msg = event.data || {};
-    if (msg.type === 'status') {
+    if (msg.type === 'diagnostic') {
+      console.info('[Research Reader Kokoro]', msg.message);
+    } else if (msg.type === 'status') {
       setEnginePill(false, msg.stage);
     } else if (msg.type === 'ready') {
+      hideKokoroError();
       record('engineReadyFromNavigationMs', performance.now());
       setEnginePill(true, `Engine Ready (Offline) · Kokoro (${voiceSelect.value}) ${msg.backend}`);
     } else if (msg.type === 'error') {
-      setEnginePill(true, `Engine Ready (Fallback): ${msg.error}`);
+      setEnginePill(false, `Kokoro Error: ${msg.error}`);
+      showKokoroError(`Kokoro-82M failed to initialize: ${msg.error}.`);
     } else if (msg.type === 'result') {
       const resolver = pendingWorkerReqs.get(msg.requestId);
       if (resolver) {
@@ -1026,7 +1048,6 @@ async function playCurrentChunk() {
   const ticket = ++playId;
   const requested = performance.now();
   stopAudioElement();
-  window.speechSynthesis?.cancel();
   isPlaying = true;
   playBtn.textContent = 'Pause';
 
@@ -1053,23 +1074,9 @@ async function playCurrentChunk() {
   if (!isPlaying || ticket !== playId) return;
 
   if (!wavBuf) {
-    // Graceful browser SpeechSynthesis fallback if Kokoro WASM fails in restricted env
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(chunk.spokenText);
-      utter.rate = parseFloat(speedSelect.value) || 1.0;
-      utter.onend = () => {
-        if (ticket !== playId) return;
-        if (isPlaying && currentIndex < currentChunks.length - 1) {
-          currentIndex++;
-          playCurrentChunk();
-        } else {
-          stopPlayback();
-        }
-      };
-      utter.onerror = () => { if (ticket === playId) stopPlayback(); };
-      window.speechSynthesis.speak(utter);
-    } else stopPlayback();
+    // Strict Kokoro-only quality policy: never fall back to robotic browser OS voices
+    showKokoroError('Kokoro-82M audio synthesis failed for this chunk. Click Retry Kokoro or download the Native App.');
+    stopPlayback();
     return;
   }
 
@@ -1136,7 +1143,6 @@ function stopPlayback() {
   isPlaying = false;
   lookaheadCancelled = true;
   stopAudioElement();
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   playBtn.textContent = 'Listen';
   updatePrebakeBadge();
 }
@@ -1444,7 +1450,7 @@ qaForm?.addEventListener('submit', async (ev) => {
         ? ({ prompt, temperature }) => runBrowserLocalAiPrompt({ provider: browserAiProvider, prompt, temperature })
         : null,
       onSentence: async (sent) => {
-        // Auto-speak grounded Q&A sentence directly through Kokoro worker first, falling back to speechSynthesis
+        // Strict Kokoro-only policy: auto-speak grounded Q&A sentence through dedicated Kokoro worker
         try {
           const worker = ensureWorker();
           const reqId = nextReqId++;
@@ -1464,13 +1470,11 @@ qaForm?.addEventListener('submit', async (ev) => {
             const qaAudio = new Audio(url);
             qaAudio.onended = () => URL.revokeObjectURL(url);
             await qaAudio.play().catch(() => {});
-            return;
+          } else {
+            showKokoroError('Kokoro-82M could not synthesize the Q&A reply. Click Retry Kokoro to reinitialize.');
           }
-        } catch {}
-        if ('speechSynthesis' in window) {
-          const u = new SpeechSynthesisUtterance(sent);
-          u.rate = parseFloat(speedSelect.value) || 1.0;
-          window.speechSynthesis.speak(u);
+        } catch {
+          showKokoroError('Kokoro-82M voice worker unavailable.');
         }
       },
     });

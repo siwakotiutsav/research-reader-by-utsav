@@ -41,6 +41,24 @@ class LocalGgufDownloadProgress {
   final String stage;
 }
 
+class LocalGgufTestResult {
+  const LocalGgufTestResult({
+    required this.ok,
+    required this.output,
+    required this.tokensPerSecond,
+    required this.elapsedMs,
+    this.modelName = '',
+    this.error,
+  });
+
+  final bool ok;
+  final String output;
+  final double tokensPerSecond;
+  final int elapsedMs;
+  final String modelName;
+  final String? error;
+}
+
 /// Abstract runner so tests can inject a lightweight fake without loading a
 /// 920 MB GGUF model on CI.
 abstract class LocalGgufInferenceRunner {
@@ -165,6 +183,69 @@ class LocalGgufLlmService {
 
   String? _lastError;
   Future<void> _serialQueue = Future<void>.value();
+
+  bool get isLoaded => _runner.isLoaded;
+  String? get activeModelName => _runner.loadedModelPath != null
+      ? p.basename(_runner.loadedModelPath!)
+      : null;
+
+  Future<LocalGgufModelStatus> loadModel(String modelPath) =>
+      initialize(customPath: modelPath);
+
+  /// Runs a quick grounded sanity prompt (`temperature: 0.0`) against the
+  /// installed GGUF model, reporting exact load/inference error and `tok/s`.
+  Future<LocalGgufTestResult> runSanityTest({
+    int minBytes = minValidFileSizeBytes,
+  }) async {
+    final status = await initialize(minBytes: minBytes);
+    if (!status.initialized) {
+      return LocalGgufTestResult(
+        ok: false,
+        output: '',
+        tokensPerSecond: 0,
+        elapsedMs: 0,
+        modelName: status.modelName,
+        error: status.error ?? 'Model not loaded yet.',
+      );
+    }
+    final sw = Stopwatch()..start();
+    try {
+      final reply = await _runner
+          .generate(
+            systemPrompt:
+                'Reply in one short sentence using only facts in <source>.',
+            userPrompt: '<source>Accuracy improved from 80% to 92%.</source>\nQuestion: What was the final accuracy?',
+            maxTokens: 32,
+            temperature: 0.0,
+          )
+          .timeout(const Duration(seconds: 30));
+      sw.stop();
+      final text = (reply ?? '').trim();
+      final approxTokens = text.isEmpty
+          ? 0
+          : (text.split(RegExp(r'\s+')).length * 1.3).ceil();
+      final secs = sw.elapsedMilliseconds / 1000.0;
+      final tps = secs > 0 ? approxTokens / secs : 0.0;
+      return LocalGgufTestResult(
+        ok: text.isNotEmpty,
+        output: text,
+        tokensPerSecond: tps,
+        elapsedMs: sw.elapsedMilliseconds,
+        modelName: status.modelName,
+        error: text.isEmpty ? 'Model returned an empty reply.' : null,
+      );
+    } catch (e) {
+      sw.stop();
+      return LocalGgufTestResult(
+        ok: false,
+        output: '',
+        tokensPerSecond: 0,
+        elapsedMs: sw.elapsedMilliseconds,
+        modelName: status.modelName,
+        error: e.toString(),
+      );
+    }
+  }
 
   Future<Directory> _modelsDir() async {
     final dirPath =

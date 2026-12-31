@@ -830,6 +830,24 @@ class NarrationController extends ChangeNotifier {
   bool get isAiReady => _isAiReady;
   String get activeAiProviderName => _activeAiProviderName;
   AiEngineDiagnostic get aiDiagnostic => _aiDiagnostic;
+
+  String get compactAiChipLabel {
+    if (!_isAiReady) return 'Mode: Extractive';
+    final name = _activeAiProviderName.toLowerCase();
+    if (name.contains('qwen2.5-1.5b') || name.contains('qwen2.5')) {
+      return 'AI: Qwen2.5-1.5B';
+    }
+    if (name.contains('llama-3.2') || name.contains('llama3.2')) {
+      return 'AI: Llama-3.2-1B';
+    }
+    if (name.contains('gemma')) return 'AI: Gemma 3 1B';
+    if (name.contains('gemini nano') || name.contains('aicore')) {
+      return 'AI: Gemini Nano';
+    }
+    if (name.contains('ollama')) return 'AI: Ollama';
+    return 'AI: Ready';
+  }
+
   bool get hasActivePaper => _activePaper != null && _queue.isNotEmpty;
   int get neuralModelLoadCount => _neuralBackend.modelLoadCount;
   String get activeExecutionProvider => _neuralBackend.activeExecutionProvider;
@@ -912,7 +930,9 @@ class NarrationController extends ChangeNotifier {
   SmartNarrationProvider get _activeSmartNarrationProvider =>
       _smartNarrationProvider ??
       CascadingSmartNarrationProvider.forPlatform(
-        settings: _settings,
+        settings: _localGgufService.isLoaded
+            ? _settings.copyWith(enableAiSmartReading: true)
+            : _settings,
         ollamaService: _ollamaService,
         mlKitService: _mlKitGenAiService,
         liteRtService: _liteRtLmService,
@@ -1041,6 +1061,12 @@ class NarrationController extends ChangeNotifier {
   /// - Desktop: Ollama (`qwen3:8b` / `qwen3:4b`) at `localhost:11434`
   Future<AiEngineDiagnostic> warmupPlatformAi() async {
     try {
+      // Auto-load any downloaded offline GGUF model asynchronously at launch
+      // so Summary, Podcast, and Q&A immediately use it without extra toggles.
+      final ggufStatus = await _localGgufService.getStatus();
+      if (ggufStatus.installed && !ggufStatus.initialized) {
+        await _localGgufService.initialize();
+      }
       if (!kIsWeb && Platform.isAndroid) {
         final aiCore = await _mlKitGenAiService.checkStatus();
         if (aiCore.isReady) {
