@@ -580,7 +580,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       leading: const Icon(Icons.tune_rounded),
                       title: const Text('Reading Rules & Vision Layout'),
                       subtitle: const Text(
-                        'Page-by-page DocLayout-YOLO class mapping, formulas, footnotes & front matter',
+                        'Geometry rules for formulas, footnotes and front matter',
                       ),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => Navigator.of(context).push(

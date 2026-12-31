@@ -445,8 +445,9 @@ class NarrationController extends ChangeNotifier {
                         _queue.length,
                         _isChunkReady,
                       ) >=
-                      8))
+                      8)) {
             break;
+          }
           final shouldKeepFilling = _reserve.needsMoreAhead(
             first,
             _queue.length,
@@ -488,8 +489,9 @@ class NarrationController extends ChangeNotifier {
           }
           _inFlight = null;
           _inFlightIndex = null;
-          if (index < _currentIndex || (index == _currentIndex && !opening))
+          if (index < _currentIndex || (index == _currentIndex && !opening)) {
             continue;
+          }
           if (_queue[index].spokenText != segment.spokenText) continue;
           _bakedChunkWavs[index] = file;
           _prefetchRingBuffer[index] = file;
@@ -777,8 +779,9 @@ class NarrationController extends ChangeNotifier {
       final wavFile = File(cached.audioPath);
       if (!wavFile.uri.pathSegments.last.startsWith('chunk_') &&
           wavFile.uri.pathSegments.last !=
-              '${audioCache.computeKey(spokenText: segment.spokenText, voiceId: voice.id, speed: expectedSpeed, pauseAfterMs: segment.pauseAfterMs)}.wav')
+              '${audioCache.computeKey(spokenText: segment.spokenText, voiceId: voice.id, speed: expectedSpeed, pauseAfterMs: segment.pauseAfterMs)}.wav') {
         continue;
+      }
       if (!await wavFile.exists() || await wavFile.length() <= 44) continue;
       if (_isDisposed ||
           _cacheVoiceEpoch != expectedEpoch ||
