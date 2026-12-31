@@ -96,13 +96,14 @@ export function dockProgress(
 }
 
 /**
- * Keeps Chunk 0 strictly `<Title>. By <First Author> et al.` and caps the
- * first 3 body chunks at ~120–160 chars for instant first audio before ramping
- * back up to normal chunk sizes once the lookahead reserve fills.
+ * Keeps Chunk 0 strictly `<Title>. By <First Author> et al.` and splits the
+ * first 3 body sentences at natural clause boundaries (commas, semicolons,
+ * em-dashes, ~60-100 chars / ~10-20 words) for instant first audio before
+ * ramping smoothly to full-sentence chunks once the reserve fills.
  */
 export function applyMicroChunkStart(
   chunks = [],
-  { maxChars = 155, microCount = 3 } = {},
+  { maxChars = 100, minClauseChars = 50, microCount = 3 } = {},
 ) {
   const out = [];
   let bodySeen = 0;
@@ -118,7 +119,7 @@ export function applyMicroChunkStart(
       continue;
     }
     // Only split when both representations agree on a clause boundary.
-    const split = (s) => s.split(/(?<=[;,])\s+(?=[A-Za-z])/);
+    const split = (s) => s.split(/(?<=[;,—])\s+(?=[A-Za-z])/);
     const clauses = split(text),
       spoken = split(c.spokenText || text);
     if (clauses.length !== spoken.length || clauses.length === 1) {
@@ -132,7 +133,7 @@ export function applyMicroChunkStart(
       if (
         i + 1 < clauses.length &&
         (bodySeen >= microCount ||
-          displayText.length < 60 ||
+          displayText.length < minClauseChars ||
           displayText.length + clauses[i + 1].length < maxChars)
       )
         continue;

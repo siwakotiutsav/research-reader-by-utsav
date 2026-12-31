@@ -270,7 +270,7 @@ function parsePages(pages,raw=false) {
   });
   const ordered = raw ? parsed : applyOrder(parsed);
   if (raw) return ordered;
-  return { ...ordered, chunks: applyMicroChunkStart(ordered.chunks, { maxChars: 140, microCount: 3 }) };
+  return { ...ordered, chunks: applyMicroChunkStart(ordered.chunks, { maxChars: 100, microCount: 3 }) };
 }
 for(const el of filters.querySelectorAll('input')){
   const saved=localStorage.getItem('rr-filter-'+el.name);
@@ -295,16 +295,50 @@ const follow = document.querySelector('#follow');
 const position = document.querySelector('#position');
 const expand = document.querySelector('#expand');
 const viewportElement = document.querySelector('.workspace');
+const returnToTextBtn = document.querySelector('#return-to-text-btn');
 let manualUntil = 0;
+function syncReturnToTextPill() {
+  if (!returnToTextBtn) return;
+  const activeEl =
+    pdfPagesEl.querySelector('.highlight-box') ||
+    textReaderEl?.querySelector('.text-chunk.active');
+  if (!activeEl || !currentChunks.length || performance.now() >= manualUntil) {
+    returnToTextBtn.classList.add('hidden');
+    return;
+  }
+  const box = activeEl.getBoundingClientRect();
+  const view = viewportElement.getBoundingClientRect();
+  const outOfView = box.bottom < view.top || box.top > view.bottom;
+  returnToTextBtn.classList.toggle('hidden', !outOfView);
+}
 try { follow.checked = localStorage.getItem('rr-follow') === 'true'; } catch {}
 follow.onchange = () => {
   try { localStorage.setItem('rr-follow', String(follow.checked)); } catch {}
-  if (follow.checked) renderActiveHighlight(true);
+  if (follow.checked) {
+    manualUntil = 0;
+    returnToTextBtn?.classList.add('hidden');
+    renderActiveHighlight(true);
+  }
 };
 for (const type of ['wheel','pointerdown','touchmove','keydown']) {
-  viewportElement.addEventListener(type, () => { manualUntil = performance.now() + 4000; }, { passive: true });
+  viewportElement.addEventListener(type, () => {
+    manualUntil = performance.now() + 8000;
+    requestAnimationFrame(syncReturnToTextPill);
+  }, { passive: true });
 }
-document.querySelector('#locate').onclick = () => renderActiveHighlight(true);
+viewportElement.addEventListener('scroll', () => {
+  if (performance.now() < manualUntil) syncReturnToTextPill();
+}, { passive: true });
+returnToTextBtn?.addEventListener('click', () => {
+  manualUntil = 0;
+  returnToTextBtn.classList.add('hidden');
+  renderActiveHighlight(true);
+});
+document.querySelector('#locate').onclick = () => {
+  manualUntil = 0;
+  returnToTextBtn?.classList.add('hidden');
+  renderActiveHighlight(true);
+};
 position.onchange = () => jumpAndPlay(Number(position.value));
 document.querySelector('#section-nav').onchange=event=>{
   if(event.target.value!=='')jumpAndPlay(Number(event.target.value));
@@ -1011,6 +1045,9 @@ function renderActiveHighlight(force = false) {
     if (box.top < view.top || box.bottom > view.bottom) {
       viewportElement.scrollBy({ top: box.top - view.top - view.height * .3, behavior: 'smooth' });
     }
+    returnToTextBtn?.classList.add('hidden');
+  } else {
+    syncReturnToTextPill();
   }
 }
 
@@ -1064,7 +1101,7 @@ async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown =
   if(id!==documentId)return;
   currentPdfHash=digest;
   const parsed = buildChunksFromPlainText(rawText, { title, isMarkdown });
-  currentChunks = applyMicroChunkStart(parsed.chunks, { maxChars: 140, microCount: 3 });
+  currentChunks = applyMicroChunkStart(parsed.chunks, { maxChars: 100, microCount: 3 });
   currentIndex=cache.ephemeralMode?0:Math.min(Math.max(0,currentChunks.length-1),Number(localStorage.getItem('rr-position-'+digest))||0);
   resumeSource='';manual=false;
   prepareAhead();

@@ -456,14 +456,21 @@ class NarrationPipeline {
       } else {
         final sentences = sentenceSplitter.split(displayClean);
         var cleanCursor = 0;
+        var microBodyEmitted = segments
+            .where(
+              (s) =>
+                  s.blockType == DocumentBlockType.bodyParagraph ||
+                  s.blockType == DocumentBlockType.abstractBody,
+            )
+            .length;
         for (var si = 0; si < sentences.length; si++) {
           final sentence = sentences[si];
-          final spoken = prepareSpokenText(
+          final spokenFull = prepareSpokenText(
             sentence,
             blockType: block.type,
             settings: settings,
           );
-          if (spoken.isEmpty) continue;
+          if (spokenFull.isEmpty) continue;
           final isLastInParagraph = si == sentences.length - 1;
           final sentStart = displayClean.indexOf(sentence, cleanCursor);
           final resolvedStart = sentStart >= 0 ? sentStart : cleanCursor;
@@ -478,30 +485,77 @@ class NarrationPipeline {
             cleanEnd: resolvedEnd,
           );
 
-          segments.add(
-            NarrationSegment(
-              segmentIndex: segments.length,
-              blockId: block.id,
-              blockIndex: block.index,
-              blockType: block.type,
-              pageNumber: mapped.pageNumber,
-              displayText: sentence,
-              spokenText: spoken,
-              pauseAfterMs: isLastInParagraph
-                  ? settings.paragraphPauseMs
-                  : settings.sentencePauseMs,
-              sentenceIndexInBlock: si,
-              sectionId: block.sectionId,
-              sectionTitle: block.sectionTitle,
-              bounds: mapped.bounds,
-              highlightRects: mapped.rects,
-            ),
-          );
+          final clausePairs = microBodyEmitted < 3
+              ? splitOpeningClauses(sentence, spokenFull)
+              : [(display: sentence, spoken: spokenFull)];
+          for (var ci = 0; ci < clausePairs.length; ci++) {
+            final pair = clausePairs[ci];
+            final isLastClause = ci == clausePairs.length - 1;
+            segments.add(
+              NarrationSegment(
+                segmentIndex: segments.length,
+                blockId: block.id,
+                blockIndex: block.index,
+                blockType: block.type,
+                pageNumber: mapped.pageNumber,
+                displayText: pair.display,
+                spokenText: pair.spoken,
+                pauseAfterMs: isLastClause && isLastInParagraph
+                    ? settings.paragraphPauseMs
+                    : (isLastClause ? settings.sentencePauseMs : 120),
+                sentenceIndexInBlock: si,
+                sectionId: block.sectionId,
+                sectionTitle: block.sectionTitle,
+                bounds: mapped.bounds,
+                highlightRects: mapped.rects,
+              ),
+            );
+            microBodyEmitted++;
+          }
         }
       }
     }
 
     return segments;
+  }
+
+  /// Splits long opening sentences (>100 chars) at natural clause boundaries
+  /// (`,`, `;`, `—`) when both display and spoken representations agree on the
+  /// split count, reducing initial Kokoro TTFB without altering prosody later.
+  static List<({String display, String spoken})> splitOpeningClauses(
+    String display,
+    String spoken, {
+    int maxChars = 100,
+    int minClauseChars = 50,
+  }) {
+    final trimmed = display.trim();
+    if (trimmed.length <= maxChars) {
+      return [(display: trimmed, spoken: spoken.trim())];
+    }
+    final boundary = RegExp(r'(?<=[;,—])\s+(?=[A-Za-z])');
+    final dParts = trimmed.split(boundary);
+    final sParts = spoken.trim().split(boundary);
+    if (dParts.length != sParts.length || dParts.length <= 1) {
+      return [(display: trimmed, spoken: spoken.trim())];
+    }
+    final result = <({String display, String spoken})>[];
+    var start = 0;
+    for (var i = 0; i < dParts.length; i++) {
+      final candidate = dParts.sublist(start, i + 1).join(' ');
+      if (i + 1 < dParts.length &&
+          (candidate.length < minClauseChars ||
+              candidate.length + dParts[i + 1].length < maxChars)) {
+        continue;
+      }
+      result.add((
+        display: candidate,
+        spoken: sParts.sublist(start, i + 1).join(' '),
+      ));
+      start = i + 1;
+    }
+    return result.isEmpty
+        ? [(display: trimmed, spoken: spoken.trim())]
+        : result;
   }
 
   // Pure deterministic pipeline: zero LLM/AI bloat in v4.0.0.

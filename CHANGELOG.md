@@ -2,6 +2,14 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.4.0] - 2026-12-31
+
+### Final Production Stability & Performance Pass
+- **Clause-Level Instant First Chunk (`~50–100 chars`):** Tightened opening body sentence splitting across `/web`, `/extension`, and Flutter (`applyMicroChunkStart` default `maxChars: 100`, `minClauseChars: 50`, splitting on commas, semicolons, and em-dashes when display and spoken boundaries agree; added `NarrationPipeline.splitOpeningClauses` on Flutter) so Kokoro starts speaking almost immediately, then ramps smoothly to natural full sentences once past the opening burst.
+- **`crossOriginIsolated` Diagnostic Warning:** Added clear console warnings in `/web` and `/extension` TTS workers when `crossOriginIsolated` is `false` and single-threaded WASM (`q8`) is used instead of multi-threaded WASM (`q8`).
+- **Floating "Return to Text" Pill:** Added a subtle frosted-glass **Return to Text** pill on both `/web` (`#return-to-text-btn`) and Flutter (`ReaderScreen`) whenever the user manually scrolls away from the active reading sentence, smoothly jumping back on click/tap.
+- **Full Release Verification:** Verified all `v4.3.0`/`v4.3.1` safeguards remain intact (`t0 → t4` diagnostics, `AudioContext.resume()`, visible error banner + Retry, `dblclick`/`onDoubleTap`, MV3 `'wasm-unsafe-eval'` CSP + local bundled WASM, 60s concurrent prefetch + SHA-256 cache, multi-page loading, column-first order, `Picture`/`Table`/`Formula` masking, `7–10%` → `"7 to 10 percent"`, and root `manifest.json` in `ResearchReader-4.4.0-Browser-Extension.zip`).
+
 ## [4.3.1] - 2026-12-31
 
 ### Fixed (P0 Audio Playback Audit, Visible Errors & Double-Click Paragraph Jump)

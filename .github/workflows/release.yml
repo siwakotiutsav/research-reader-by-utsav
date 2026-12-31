@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v4.3.1)'
+        description: 'Release tag (e.g. v4.4.0)'
         required: true
-        default: 'v4.3.1'
+        default: 'v4.4.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.3.1' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.4.0' }}
 
 jobs:
   verify:
@@ -288,10 +288,10 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v4.3.1
-          - **End-to-End Kokoro Audio Fix & Visible Error Banner:** Fixed silent `AudioContext`/playback failures across `/web`, `/extension`, and Flutter (`AudioContext.resume()` awaited inside gesture handler, `AudioSession.setActive(true)` on mobile, non-empty model file validation, local bundled WASM paths + MV3 `'wasm-unsafe-eval'` CSP in `/extension`, and inline error banners with **Retry** instead of silent failure or silent OS-voice fallback).
-          - **Double-Click / Double-Tap to Jump to Paragraph:** Single-clicking inside a PDF or Clean reading view no longer interrupts reading; **double-click** (`/web`) or **double-tap** (Flutter) immediately cancels stale lookahead and starts speaking from that paragraph with `t0 → t4` diagnostics.
-          - **Extension Parity & Gapless Playback:** Upgraded `/extension` side panel with gapless `AudioClock`, `worker.onerror`, bundled `ort-wasm-simd-threaded.jsep.{mjs,wasm}`, and `numThreads` configuration via `@huggingface/transformers`.
+          ### What's New in v4.4.0
+          - **Clause-Level Instant First Chunk (`~50–100 chars`):** Opening sentences split cleanly at commas, semicolons, and em-dashes across `/web`, `/extension`, and Flutter for minimal TTFB before ramping smoothly to full sentences for natural prosody.
+          - **Floating "Return to Text" Pill:** Manually scrolling away while reading surfaces a subtle **Return to Text** pill that jumps smoothly back to the active sentence on both `/web` and Flutter.
+          - **`crossOriginIsolated` Diagnostic Warning & Full Release Hardening:** TTS workers clearly warn when running single-threaded WASM (`q8`) without COOP/COEP isolation. Retains all `v4.3.x` fixes (`t0 → t4` diagnostics, awaited `AudioContext.resume()`, visible error banners + **Retry**, double-click/double-tap jump, MV3 `'wasm-unsafe-eval'` CSP + local bundled WASM, 60s concurrent prefetch + SHA-256 cache, multi-page loading, column-first order, `Picture`/`Table`/`Formula` masking, `7–10%` → `"7 to 10 percent"`, and root `manifest.json` in extension zip).
 
           ### Android migration from 2.3.0 and earlier
 

@@ -78,11 +78,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
   String? _lastAutoScrolledSegmentKey;
   int? _seenLocate;
   Offset? _lastDoubleTapLocalPosition;
+  bool _followPausedByUser = false;
   final _interaction = Stopwatch();
   void _holdFollow() {
     _interaction
       ..reset()
       ..start();
+    if (!_followPausedByUser && mounted) {
+      setState(() => _followPausedByUser = true);
+    }
   }
 
   ParsedDocument? _parsedDoc;
@@ -941,15 +945,43 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Listener(
-                          onPointerDown: (_) => _holdFollow(),
-                          onPointerSignal: (_) => _holdFollow(),
-                          onPointerMove: (_) => _holdFollow(),
-                          child: _buildReaderContent(
-                            context,
-                            narration,
-                            activeSeg,
-                          ),
+                        child: Stack(
+                          children: [
+                            Listener(
+                              onPointerDown: (_) => _holdFollow(),
+                              onPointerSignal: (_) => _holdFollow(),
+                              onPointerMove: (_) => _holdFollow(),
+                              child: _buildReaderContent(
+                                context,
+                                narration,
+                                activeSeg,
+                              ),
+                            ),
+                            if (_followPausedByUser &&
+                                activeSeg != null &&
+                                (narration.followReading ||
+                                    narration.isPlaying))
+                              Positioned(
+                                bottom: 16,
+                                left: 0,
+                                right: 0,
+                                child: Center(
+                                  child: FilledButton.tonalIcon(
+                                    onPressed: () {
+                                      setState(
+                                        () => _followPausedByUser = false,
+                                      );
+                                      narration.locateSentence();
+                                    },
+                                    icon: const Icon(
+                                      Icons.my_location_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Return to Text'),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       if (_showSideTools) ...[

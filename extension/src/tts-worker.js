@@ -95,6 +95,10 @@ async function loadKokoro() {
   );
   if (canMultiThread) {
     candidates.push({ device: 'wasm', dtype: 'q8', threads: hwThreads });
+  } else {
+    console.warn(
+      '[RR Audio] crossOriginIsolated is false — using single-threaded WASM (q8) in extension worker.',
+    );
   }
   candidates.push({ device: 'wasm', dtype: 'q8', threads: 1 });
 

@@ -303,7 +303,7 @@ function setLoaded(result) {
   stop();
   cancelWorkerQueue();
   lookahead.clear();
-  currentChunks = applyMicroChunkStart(result.chunks || [], { maxChars: 140, microCount: 3 });
+  currentChunks = applyMicroChunkStart(result.chunks || [], { maxChars: 100, microCount: 3 });
   currentIndex = 0;
   titleEl.textContent = result.title || 'Loaded Source';
   captionEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
@@ -495,7 +495,7 @@ async function loadPdfArrayBuffer(buf, fallbackTitle = 'PDF Document') {
       if (myLoadId !== docLoadId) return doc.destroy();
       pages.push(nextPage);
       const parsed = buildSanitizedChunksFromPages(pages, opts);
-      const nextChunks = applyMicroChunkStart(parsed.chunks, { maxChars: 140, microCount: 3 });
+      const nextChunks = applyMicroChunkStart(parsed.chunks, { maxChars: 100, microCount: 3 });
       const activeAnchor = currentChunks[currentIndex]?.sourceId;
       currentChunks = nextChunks;
       if (activeAnchor) {
