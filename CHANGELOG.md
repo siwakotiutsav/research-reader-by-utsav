@@ -2,6 +2,15 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [3.3.0] - 2026-12-30
+
+### Fixed & Added
+- **Fixed `0s ready` Buffer & Concurrent Producer-Consumer Playback:** Actual PCM/WAV durations (`samples / sampleRate`) populate immediately on synthesis and disk cache hits (never stuck at `0s ready`), include the remaining duration of the active chunk, and drive a concurrent producer loop keeping at least **4 chunks** OR **35 seconds** ready ahead of playback for gapless transitions across Native and `/web`.
+- **Morphing Bottom Reading Panel (`Full | Summary | Podcast | Q&A`):** Smoothly transforms the docked bottom panel into scrollable **Summary Notes** (5-part briefing), **Podcast Script Notes**, or an inline **Ask & Answer** card with clickable page citations and **automatic Kokoro (`af_heart`) spoken replies**.
+- **One-Click Full Audio Export (`.wav`):** Stitches `Full`, `Summary`, or `Podcast` segments with clean silence gaps (`280 ms` sentence, `600 ms` section) into a valid **16-bit mono PCM `.wav`** file right from the player across Native Desktop, Android, and `/web` (client-side Blob download, zero server uploads).
+- **Browser Extension Root Zip, Firefox Manifest & 3-Step Quick Install Modal:** CI verifies `manifest.json` sits directly at the zip root, adds Firefox-compatible `manifest.firefox.json`, and `/web` displays a browser-aware 3-step install modal with `"Copy chrome://extensions"` / `"Copy edge://extensions"` / `"Copy about:debugging"` (and Store URL constants for automatic one-click store redirects once published).
+- **Screen-Off Playback Polish:** Added headphone unplug (`becomingNoisyEventStream`) handling alongside `audio_service` foreground `mediaPlayback` and lock-screen controls.
+
 ## [3.2.0] - 2026-12-30
 
 ### Added & Upgraded

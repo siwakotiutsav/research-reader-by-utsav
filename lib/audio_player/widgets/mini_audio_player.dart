@@ -1,16 +1,79 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/constants/app_constants.dart';
 import '../../core/models/reading_rules.dart';
 import '../../library/library_controller.dart';
-import '../../core/constants/app_constants.dart';
 import '../../speech_engine/voice_catalog.dart';
 import '../narration_controller.dart';
+import '../wav_exporter.dart';
 import 'full_audio_player_sheet.dart';
-import 'qa_panel_sheet.dart';
 
-class MiniAudioPlayer extends StatelessWidget {
+/// Morphing docked bottom reading panel:
+/// - **Full Mode:** Compact NaturalReader-style bar with live active sentence,
+///   `● XXs ready` buffer pill, dual-track progress bar, Play/Pause/Skip, Export WAV.
+/// - **Summary Mode:** Scrollable 5-part **Summary Notes** synced with Kokoro.
+/// - **Podcast Mode:** Scrollable **Podcast Script Notes** synced with Kokoro.
+/// - **Q&A Mode:** Sleek **Ask & Answer** card with BM25 citation chips and
+///   automatic spoken Kokoro (`af_heart`) playback.
+class MiniAudioPlayer extends StatefulWidget {
   const MiniAudioPlayer({super.key});
+
+  @override
+  State<MiniAudioPlayer> createState() => _MiniAudioPlayerState();
+}
+
+class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
+  final _qaCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _qaCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitQa(NarrationController narration) async {
+    final q = _qaCtrl.text.trim();
+    if (q.isEmpty) return;
+    _qaCtrl.clear();
+    await narration.askQuestion(q, speakReply: true);
+  }
+
+  Future<void> _exportWav(
+    BuildContext context,
+    NarrationController narration,
+  ) async {
+    final wavBytes = await narration.exportActiveModeWav();
+    if (wavBytes == null || !context.mounted) return;
+    final fileName = WavExporter.buildFileName(
+      narration.activePaper?.title ?? 'research-paper',
+      narration.listeningMode.label,
+    );
+    final savePath = await FilePicker.platform.saveFile(
+      dialogTitle: 'Save ${narration.listeningMode.label} Audio (.wav)',
+      fileName: fileName,
+      type: FileType.custom,
+      allowedExtensions: const ['wav'],
+      bytes: wavBytes,
+    );
+    if (savePath != null && !Platform.isAndroid && !Platform.isIOS) {
+      await File(savePath).writeAsBytes(wavBytes, flush: true);
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            savePath != null
+                ? 'Saved WAV audio: $fileName'
+                : 'WAV export cancelled.',
+          ),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -26,6 +89,10 @@ class MiniAudioPlayer extends StatelessWidget {
         final seg = narration.currentSegment;
         final library = context.watch<LibraryController?>();
         final dark = theme.brightness == Brightness.dark;
+        final showQa = narration.panelQaMode;
+        final activeTab = showQa
+            ? 'qa'
+            : narration.listeningMode.name; // full | summary | podcast | qa
 
         return Semantics(
           label:
@@ -33,27 +100,128 @@ class MiniAudioPlayer extends StatelessWidget {
           child: Material(
             color: theme.colorScheme.surface,
             elevation: 0,
-            child: InkWell(
-              onTap: () => showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                useSafeArea: true,
-                builder: (_) => const FullAudioPlayerSheet(),
-              ),
-              child: Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: theme.colorScheme.outlineVariant),
-                  ),
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: theme.colorScheme.outlineVariant),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    PaperProgress(
-                      played: narration.playedFraction,
-                      ready: narration.readyFraction,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PaperProgress(
+                    played: narration.playedFraction,
+                    ready: narration.readyFraction,
+                  ),
+                  // Compact mode morph selector bar
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final (id, label, icon) in [
+                            ('full', 'Full', Icons.menu_book_rounded),
+                            ('summary', 'Summary', Icons.summarize_rounded),
+                            ('podcast', 'Podcast', Icons.podcasts_rounded),
+                            ('qa', 'Q&A', Icons.question_answer_outlined),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: Icon(icon, size: 15),
+                                label: Text(label),
+                                selected: activeTab == id,
+                                onSelected: (_) {
+                                  if (id == 'qa') {
+                                    narration.setPanelQaMode(true);
+                                  } else {
+                                    narration.setPanelQaMode(false);
+                                    narration.setListeningMode(
+                                      ListeningMode.values.firstWhere(
+                                        (m) => m.name == id,
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                          const SizedBox(width: 6),
+                          if (narration.isExportingWav)
+                            TextButton.icon(
+                              onPressed: narration.cancelWavExport,
+                              icon: const Icon(Icons.close_rounded, size: 15),
+                              label: Text(
+                                '${(narration.exportProgress * 100).round()}% Cancel',
+                              ),
+                            )
+                          else
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                              ),
+                              onPressed: narration.queue.isEmpty
+                                  ? null
+                                  : () => _exportWav(context, narration),
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                size: 15,
+                              ),
+                              label: const Text('Export WAV'),
+                            ),
+                        ],
+                      ),
                     ),
-                    LayoutBuilder(
+                  ),
+                  if (narration.isExportingWav)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LinearProgressIndicator(
+                            value: narration.exportProgress,
+                          ),
+                          Text(
+                            narration.exportStatus,
+                            style: theme.textTheme.labelSmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  // Morphed body section (Summary Notes / Podcast Script / Q&A)
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    child: switch (activeTab) {
+                      'qa' => _buildQaPanel(theme, narration),
+                      'summary' => _buildNotesPanel(
+                        theme,
+                        narration,
+                        heading: 'Summary Notes (5-Part Briefing)',
+                      ),
+                      'podcast' => _buildNotesPanel(
+                        theme,
+                        narration,
+                        heading: 'Podcast Script Notes',
+                      ),
+                      _ => const SizedBox.shrink(),
+                    },
+                  ),
+                  // Persistent transport & live sentence caption
+                  InkWell(
+                    onTap: () => showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      useSafeArea: true,
+                      builder: (_) => const FullAudioPlayerSheet(),
+                    ),
+                    child: LayoutBuilder(
                       builder: (context, constraints) {
                         final controls = Wrap(
                           alignment: WrapAlignment.center,
@@ -103,44 +271,6 @@ class MiniAudioPlayer extends StatelessWidget {
                             _SpeedChip(
                               speed: narration.settings.playbackSpeed,
                               onSelected: narration.setSpeed,
-                            ),
-                            PopupMenuButton<ListeningMode>(
-                              tooltip:
-                                  'Listening mode (Full, Summary, Podcast)',
-                              onSelected: narration.setListeningMode,
-                              initialValue: narration.listeningMode,
-                              itemBuilder: (_) => ListeningMode.values
-                                  .map(
-                                    (m) => PopupMenuItem(
-                                      value: m,
-                                      child: Text(m.label),
-                                    ),
-                                  )
-                                  .toList(),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 6,
-                                ),
-                                child: Text(
-                                  'Mode · ${narration.listeningMode.label}',
-                                  style: theme.textTheme.labelMedium,
-                                ),
-                              ),
-                            ),
-                            ActionChip(
-                              avatar: const Icon(
-                                Icons.question_answer_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('Q&A'),
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => showModalBottomSheet<void>(
-                                context: context,
-                                isScrollControlled: true,
-                                useSafeArea: true,
-                                builder: (_) => const QaPanelSheet(),
-                              ),
                             ),
                             PopupMenuButton<String>(
                               tooltip: 'Select voice',
@@ -210,7 +340,7 @@ class MiniAudioPlayer extends StatelessWidget {
                         final preview = Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
-                            vertical: 6,
+                            vertical: 4,
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -238,7 +368,7 @@ class MiniAudioPlayer extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            preview,
+                            if (activeTab == 'full') preview,
                             if (constraints.maxWidth >= 640)
                               controls
                             else
@@ -267,13 +397,156 @@ class MiniAudioPlayer extends StatelessWidget {
                         );
                       },
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildNotesPanel(
+    ThemeData theme,
+    NarrationController narration, {
+    required String heading,
+  }) {
+    final queue = narration.queue;
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 190),
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.45,
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$heading · ${queue.length} items',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Expanded(
+            child: ListView.builder(
+              itemCount: queue.length,
+              itemBuilder: (context, i) {
+                final item = queue[i];
+                final active = i == narration.currentIndex;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => narration.playFromSegmentIndex(i),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? theme.colorScheme.primary.withValues(alpha: 0.14)
+                          : null,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      item.displayText,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+                        color: active
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQaPanel(ThemeData theme, NarrationController narration) {
+    final latest = narration.qaHistory.firstOrNull;
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 205),
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.45,
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _qaCtrl,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _submitQa(narration),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText:
+                        'Ask & auto-speak answer (${narration.indexedRagChunkCount} chunks indexed)...',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              FilledButton(
+                onPressed: narration.qaBusy ? null : () => _submitQa(narration),
+                child: const Text('Ask'),
+              ),
+            ],
+          ),
+          if (narration.qaBusy) const LinearProgressIndicator(),
+          if (latest != null) ...[
+            const SizedBox(height: 6),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(latest.answer, style: theme.textTheme.bodySmall),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final cit in latest.citations)
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(cit.chipLabel),
+                            onPressed: () => narration.jumpToCitation(cit),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -341,28 +614,33 @@ class ReadyPill extends StatelessWidget {
 
 class PaperProgress extends StatelessWidget {
   const PaperProgress({required this.played, required this.ready, super.key});
-  final double played;
-  final double ready;
+  final double played, ready;
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Stack(
-      children: [
-        LinearProgressIndicator(
-          key: const ValueKey('ready-track'),
-          value: ready,
-          minHeight: 5,
-          backgroundColor: colors.surfaceContainerHighest,
-          color: colors.primary.withValues(alpha: .3),
+    final primary = Theme.of(context).colorScheme.primary;
+    return SizedBox(
+      height: 4,
+      child: LayoutBuilder(
+        builder: (_, box) => Stack(
+          children: [
+            ColoredBox(
+              color: primary.withValues(alpha: .10),
+              child: const SizedBox.expand(),
+            ),
+            FractionallySizedBox(
+              widthFactor: ready.clamp(0, 1),
+              child: ColoredBox(
+                color: primary.withValues(alpha: .35),
+                child: const SizedBox.expand(),
+              ),
+            ),
+            FractionallySizedBox(
+              widthFactor: played.clamp(0, 1),
+              child: ColoredBox(color: primary, child: const SizedBox.expand()),
+            ),
+          ],
         ),
-        LinearProgressIndicator(
-          key: const ValueKey('play-track'),
-          value: played,
-          minHeight: 5,
-          backgroundColor: Colors.transparent,
-          color: colors.primary,
-        ),
-      ],
+      ),
     );
   }
 }
@@ -371,14 +649,20 @@ class LiveSentence extends StatelessWidget {
   const LiveSentence({required this.text, super.key});
   final String text;
   @override
-  Widget build(BuildContext context) => AnimatedSwitcher(
-    duration: const Duration(milliseconds: 140),
-    child: Text(
-      text,
-      key: ValueKey(text),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.bodyLarge,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context).width < 640 ? 14.0 : 16.0;
+    return SizedBox(
+      height: size * 2.8,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          text,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(fontSize: size, height: 1.35),
+        ),
+      ),
+    );
+  }
 }

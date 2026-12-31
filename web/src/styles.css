@@ -535,3 +535,65 @@ body > header, .palette-stripe { flex: none; }
 }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .ext-steps { line-height: 1.6; font-size: 14px; padding-left: 20px; }
+
+/* v3.3.0 Morphing Bottom Reading Panel, Export WAV & 3-Step Extension Install */
+.morph-bar-head {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.morph-bar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.export-progress {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--primary);
+}
+.export-progress progress { flex: 1; height: 6px; accent-color: var(--primary); }
+.morph-panel {
+  flex-basis: 100%;
+  max-height: 210px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.morph-panel-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+}
+.morph-notes-list { display: grid; gap: 4px; }
+.morph-note-item {
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.morph-note-item:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.morph-note-item.active {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+  font-weight: 700;
+}
+.morph-qa-history { max-height: 120px; margin: 0; }
+.ext-install-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }

@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Research Reader by Utsav",
+  "version": "3.3.0",
+  "description": "Sidebar that reads any webpage, arXiv paper, selection, or PDF with local Kokoro (af_heart) voice, Summary, Podcast, and Grounded Q&A.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "research-reader@siwakotiutsav.com.np",
+      "strict_min_version": "121.0"
+    }
+  },
+  "permissions": [
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://localhost:11434/*",
+    "http://127.0.0.1:11434/*"
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "sidebar_action": {
+    "default_title": "Research Reader",
+    "default_panel": "sidepanel.html",
+    "default_icon": "icon.png"
+  },
+  "action": {
+    "default_title": "Open Research Reader Sidebar"
+  },
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  }
+}

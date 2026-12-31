@@ -9,7 +9,7 @@ export default defineConfig({
       name: 'copy-mv3-assets',
       apply: 'build',
       closeBundle() {
-        for (const f of ['manifest.json', 'background.js']) {
+        for (const f of ['manifest.json', 'manifest.firefox.json', 'background.js']) {
           if (existsSync(f)) copyFileSync(f, resolve('dist', f));
         }
         const pngSrc = resolve('../assets/branding/app_icon.png');

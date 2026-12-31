@@ -68,17 +68,12 @@
               <a href="https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest" target="_blank" rel="noopener noreferrer">All Releases</a>
             </div>
           </details>
-          <a
+          <button
+            type="button"
             id="extension-download-btn"
             class="btn-outline"
-            href="https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest"
-            target="_blank"
-            rel="noopener noreferrer"
           >
             Install Browser Extension
-          </a>
-          <button type="button" id="extension-help-btn" class="btn-ghost" title="How to load the Browser Side Panel Extension">
-            Setup guide
           </button>
         </div>
         <span id="release-status-note" class="release-status-note">Checking latest release...</span>
@@ -139,6 +134,45 @@
     </main>
 
     <footer id="player-bar" class="player-bar hidden">
+      <div class="morph-bar-head">
+        <div class="mode-tabs" role="tablist" aria-label="Listening mode">
+          <button type="button" class="mode-tab active" data-mode="full" role="tab" aria-selected="true">Full</button>
+          <button type="button" class="mode-tab" data-mode="summary" role="tab" aria-selected="false">Summary</button>
+          <button type="button" class="mode-tab" data-mode="podcast" role="tab" aria-selected="false">Podcast</button>
+          <button type="button" class="mode-tab" data-mode="qa" id="open-qa-btn" role="tab" aria-selected="false">Q&amp;A</button>
+        </div>
+        <div class="morph-bar-actions">
+          <button type="button" class="btn-outline" id="export-wav-btn">Export WAV</button>
+          <button type="button" class="btn-ghost hidden" id="export-cancel-btn">Cancel</button>
+          <button type="button" class="btn-outline" id="open-rules-btn">Reading Rules</button>
+        </div>
+      </div>
+
+      <div id="export-progress-wrap" class="export-progress hidden">
+        <progress id="export-progress-bar" max="100" value="0"></progress>
+        <span id="export-progress-label">Preparing WAV...</span>
+      </div>
+
+      <section id="morph-notes-panel" class="morph-panel hidden" aria-live="polite">
+        <div id="morph-notes-title" class="morph-panel-title">Summary Notes</div>
+        <div id="morph-notes-list" class="morph-notes-list"></div>
+      </section>
+
+      <section id="morph-qa-panel" class="morph-panel hidden">
+        <div class="morph-panel-title">
+          Ask &amp; Answer (Auto-Speaks with Kokoro)
+          <span id="qa-meta" class="dialog-sub">BM25 local index · temp 0.0 · strict number check</span>
+        </div>
+        <form id="qa-form" class="qa-form">
+          <input id="qa-input" type="text" placeholder="Ask about methods, results, or exact numbers..." autocomplete="off" />
+          <button type="button" id="qa-mic-btn" class="icon-btn" title="Voice input (if supported by browser)">🎤</button>
+          <button type="submit" id="qa-ask-btn" class="btn-primary">Ask</button>
+        </form>
+        <div id="qa-history" class="qa-history morph-qa-history">
+          <p class="qa-empty">Type a question to retrieve grounded passages, show clickable page citations, and hear the answer spoken automatically.</p>
+        </div>
+      </section>
+
       <div class="player-info">
         <input id="position" type="range" min="0" value="0" aria-label="Sentence">
         <div id="now-reading-title" class="now-title">No paper loaded</div>
@@ -154,13 +188,6 @@
       </div>
 
       <div class="player-options">
-        <div class="mode-tabs" role="tablist" aria-label="Listening mode">
-          <button type="button" class="mode-tab active" data-mode="full" role="tab" aria-selected="true">Full</button>
-          <button type="button" class="mode-tab" data-mode="summary" role="tab" aria-selected="false">Summary</button>
-          <button type="button" class="mode-tab" data-mode="podcast" role="tab" aria-selected="false">Podcast</button>
-          <button type="button" class="mode-tab" id="open-qa-btn" role="tab" aria-selected="false">Q&amp;A</button>
-        </div>
-        <button type="button" class="btn-outline" id="open-rules-btn">Reading Rules</button>
         <label><input type="checkbox" id="follow"> Follow reading</label>
         <button class="btn-outline" id="locate">Locate</button>
         <button class="btn-outline" id="expand" aria-expanded="false">Expand</button>
@@ -202,24 +229,6 @@
       <button class="btn-primary" id="save-order">Apply</button>
     </dialog>
 
-    <dialog id="qa-dialog" class="rr-dialog">
-      <div class="dialog-head">
-        <div>
-          <h2>Ask This Paper (Grounded Q&amp;A)</h2>
-          <p id="qa-meta" class="dialog-sub">BM25 local index · temp 0.0 · strict number check</p>
-        </div>
-        <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
-      </div>
-      <div id="qa-history" class="qa-history">
-        <p class="qa-empty">Ask a question about the open PDF. Replies use only &lt;source&gt; passages and include clickable page chips.</p>
-      </div>
-      <form id="qa-form" class="qa-form">
-        <input id="qa-input" type="text" placeholder="Ask about methods, results, or exact numbers..." autocomplete="off" />
-        <button type="button" id="qa-mic-btn" class="icon-btn" title="Voice input (if supported by browser)">🎤</button>
-        <button type="submit" id="qa-ask-btn" class="btn-primary">Ask</button>
-      </form>
-    </dialog>
-
     <dialog id="rules-dialog" class="rr-dialog">
       <div class="dialog-head">
         <h2>Reading Rules</h2>
@@ -238,17 +247,23 @@
 
     <dialog id="extension-dialog" class="rr-dialog">
       <div class="dialog-head">
-        <h2>Browser Side Panel Extension (Chrome / Edge / Brave)</h2>
+        <h2 id="ext-modal-title">3-Step Quick Install — Browser Extension</h2>
         <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
       </div>
+      <div class="ext-install-actions">
+        <a id="ext-zip-download-link" class="btn-primary" href="https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest" target="_blank" rel="noopener noreferrer">
+          1. Download Extension (.zip)
+        </a>
+        <button type="button" id="copy-ext-url-btn" class="btn-outline">
+          Copy chrome://extensions
+        </button>
+      </div>
       <ol class="ext-steps">
-        <li>Click <strong>Install Browser Extension</strong> to download the latest <code>ResearchReader-*-Extension.zip</code> package.</li>
-        <li>Unzip it into a permanent folder on your computer.</li>
-        <li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code> / <code>brave://extensions</code>) and enable <strong>Developer mode</strong>.</li>
-        <li>Click <strong>Load unpacked</strong> and select the unzipped folder.</li>
-        <li>Pin <strong>Research Reader</strong> and click its icon to open the persistent right-hand side panel on any webpage or PDF.</li>
+        <li><strong>Unzip once</strong> to a folder you keep (<code>manifest.json</code> sits directly at the zip root).</li>
+        <li>Open <code id="ext-browser-url">chrome://extensions</code> and toggle <strong>Developer mode</strong> ON.</li>
+        <li><strong>Drag the unzipped folder</strong> onto that page (or click <em>Load unpacked</em>).</li>
       </ol>
-      <p class="dialog-sub">Tip: While Chrome Web Store review is pending, this gives you the full Gemini-style Side Panel with Readability, PDF.js 2-Pass XY-Cut, Kokoro voice, and Grounded Q&amp;A.</p>
+      <p class="dialog-sub">Why 3 steps? Modern browsers block websites from silently installing unpacked extensions for security. Once published to the Chrome Web Store / Edge Add-ons / Firefox AMO, this button opens the one-click store prompt automatically.</p>
     </dialog>
 
     <script type="module" src="./src/main.js"></script>

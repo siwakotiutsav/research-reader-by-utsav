@@ -4,9 +4,16 @@
 
 **Research Reader by Utsav** is an offline-first, cross-platform academic paper reader and research library featuring native Desktop & Android apps (Flutter + PDFium + SQLite FTS5 + Sherpa-ONNX **Kokoro v1.0 `af_heart`** + **LiteRT-LM** & **`llama.cpp`** on-device AI) AND a **100% client-side PWA Web Companion** (`/web`, deployed via GitHub Pages).
 
-> **Current Version:** `3.2.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Current Version:** `3.3.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
 ---
+
+## New in 3.3.0
+
+- **Fixed `0s ready` Buffer & Concurrent Producer-Consumer Playback:** Actual PCM/WAV durations (`samples / sampleRate`) populate on cache hits and synthesis, include remaining active playback time, and maintain **≥ 4 chunks / 35s** ahead for gapless transitions across Native and `/web`.
+- **Morphing Bottom Reading Panel (`Full | Summary | Podcast | Q&A`):** Transforms the docked bottom panel inline into **Summary Notes**, **Podcast Script Notes**, or **Ask & Answer** with clickable citations and auto-spoken Kokoro replies.
+- **One-Click Full Audio Export (`.wav`):** Exports a single valid **16-bit mono PCM `.wav`** file for `Full`, `Summary`, or `Podcast` mode across Native Desktop, Android, and `/web` (100% client-side).
+- **Extension Install UX & Root-Verified Zip:** CI confirms `manifest.json` sits directly at the `.zip` root, includes `manifest.firefox.json`, and `/web` shows a 3-step quick install modal with browser-aware URL copy.
 
 ## New in 3.2.0
 
@@ -86,22 +93,22 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 For a single installer, use GitHub Releases. To download all nine 3.2.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
 
 ```sh
-oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:3.2.0
+oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:3.3.0
 sha256sum -c SHA256SUMS.txt
 ```
 
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-3.2.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-3.3.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-3.2.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-3.3.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-3.2.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-3.3.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-3.2.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-3.2.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
-- **Browser Extension (Chrome / Edge / Brave):** Unzip `ResearchReader-3.2.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-3.3.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-3.3.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-3.3.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
 
 ### 3. Voice & On-Device AI Setup
 - **Kokoro (`af_heart`) Voice (All Native Platforms):** Click **Install Kokoro (`af_heart`)** in the Setup Wizard (~114 MB, Apache 2.0). Android uses INT8 + **XNNPACK CPU** tuned to performance cores by default (opt-in experimental NNAPI toggle in Settings, default OFF).

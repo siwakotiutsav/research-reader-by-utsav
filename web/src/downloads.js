@@ -8,6 +8,45 @@ export const RELEASES_API_URL =
 export const RELEASES_PAGE_URL =
   'https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest';
 
+// Set these once published to open the native browser "Add to Chrome/Edge/Firefox" store page directly.
+export const CHROME_WEB_STORE_URL = '';
+export const EDGE_ADDONS_URL = '';
+export const FIREFOX_AMO_URL = '';
+
+export function detectBrowserExtensionInfo(nav = typeof navigator !== 'undefined' ? navigator : null) {
+  const ua = String(nav?.userAgent || '').toLowerCase();
+  if (/firefox/.test(ua)) {
+    return {
+      browser: 'firefox',
+      label: 'Firefox',
+      extensionsUrl: 'about:debugging#/runtime/this-firefox',
+      storeUrl: FIREFOX_AMO_URL || '',
+    };
+  }
+  if (/edg\//.test(ua)) {
+    return {
+      browser: 'edge',
+      label: 'Edge',
+      extensionsUrl: 'edge://extensions',
+      storeUrl: EDGE_ADDONS_URL || '',
+    };
+  }
+  if (/brave/.test(ua)) {
+    return {
+      browser: 'brave',
+      label: 'Brave',
+      extensionsUrl: 'brave://extensions',
+      storeUrl: CHROME_WEB_STORE_URL || '',
+    };
+  }
+  return {
+    browser: 'chrome',
+    label: 'Chrome',
+    extensionsUrl: 'chrome://extensions',
+    storeUrl: CHROME_WEB_STORE_URL || '',
+  };
+}
+
 export const PLATFORM_SPECS = {
   windows: {
     id: 'windows',

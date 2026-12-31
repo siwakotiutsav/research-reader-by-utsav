@@ -1,5 +1,11 @@
 import {cleanRaisedSpans} from "./paper.js";
-import {dockProgress,durationMs, readyMs, targetMs} from './reserve.js';
+import {
+  dockProgress,
+  durationMs,
+  needsMoreBuffer,
+  readyMs,
+  targetMs,
+} from './reserve.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
@@ -13,11 +19,17 @@ import {
 } from './palettes.js';
 import { buildSanitizedChunksFromPages } from './sanitizer.js';
 import {
+  detectBrowserExtensionInfo,
   detectVisitorPlatform,
   fetchLatestReleaseAssets,
   PLATFORM_SPECS,
   RELEASES_PAGE_URL,
 } from './downloads.js';
+import {
+  buildExportFileName,
+  stitchWavBuffers,
+  triggerWavDownload,
+} from './wav-export.js';
 import {
   createReadingRulesPreset,
   DEFAULT_READING_RULES,
@@ -300,17 +312,26 @@ for(const box of inversion)box.onchange=()=>{
   localStorage.setItem('rr-invert-'+activeThemeMode,String(box.checked));
   applyInversion();
 };
+function getActiveRemainingMs() {
+  if (!currentAudio || !Number.isFinite(currentAudio.duration)) return 0;
+  return Math.max(0, Math.round((currentAudio.duration - currentAudio.currentTime) * 1000));
+}
+
 function updateDock(){
   const total=currentChunks.length;
   const fraction=currentAudio?.duration?currentAudio.currentTime/currentAudio.duration:0;
   const offline=total>0&&prebakedIndices.size===total&&!cache.ephemeralMode;
-  const stats=dockProgress(currentIndex,total,fraction,!!currentAudio,lookaheadBuffer,offline);
+  const stats=dockProgress(currentIndex,total,fraction,!!currentAudio,lookaheadBuffer,offline,getActiveRemainingMs());
   const pill=document.querySelector('#ready-pill');
-  pill.textContent='● '+stats.label;
-  pill.classList.toggle('low',stats.low);
+  if (pill) {
+    pill.textContent='● '+stats.label;
+    pill.classList.toggle('low',stats.low);
+  }
   const track=document.querySelector('#position');
-  track.style.setProperty('--played',stats.played*100+'%');
-  track.style.setProperty('--ready',stats.ready*100+'%');
+  if (track) {
+    track.style.setProperty('--played',stats.played*100+'%');
+    track.style.setProperty('--ready',stats.ready*100+'%');
+  }
 }
 
 function renderPaletteChrome() {
@@ -667,7 +688,7 @@ async function fillLookaheadBuffer(fromIndex) {
 
   for (let i = minKeep; i <= maxKeep; i++) {
     if (lookaheadCancelled || myRunId !== lookaheadRunId || !isPlaying) break;
-    if (smartEnabled() && readyMs(lookaheadBuffer,minKeep) >= targetMs(ratio ?? .5, missed)) break;
+    if (!needsMoreBuffer(lookaheadBuffer, minKeep, currentChunks.length, ratio ?? 0.5, missed, getActiveRemainingMs())) break;
     if (lookaheadBuffer.has(i)) continue;
     const wav = await synthesizeChunkCached(i);
     if (wav && !lookaheadCancelled && myRunId === lookaheadRunId) {
@@ -803,6 +824,9 @@ async function renderVisualPdfPage(pdfPage, pageNumber) {
 const observers = [];
 function renderActiveHighlight(force = false) {
   updateDock();
+  if (typeof renderMorphPanel === 'function' && (activeListeningMode === 'summary' || activeListeningMode === 'podcast')) {
+    renderMorphPanel();
+  }
   position.max = Math.max(0, currentChunks.length - 1);
   position.value = currentIndex;
   pdfPagesEl.querySelectorAll('.highlight-box').forEach((box) => {
@@ -1010,6 +1034,13 @@ async function playCurrentChunk() {
   nowSubEl.textContent = chunk.displayText;
   renderActiveHighlight();
 
+  // Start concurrent producer lookahead right away so N+1..N+4 never wait behind N
+  if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
+    startOptInOfflineDownload(currentIndex + 1);
+  } else {
+    void fillLookaheadBuffer(currentIndex);
+  }
+
   // Check the in-memory reserve first, then lazy IndexedDB cache,
   // then JIT-synthesize ONLY this single chunk on Priority 0!
   let wavBuf = lookaheadBuffer.get(currentIndex) || null;
@@ -1206,12 +1237,35 @@ dropZone.addEventListener('drop', (e) => {
   const primaryBtn = document.getElementById('primary-download-btn');
   const listEl = document.getElementById('other-platforms-list');
   const extBtn = document.getElementById('extension-download-btn');
-  const extHelpBtn = document.getElementById('extension-help-btn');
   const extDialog = document.getElementById('extension-dialog');
+  const extZipLink = document.getElementById('ext-zip-download-link');
+  const extBrowserUrlEl = document.getElementById('ext-browser-url');
+  const copyExtUrlBtn = document.getElementById('copy-ext-url-btn');
   const noteEl = document.getElementById('release-status-note');
   if (!primaryBtn || !listEl) return;
 
-  extHelpBtn?.addEventListener('click', () => extDialog?.showModal());
+  const browserInfo = detectBrowserExtensionInfo();
+  if (extBrowserUrlEl) extBrowserUrlEl.textContent = browserInfo.extensionsUrl;
+  if (copyExtUrlBtn) {
+    copyExtUrlBtn.textContent = `Copy ${browserInfo.extensionsUrl}`;
+    copyExtUrlBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(browserInfo.extensionsUrl);
+        copyExtUrlBtn.textContent = 'Copied!';
+      } catch {
+        copyExtUrlBtn.textContent = browserInfo.extensionsUrl;
+      }
+      setTimeout(() => { copyExtUrlBtn.textContent = `Copy ${browserInfo.extensionsUrl}`; }, 1800);
+    };
+  }
+
+  extBtn?.addEventListener('click', () => {
+    if (browserInfo.storeUrl) {
+      window.open(browserInfo.storeUrl, '_blank', 'noopener,noreferrer');
+    } else {
+      extDialog?.showModal();
+    }
+  });
 
   const platform = detectVisitorPlatform();
   primaryBtn.textContent = PLATFORM_SPECS[platform]?.label || 'Download App';
@@ -1219,8 +1273,8 @@ dropZone.addEventListener('drop', (e) => {
   const result = await fetchLatestReleaseAssets({ platform });
   const { matched, fallbackUrl, tagName, ok } = result;
   primaryBtn.href = matched.primaryAsset?.browser_download_url || fallbackUrl || RELEASES_PAGE_URL;
-  if (extBtn) {
-    extBtn.href = matched.extensionAsset?.browser_download_url || fallbackUrl || RELEASES_PAGE_URL;
+  if (extZipLink) {
+    extZipLink.href = matched.extensionAsset?.browser_download_url || fallbackUrl || RELEASES_PAGE_URL;
   }
 
   listEl.replaceChildren();
@@ -1248,19 +1302,52 @@ dropZone.addEventListener('drop', (e) => {
 })();
 
 // ---------------------------------------------------------------------------
-// 7. Listening Mode Tabs (Full | Summary | Podcast), Grounded Q&A & Rules
+// 7. Morphing Bottom Panel (Full | Summary | Podcast | Q&A) & WAV Export
 // ---------------------------------------------------------------------------
+const morphNotesPanel = document.getElementById('morph-notes-panel');
+const morphNotesTitle = document.getElementById('morph-notes-title');
+const morphNotesList = document.getElementById('morph-notes-list');
+const morphQaPanel = document.getElementById('morph-qa-panel');
+
+function renderMorphPanel() {
+  if (!morphNotesPanel || !morphQaPanel) return;
+  if (activeListeningMode === 'qa') {
+    morphNotesPanel.classList.add('hidden');
+    morphQaPanel.classList.remove('hidden');
+    return;
+  }
+  morphQaPanel.classList.add('hidden');
+  if (activeListeningMode === 'summary' || activeListeningMode === 'podcast') {
+    morphNotesPanel.classList.remove('hidden');
+    morphNotesTitle.textContent =
+      activeListeningMode === 'summary'
+        ? `Summary Notes (5-Part Briefing) · ${currentChunks.length} items`
+        : `Podcast Script Notes · ${currentChunks.length} items`;
+    morphNotesList.replaceChildren();
+    currentChunks.forEach((c, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `morph-note-item${idx === currentIndex ? ' active' : ''}`;
+      btn.textContent = c.displayText;
+      btn.onclick = () => jumpAndPlay(idx);
+      morphNotesList.appendChild(btn);
+    });
+  } else {
+    morphNotesPanel.classList.add('hidden');
+  }
+}
+
 document.querySelectorAll('.mode-tab[data-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const mode = btn.dataset.mode;
-    if (!mode || mode === activeListeningMode) return;
+    if (!mode) return;
     activeListeningMode = mode;
     document.querySelectorAll('.mode-tab[data-mode]').forEach((b) => {
       const active = b.dataset.mode === mode;
       b.classList.toggle('active', active);
       b.setAttribute('aria-selected', String(active));
     });
-    if (extracted.length) {
+    if (mode !== 'qa' && extracted.length) {
       stopPlayback();
       cancelWorkerQueue();
       lookaheadBuffer.clear();
@@ -1270,18 +1357,60 @@ document.querySelectorAll('.mode-tab[data-mode]').forEach((btn) => {
       nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
       renderActiveHighlight(true);
     }
+    renderMorphPanel();
+    if (mode === 'qa') qaInput?.focus();
   });
 });
 
-const qaDialog = document.getElementById('qa-dialog');
+// One-click full mode WAV export (16-bit mono PCM, client-side Blob download)
+const exportWavBtn = document.getElementById('export-wav-btn');
+const exportCancelBtn = document.getElementById('export-cancel-btn');
+const exportProgressWrap = document.getElementById('export-progress-wrap');
+const exportProgressBar = document.getElementById('export-progress-bar');
+const exportProgressLabel = document.getElementById('export-progress-label');
+let exportCancelled = false;
+
+exportCancelBtn?.addEventListener('click', () => { exportCancelled = true; });
+exportWavBtn?.addEventListener('click', async () => {
+  if (!currentChunks.length) return;
+  exportCancelled = false;
+  exportWavBtn.disabled = true;
+  exportCancelBtn?.classList.remove('hidden');
+  exportProgressWrap?.classList.remove('hidden');
+  try {
+    const modeName = activeListeningMode === 'qa' ? 'full' : activeListeningMode;
+    const total = currentChunks.length;
+    const items = [];
+    for (let i = 0; i < total; i++) {
+      if (exportCancelled) break;
+      const wav = lookaheadBuffer.get(i) || (await synthesizeChunkCached(i));
+      if (wav) {
+        items.push({
+          wavBuffer: wav,
+          isSectionBoundary: currentChunks[i].kind === 'heading',
+        });
+      }
+      const pct = Math.round(((i + 1) / total) * 100);
+      if (exportProgressBar) exportProgressBar.value = pct;
+      if (exportProgressLabel) exportProgressLabel.textContent = `Generating ${modeName} WAV: ${i + 1}/${total} (${pct}%)`;
+    }
+    if (!exportCancelled && items.length > 0) {
+      const merged = stitchWavBuffers(items);
+      const fileName = buildExportFileName(nowTitleEl.textContent, modeName);
+      triggerWavDownload(merged, fileName);
+      if (exportProgressLabel) exportProgressLabel.textContent = `Saved ${fileName}`;
+    }
+  } finally {
+    exportWavBtn.disabled = false;
+    exportCancelBtn?.classList.add('hidden');
+    setTimeout(() => exportProgressWrap?.classList.add('hidden'), 1800);
+  }
+});
+
 const qaHistoryEl = document.getElementById('qa-history');
 const qaForm = document.getElementById('qa-form');
 const qaInput = document.getElementById('qa-input');
 const qaMicBtn = document.getElementById('qa-mic-btn');
-document.getElementById('open-qa-btn')?.addEventListener('click', () => {
-  qaDialog?.showModal();
-  qaInput?.focus();
-});
 
 qaMicBtn?.addEventListener('click', () => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1314,7 +1443,30 @@ qaForm?.addEventListener('submit', async (ev) => {
       generate: browserAiProvider.available
         ? ({ prompt, temperature }) => runBrowserLocalAiPrompt({ provider: browserAiProvider, prompt, temperature })
         : null,
-      onSentence: (sent) => {
+      onSentence: async (sent) => {
+        // Auto-speak grounded Q&A sentence directly through Kokoro worker first, falling back to speechSynthesis
+        try {
+          const worker = ensureWorker();
+          const reqId = nextReqId++;
+          const res = await new Promise((resolve) => {
+            pendingWorkerReqs.set(reqId, resolve);
+            worker.postMessage({
+              type: 'synthesize',
+              requestId: reqId,
+              epoch: workerEpoch,
+              text: sent,
+              voice: 'af_heart',
+              speed: parseFloat(speedSelect.value) || 1.0,
+            });
+          });
+          if (res?.ok && res.wavBuffer) {
+            const url = URL.createObjectURL(new Blob([res.wavBuffer], { type: 'audio/wav' }));
+            const qaAudio = new Audio(url);
+            qaAudio.onended = () => URL.revokeObjectURL(url);
+            await qaAudio.play().catch(() => {});
+            return;
+          }
+        } catch {}
         if ('speechSynthesis' in window) {
           const u = new SpeechSynthesisUtterance(sent);
           u.rate = parseFloat(speedSelect.value) || 1.0;
@@ -1346,7 +1498,6 @@ qaForm?.addEventListener('submit', async (ev) => {
           currentIndex = hitIdx;
           renderActiveHighlight(true);
         }
-        qaDialog.close();
       };
       chips.appendChild(chip);
     }

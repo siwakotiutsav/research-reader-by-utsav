@@ -31,6 +31,7 @@ import '../speech_engine/voice_catalog.dart';
 import '../storage/repositories/research_repository.dart';
 import 'audio_cache_manager.dart';
 import 'speech_buffer.dart';
+import 'wav_exporter.dart';
 
 enum EngineWarmupState { idle, warming, ready }
 
@@ -246,6 +247,99 @@ class NarrationController extends ChangeNotifier {
   int get indexedRagChunkCount => _bm25Index.chunkCount;
   ListeningMode get listeningMode => _settings.listeningMode;
 
+  bool _panelQaMode = false;
+  bool get panelQaMode => _panelQaMode;
+  void setPanelQaMode(bool enabled) {
+    if (_panelQaMode == enabled) return;
+    _panelQaMode = enabled;
+    notifyListeners();
+  }
+
+  // Full WAV Export state
+  bool _isExportingWav = false;
+  double _exportProgress = 0.0;
+  String _exportStatus = '';
+  CancellationToken? _exportCancelToken;
+  bool get isExportingWav => _isExportingWav;
+  double get exportProgress => _exportProgress;
+  String get exportStatus => _exportStatus;
+  void cancelWavExport() => _exportCancelToken?.cancel();
+
+  /// Synthesizes (or reuses cached) PCM WAV segments for the active mode
+  /// (`Full`, `Summary`, or `Podcast`) and stitches them into a single valid
+  /// 16-bit mono PCM `.wav` file with progress reporting & cancellation.
+  Future<Uint8List?> exportActiveModeWav({
+    void Function(int done, int total, String status)? onProgress,
+  }) async {
+    if (_queue.isEmpty || _isExportingWav) return null;
+    final token = CancellationToken();
+    _exportCancelToken = token;
+    _isExportingWav = true;
+    _exportProgress = 0.0;
+    final modeLabel = _settings.listeningMode.label;
+    _exportStatus = 'Preparing $modeLabel WAV (0/${_queue.length})...';
+    notifyListeners();
+
+    try {
+      final items = <WavExportItem>[];
+      final total = _queue.length;
+      for (var i = 0; i < total; i++) {
+        if (token.isCancelled || _isDisposed) return null;
+        final seg = _queue[i];
+        final voice = VoiceCatalog.findById(
+          seg.voiceIdOverride ?? _settings.selectedVoiceId,
+        );
+        final modelDir = await voiceModelManager.getInstalledModelDirectory(
+          voice,
+        );
+        if (modelDir == null || !_neuralBackend.isNativeSupported) {
+          _exportStatus = 'Install Kokoro voice first to export WAV.';
+          return null;
+        }
+        final cachedFile = _bakedChunkWavs[i];
+        Uint8List? bytes;
+        if (cachedFile != null && await cachedFile.exists()) {
+          bytes = await cachedFile.readAsBytes();
+        } else {
+          final file = await _synthesizeOrGetCached(
+            chunkIndex: i,
+            segment: seg,
+            voice: voice,
+            modelDir: modelDir,
+            priority: TtsJobPriority.backgroundBake,
+            cancelToken: token,
+          );
+          if (file != null && await file.exists()) {
+            bytes = await file.readAsBytes();
+          }
+        }
+        if (bytes != null && bytes.isNotEmpty) {
+          items.add(
+            WavExportItem(
+              wavBytes: bytes,
+              isSectionBoundary:
+                  seg.blockType == DocumentBlockType.sectionHeading ||
+                  seg.blockType == DocumentBlockType.abstractHeading ||
+                  seg.modeRole == 'summary_heading' ||
+                  seg.modeRole == 'podcast_heading',
+            ),
+          );
+        }
+        _exportProgress = (i + 1) / total;
+        final pct = (_exportProgress * 100).round();
+        _exportStatus = 'Generating $modeLabel WAV: ${i + 1}/$total ($pct%)';
+        onProgress?.call(i + 1, total, _exportStatus);
+        _notifySafe();
+      }
+      if (items.isEmpty || token.isCancelled) return null;
+      return WavExporter.stitchToMono16BitWav(items);
+    } finally {
+      _isExportingWav = false;
+      _exportCancelToken = null;
+      _notifySafe();
+    }
+  }
+
   List<NarrationSegment> _buildQueueForActiveMode({
     required ParsedDocument document,
     required NarrationSettings settings,
@@ -458,10 +552,20 @@ class NarrationController extends ChangeNotifier {
       _settings.smartPreparation && !_settings.downloadFullAudioForOffline;
   bool get waitingForReserve => _waiting;
   bool get preparingOpening => _opening != null;
+  int get _activeRemainingMs {
+    if (!isPlaying && !isPaused) return 0;
+    final rem = (_segmentDuration - _segmentPosition).inMilliseconds;
+    return rem > 0 ? rem : 0;
+  }
+
+  bool _isChunkReady(int i) =>
+      _bakedChunkWavs.containsKey(i) || _prefetchRingBuffer.containsKey(i);
+
   int get bufferedMs => _reserve.contiguousMs(
     _currentIndex + (isPlaying ? 1 : 0),
     _queue.length,
-    _bakedChunkWavs.containsKey,
+    _isChunkReady,
+    activeRemainingMs: _activeRemainingMs,
   );
   // Chunk coordinates keep the playhead stable while future durations are unknown.
   double get playedFraction {
@@ -479,8 +583,12 @@ class NarrationController extends ChangeNotifier {
   int get readyAheadMs => _reserve.contiguousMs(
     firstAhead,
     _queue.length,
-    _bakedChunkWavs.containsKey,
+    _isChunkReady,
+    activeRemainingMs: _activeRemainingMs,
   );
+  double get bufferSecondsAhead => readyAheadMs / 1000.0;
+  int get readyChunksAhead =>
+      _reserve.contiguousChunkCount(firstAhead, _queue.length, _isChunkReady);
   double get readyFraction {
     if (_queue.isEmpty) return 0;
     if (isFullPaperCached) return 1;
@@ -618,18 +726,29 @@ class NarrationController extends ChangeNotifier {
           final opening = _opening != null;
           if (!opening && !isPlaying) break;
           final first = _currentIndex + (opening ? 0 : 1);
+          final shouldKeepFilling = opening
+              ? _reserve.contiguousMs(first, _queue.length, _isChunkReady) <
+                        SpeechBuffer.openingMs ||
+                    _reserve.contiguousChunkCount(
+                          first,
+                          _queue.length,
+                          _isChunkReady,
+                        ) <
+                        2
+              : _reserve.needsMoreAhead(
+                  first,
+                  _queue.length,
+                  _isChunkReady,
+                  activeRemainingMs: _activeRemainingMs,
+                );
+          if (!shouldKeepFilling) break;
           var index = first;
-          var amount = 0;
-          final limit = opening ? SpeechBuffer.openingMs : _reserve.targetMs;
           while (index < _queue.length &&
               index - first < SpeechBuffer.maxSegments &&
-              amount < limit &&
-              _bakedChunkWavs.containsKey(index)) {
-            amount += _reserve.durations[index] ?? 0;
+              _isChunkReady(index)) {
             index++;
           }
-          if (amount >= limit ||
-              index == _queue.length ||
+          if (index == _queue.length ||
               index - first >= SpeechBuffer.maxSegments) {
             break;
           }
@@ -640,10 +759,13 @@ class NarrationController extends ChangeNotifier {
           if (token.isCancelled || index >= _queue.length) break;
           if (!opening && index <= _currentIndex) continue;
           if (_queue[index].spokenText != original.spokenText) continue;
+          final segVoice = VoiceCatalog.findById(
+            segment.voiceIdOverride ?? _settings.selectedVoiceId,
+          );
           final pending = _synthesizeOrGetCached(
             chunkIndex: index,
             segment: segment,
-            voice: voice,
+            voice: segVoice,
             modelDir: dir,
             priority: index == _currentIndex
                 ? TtsJobPriority.instant
@@ -662,6 +784,10 @@ class NarrationController extends ChangeNotifier {
           if (segment != original) _queue[index] = segment;
           _bakedChunkWavs[index] = file;
           _prebakedIndices.add(index);
+          if ((_reserve.durations[index] ?? 0) <= 0) {
+            final bytes = await file.readAsBytes();
+            _reserve.recordDuration(index, SpeechBuffer.wavDurationMs(bytes));
+          }
           _notifySafe();
         }
       } catch (_) {
@@ -1055,7 +1181,13 @@ class NarrationController extends ChangeNotifier {
       }
       _prebakedIndices.add(idx);
       _bakedChunkWavs[idx] = wavFile;
-      _reserve.durations[idx] = cached.durationMs;
+      var durMs = cached.durationMs;
+      if (durMs <= 0) {
+        try {
+          durMs = SpeechBuffer.wavDurationMs(await wavFile.readAsBytes());
+        } catch (_) {}
+      }
+      if (durMs > 0) _reserve.recordDuration(idx, durMs);
       if (cached.isAiSummarized &&
           cached.phrasedText.trim().isNotEmpty &&
           updatedQueue[idx].spokenText != cached.phrasedText) {
@@ -1469,6 +1601,9 @@ class NarrationController extends ChangeNotifier {
           if (event.begin && isPlaying) {
             pause();
           }
+        });
+        session.becomingNoisyEventStream.listen((_) {
+          if (isPlaying) pause();
         });
       }
 
@@ -2056,7 +2191,17 @@ class NarrationController extends ChangeNotifier {
         expectedText: segment.spokenText,
         expectedSpeed: _settings.playbackSpeed,
       );
-      if (existingPaperWav != null) return existingPaperWav;
+      if (existingPaperWav != null) {
+        if ((_reserve.durations[chunkIndex] ?? 0) <= 0) {
+          try {
+            final ms = SpeechBuffer.wavDurationMs(
+              await existingPaperWav.readAsBytes(),
+            );
+            _reserve.recordDuration(chunkIndex, ms);
+          } catch (_) {}
+        }
+        return existingPaperWav;
+      }
     }
 
     final key = audioCache.computeKey(

@@ -228,7 +228,7 @@ test('Smart reserve uses measured WAV seconds and stops at a hole',()=>{
   assert.equal(durationMs(wav),2000);
   assert.equal(durationMs(wav.slice(0,200)),0);
   assert.equal(readyMs(new Map([[0,wav],[2,wav]]),0),2000);
-  assert.deepEqual([targetMs(.2,false),targetMs(.6,false),targetMs(1,false),targetMs(.2,true)],[25000,40000,60000,60000]);
+  assert.deepEqual([targetMs(.2,false),targetMs(.6,false),targetMs(1,false),targetMs(.2,true)],[35000,45000,60000,60000]);
 });
 
 import {regions,gridRows,explainEquation,tableRange} from '../src/paper.js';
@@ -293,6 +293,6 @@ test('Dock reports only contiguous seconds and separate playback and ready posit
   for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]])view.setUint32(i,n);
   for(const [i,n] of [[4,32036],[16,16],[28,16000],[40,32000]])view.setUint32(i,n,true);
   const audio=new Map([[1,wav],[3,wav]]);
-  assert.deepEqual(dockProgress(0,4,.5,true,audio,false),{played:.125,ready:.5,label:'2s ready',low:true});
+  assert.deepEqual(dockProgress(0,4,.5,true,audio,false),{played:.125,ready:.5,label:'2s ready',low:true,secondsAhead:2,readyChunks:1});
   assert.equal(dockProgress(0,4,.5,true,audio,true).label,'Offline Ready');
 });

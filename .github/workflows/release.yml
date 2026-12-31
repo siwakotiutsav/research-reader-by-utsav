@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.2.0)'
+        description: 'Release tag (e.g. v3.3.0)'
         required: true
-        default: 'v3.2.0'
+        default: 'v3.3.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.2.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.3.0' }}
 
 jobs:
   verify:
@@ -223,11 +223,13 @@ jobs:
         run: npm test
       - working-directory: extension
         run: npm run build
-      - name: Package Extension ZIP
+      - name: Package Extension ZIP and verify root manifest.json
         run: |
           VER="${RELEASE_TAG#v}"
           mkdir -p dist
-          (cd extension/dist && zip -rq "../../dist/ResearchReader-${VER}-Browser-Extension.zip" .)
+          ZIP="dist/ResearchReader-${VER}-Browser-Extension.zip"
+          (cd extension/dist && zip -rq "../../${ZIP}" .)
+          unzip -Z1 "$ZIP" | grep -qx 'manifest.json' || { echo "ERROR: manifest.json is missing at zip root!"; exit 1; }
           ls -lh dist
       - uses: actions/upload-artifact@v4
         with:
@@ -286,11 +288,12 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v3.2.0
-          - **Hardware-Aware Download Banner & Extension Link (`/web`):** Automatically detects Windows (`.exe`), macOS (`.dmg`), Linux (`.deb`), or Android (`.apk`) with dynamic GitHub Releases matching, an "Other platforms" menu, and an "Install Browser Extension" link + setup guide.
-          - **Browser Side Panel Extension (`/extension`, Manifest V3):** Gemini-style right-hand sidebar for Chrome, Edge, and Brave using `@mozilla/readability` for HTML articles/arXiv/docs/blogs, `PDF.js` 2-Pass XY-Cut for PDFs, right-click "Read with Research Reader", Kokoro (`af_heart`) Web Worker, and Chrome Built-in AI (`LanguageModel` / Gemini Nano) / optional localhost Ollama bridge.
-          - **Three Listening Modes + Grounded Q&A:** Switch between **Full**, **Summary** (5-part spoken briefing starting immediately with Title + Abstract), **Podcast** (paragraph-by-paragraph streaming with Single Host or Two-Host `af_heart` + `am_michael`), and **Q&A** (in-memory BM25 retrieval + strict `<source>` prompt at `temperature: 0.0` + clickable page citation chips).
-          - **Anti-Hallucination Numeric Verifier & Granular Reading Rules:** Verifies every AI-emitted number/percentage against `<source>` (stripping/falling back on fabricated values), adds the tiny **Llama-3.2-1B-Instruct-GGUF** option alongside **Qwen2.5-1.5B-Instruct-GGUF**, and ships a full **Reading Rules** panel (`Full Paper`, `Quick Brief`, `Podcast` presets + per-section controls).
+          ### What's New in v3.3.0
+          - **Fixed `0s ready` Buffer & Concurrent Producer-Consumer Playback:** Actual PCM/WAV durations (`samples / sampleRate`) populate immediately on synthesis and disk cache hits, include the remaining duration of the active chunk, and keep a concurrent **≥ 4 chunks / 35s** lookahead reserve running ahead of playback for gapless transitions across Native and `/web`.
+          - **Morphing Bottom Reading Panel (`Full | Summary | Podcast | Q&A`):** Smoothly transforms the docked bottom panel into scrollable **Summary Notes**, **Podcast Script Notes**, or an inline **Ask & Answer** card with clickable page citations and **automatic Kokoro (`af_heart`) spoken replies**.
+          - **One-Click Full Audio Export (`.wav`):** Stitch `Full`, `Summary`, or `Podcast` segments with clean sentence/section silence gaps into a valid **16-bit mono PCM `.wav`** file right from the player across Native Desktop, Android, and `/web` (client-side Blob download, zero server uploads).
+          - **Browser Extension Root Zip, Firefox Manifest & 3-Step Quick Install Modal:** CI verifies `manifest.json` sits directly at the zip root, includes a Firefox-compatible `manifest.firefox.json`, and `/web` opens a clear 3-step install modal with browser-aware `"Copy chrome://extensions"` / `"Copy edge://extensions"` button (switching automatically once Store URLs are configured).
+          - **Screen-Off Playback Polish:** Added headphone unplug (`becomingNoisyEventStream`) handling alongside `audio_service` foreground `mediaPlayback` and lock-screen controls.
 
           ### Android migration from 2.3.0 and earlier
 

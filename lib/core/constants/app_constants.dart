@@ -5,8 +5,8 @@ class AppConstants {
   static const String shortAppName = 'Research Reader';
   static const String publisher = 'Utsav';
   static const String tagline = 'Read research. Naturally.';
-  static const String version = '3.2.0';
-  static const String buildNumber = '13';
+  static const String version = '3.3.0';
+  static const String buildNumber = '14';
   static const String githubOwner = 'siwakotiutsav';
   static const String githubRepo = 'research-reader-by-utsav';
   static const String repoUrl = 'https://github.com/$githubOwner/$githubRepo';
