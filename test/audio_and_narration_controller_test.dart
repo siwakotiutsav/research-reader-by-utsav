@@ -995,11 +995,13 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 60));
     expect(fakeBackend.synthesizedTexts.length, synthBeforeReopen);
 
-    // 5. Opt-in "Download Full Audio for Offline" bakes remaining chunks to 100%!
+    // 5. Opt-in "Download Full Audio for Offline" bakes all chunks in parallel for a new voice!
     fakeBackend.simulatedLatency = const Duration(milliseconds: 20);
+    await reopened.pause();
     reopened.updateSettings(
       reopened.settings.copyWith(downloadFullAudioForOffline: true),
     );
+    await reopened.setVoice('kokoro-am-michael');
     reopened.downloadFullPaperForOffline(startIndex: 0);
     for (var i = 0; i < 80; i++) {
       if (reopened.isFullPaperCached) break;
