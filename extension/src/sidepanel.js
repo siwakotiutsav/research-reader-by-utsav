@@ -17,9 +17,13 @@ import {
   extractArticleFromDocument,
   isPdfUrl,
 } from './extractor.js';
-import { durationMs } from '../../web/src/reserve.js';
+import { applyMicroChunkStart, durationMs } from '../../web/src/reserve.js';
+import { isWav } from '../../web/src/pcm.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+const TARGET_BUFFER_MS = 60000;
+const MAX_CACHED_CLIPS = 128;
 
 let currentChunks = [];
 let currentIndex = 0;
@@ -31,8 +35,13 @@ let currentAudioUrl = null;
 let worker = null;
 let workerEpoch = 1;
 let nextReqId = 1;
+let producerRunId = 0;
+let isProducing = false;
+let playTicket = 0;
+let docLoadId = 0;
 const pendingReqs = new Map();
 const lookahead = new Map();
+const chunkCache = new Map(); // voice::spokenText -> WAV ArrayBuffer
 
 const statusEl = document.getElementById('ext-status');
 const titleEl = document.getElementById('ext-title');
@@ -57,6 +66,18 @@ applyTheme();
 paletteSel.onchange = () => { activePalette = paletteSel.value; applyTheme(); };
 themeBtn.onclick = () => { activeTheme = activeTheme === 'dark' ? 'light' : 'dark'; applyTheme(); };
 
+function cacheKeyFor(chunk) {
+  return `${chunk.voiceIdOverride || 'af_heart'}::${chunk.spokenText}`;
+}
+
+function rememberCached(key, wav) {
+  chunkCache.delete(key);
+  chunkCache.set(key, wav);
+  while (chunkCache.size > MAX_CACHED_CLIPS) {
+    chunkCache.delete(chunkCache.keys().next().value);
+  }
+}
+
 function ensureWorker() {
   if (worker) return worker;
   worker = new Worker(new URL('./tts-worker.js', import.meta.url), { type: 'module' });
@@ -64,6 +85,7 @@ function ensureWorker() {
     const msg = ev.data || {};
     if (msg.type === 'status') statusEl.textContent = msg.stage;
     else if (msg.type === 'ready') statusEl.textContent = `Kokoro Ready (${msg.backend})`;
+    else if (msg.type === 'error') statusEl.textContent = `Kokoro Error: ${msg.error}`;
     else if (msg.type === 'result') {
       const r = pendingReqs.get(msg.requestId);
       if (r) { pendingReqs.delete(msg.requestId); r(msg); }
@@ -73,19 +95,28 @@ function ensureWorker() {
   return worker;
 }
 
+// Pre-warm singleton Kokoro engine + silent 1-word kernel compile on launch!
+ensureWorker();
+
 function cancelWorkerQueue() {
   workerEpoch++;
-  worker?.postMessage({ type: 'cancel' });
+  producerRunId++;
+  isProducing = false;
+  worker?.postMessage({ type: 'cancel', epoch: workerEpoch });
   for (const r of pendingReqs.values()) r({ cancelled: true });
   pendingReqs.clear();
 }
 
-async function synthChunk(idx) {
+async function synthChunk(idx, expectedEpoch = workerEpoch) {
   const chunk = currentChunks[idx];
   if (!chunk) return null;
+  const key = cacheKeyFor(chunk);
+  const hit = chunkCache.get(key);
+  if (isWav(hit)) return hit;
+
   const w = ensureWorker();
   const reqId = nextReqId++;
-  const epoch = workerEpoch;
+  const epoch = expectedEpoch;
   const res = await new Promise((resolve) => {
     pendingReqs.set(reqId, resolve);
     w.postMessage({
@@ -98,29 +129,73 @@ async function synthChunk(idx) {
     });
   });
   if (epoch !== workerEpoch || res?.cancelled) return null;
-  return res?.ok && res.wavBuffer ? res.wavBuffer : null;
+  if (res?.ok && isWav(res.wavBuffer)) {
+    rememberCached(key, res.wavBuffer);
+    return res.wavBuffer;
+  }
+  return null;
+}
+
+function getActiveRemainingMs() {
+  if (!currentAudio || !Number.isFinite(currentAudio.duration)) return 0;
+  return Math.max(0, Math.round((currentAudio.duration - currentAudio.currentTime) * 1000));
+}
+
+function getBufferAheadMs() {
+  let ms = getActiveRemainingMs();
+  for (let i = currentIndex + 1; i < currentChunks.length; i++) {
+    const wav = lookahead.get(i) || chunkCache.get(cacheKeyFor(currentChunks[i]));
+    if (!wav) break;
+    const d = durationMs(wav);
+    if (d <= 0) break;
+    ms += d;
+  }
+  return ms;
 }
 
 function updateReadyPill() {
-  let ms = 0;
-  if (currentAudio && Number.isFinite(currentAudio.duration)) {
-    ms += Math.max(0, Math.round((currentAudio.duration - currentAudio.currentTime) * 1000));
-  }
-  for (let i = currentIndex + 1; i < currentChunks.length; i++) {
-    const wav = lookahead.get(i);
-    if (!wav) break;
-    ms += durationMs(wav);
-  }
-  const secs = Math.floor(ms / 1000);
+  const secs = Math.floor(getBufferAheadMs() / 1000);
   readyPillEl.textContent = `● ${secs}s ready`;
   readyPillEl.classList.toggle('low', secs < 10);
+}
+
+// Tick pill continuously during playback
+setInterval(() => {
+  if (isPlaying) updateReadyPill();
+}, 250);
+
+// Separate concurrent background producer targeting 60s ahead.
+async function startBackgroundProducer() {
+  if (isProducing || !isPlaying) return;
+  const runId = producerRunId;
+  const epoch = workerEpoch;
+  isProducing = true;
+  try {
+    while (isPlaying && runId === producerRunId && epoch === workerEpoch) {
+      if (getBufferAheadMs() >= TARGET_BUFFER_MS) break;
+      let nextIdx = currentIndex + 1;
+      while (nextIdx < currentChunks.length && lookahead.has(nextIdx)) {
+        nextIdx++;
+      }
+      if (nextIdx >= currentChunks.length) break;
+      const wav = await synthChunk(nextIdx, epoch);
+      if (!isPlaying || runId !== producerRunId || epoch !== workerEpoch) break;
+      if (!wav) break;
+      if (nextIdx > currentIndex) {
+        lookahead.set(nextIdx, wav);
+        updateReadyPill();
+      }
+    }
+  } finally {
+    if (runId === producerRunId) isProducing = false;
+  }
 }
 
 function setLoaded(result) {
   stop();
   cancelWorkerQueue();
   lookahead.clear();
-  currentChunks = result.chunks || [];
+  currentChunks = applyMicroChunkStart(result.chunks || [], { maxChars: 140, microCount: 3 });
   currentIndex = 0;
   titleEl.textContent = result.title || 'Loaded Source';
   captionEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
@@ -129,15 +204,21 @@ function setLoaded(result) {
 
 async function playCurrent() {
   if (!currentChunks.length) return;
+  const myTicket = ++playTicket;
   isPlaying = true;
   playBtn.textContent = 'Pause';
   const chunk = currentChunks[currentIndex];
   captionEl.textContent = chunk.displayText;
 
-  // Priority 0 instant start
-  const wav = lookahead.get(currentIndex) || (await synthChunk(currentIndex));
+  // Priority 0 instant start (zero upfront multi-chunk buffer gate)
+  let wav = lookahead.get(currentIndex) || chunkCache.get(cacheKeyFor(chunk)) || null;
   lookahead.delete(currentIndex);
-  if (!isPlaying) return;
+  updateReadyPill();
+
+  if (!wav) {
+    wav = await synthChunk(currentIndex, workerEpoch);
+  }
+  if (!isPlaying || myTicket !== playTicket) return;
 
   if (!wav) {
     statusEl.textContent = 'Kokoro unavailable — retry or open the Native App.';
@@ -150,28 +231,28 @@ async function playCurrent() {
   currentAudio.src = currentAudioUrl;
   currentAudio.ontimeupdate = updateReadyPill;
   currentAudio.onended = () => {
-    if (isPlaying && currentIndex < currentChunks.length - 1) {
+    if (isPlaying && myTicket === playTicket && currentIndex < currentChunks.length - 1) {
       currentIndex++;
       void playCurrent();
-    } else stop();
-  };
-  await currentAudio.play().catch(stop);
-
-  // Fill lookahead up to ~30s ahead concurrently
-  for (let i = currentIndex + 1; i <= Math.min(currentChunks.length - 1, currentIndex + 8); i++) {
-    if (!isPlaying) break;
-    if (!lookahead.has(i)) {
-      const buf = await synthChunk(i);
-      if (buf && isPlaying) {
-        lookahead.set(i, buf);
-        updateReadyPill();
-      }
+    } else if (myTicket === playTicket) {
+      stop();
     }
-  }
+  };
+  await currentAudio.play().catch(() => {
+    if (myTicket === playTicket) stop();
+  });
+  if (!isPlaying || myTicket !== playTicket) return;
+  updateReadyPill();
+
+  // Start concurrent 60s background producer right after active chunk starts!
+  void startBackgroundProducer();
 }
 
 function stop() {
+  playTicket++;
   isPlaying = false;
+  producerRunId++;
+  isProducing = false;
   currentAudio.pause();
   playBtn.textContent = 'Listen';
   updateReadyPill();
@@ -179,7 +260,9 @@ function stop() {
 
 function jumpAndPlay(idx) {
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, idx));
-  if (!lookahead.has(clamped)) cancelWorkerQueue();
+  // Priority 0 instant interrupt: cancel stale lookahead, flush future queue, keep model & chunkCache warm
+  cancelWorkerQueue();
+  lookahead.clear();
   currentIndex = clamped;
   void playCurrent();
 }
@@ -188,43 +271,87 @@ playBtn.onclick = () => (isPlaying ? stop() : void playCurrent());
 document.getElementById('ext-prev-btn').onclick = () => { if (currentIndex > 0) jumpAndPlay(currentIndex - 1); };
 document.getElementById('ext-next-btn').onclick = () => { if (currentIndex < currentChunks.length - 1) jumpAndPlay(currentIndex + 1); };
 
-async function loadPdfArrayBuffer(buf, fallbackTitle = 'PDF Document') {
-  statusEl.textContent = 'Parsing PDF (2-Pass XY-Cut)...';
-  const doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  const pages = [];
-  for (let p = 1; p <= doc.numPages; p++) {
-    const pg = await doc.getPage(p);
-    const vp = pg.getViewport({ scale: 1.0 });
-    const content = await pg.getTextContent();
-    const rawItems = content.items
-      .filter((it) => it.str && it.str.trim())
-      .map((it) => {
-        const tx = pdfjsLib.Util.transform(vp.transform, it.transform);
-        const fontSize = Math.hypot(tx[2], tx[3]) || 10;
-        const left = Math.max(0, Math.min(1, tx[4] / vp.width));
-        const top = Math.max(0, Math.min(1, (tx[5] - fontSize) / vp.height));
-        const width = Math.max(0.01, (it.width || fontSize * it.str.length * 0.5) / vp.width);
-        return { text: it.str, left, top, right: Math.min(1, left + width), bottom: Math.min(1, top + fontSize / vp.height), fontSize, pageNumber: p };
-      });
-    rawItems.sort((a, b) => a.top - b.top || a.left - b.left);
-    const lines = [];
-    for (const item of cleanRaisedSpans(rawItems)) {
-      const last = lines[lines.length - 1];
-      if (last && Math.abs(last.top - item.top) < 0.009 && item.left >= last.left && item.left - last.right < 0.016) {
-        last.text += (item.left - last.right > 0.004 ? ' ' : '') + item.text;
-        last.right = Math.max(last.right, item.right);
-        last.bottom = Math.max(last.bottom, item.bottom);
-        last.fontSize = Math.max(last.fontSize, item.fontSize);
-      } else lines.push({ ...item });
-    }
-    pages.push({ pageNumber: p, lines });
+async function extractPdfPageLines(doc, pageNumber) {
+  const pg = await doc.getPage(pageNumber);
+  const vp = pg.getViewport({ scale: 1.0 });
+  const content = await pg.getTextContent();
+  const rawItems = content.items
+    .filter((it) => it.str && it.str.trim())
+    .map((it) => {
+      const tx = pdfjsLib.Util.transform(vp.transform, it.transform);
+      const fontSize = Math.hypot(tx[2], tx[3]) || 10;
+      const left = Math.max(0, Math.min(1, tx[4] / vp.width));
+      const top = Math.max(0, Math.min(1, (tx[5] - fontSize) / vp.height));
+      const width = Math.max(0.01, (it.width || fontSize * it.str.length * 0.5) / vp.width);
+      return {
+        text: it.str,
+        left,
+        top,
+        right: Math.min(1, left + width),
+        bottom: Math.min(1, top + fontSize / vp.height),
+        fontSize,
+        pageNumber,
+      };
+    });
+  rawItems.sort((a, b) => a.top - b.top || a.left - b.left);
+  const lines = [];
+  for (const item of cleanRaisedSpans(rawItems)) {
+    const last = lines[lines.length - 1];
+    if (last && Math.abs(last.top - item.top) < 0.009 && item.left >= last.left && item.left - last.right < 0.016) {
+      last.text += (item.left - last.right > 0.004 ? ' ' : '') + item.text;
+      last.right = Math.max(last.right, item.right);
+      last.bottom = Math.max(last.bottom, item.bottom);
+      last.fontSize = Math.max(last.fontSize, item.fontSize);
+    } else lines.push({ ...item });
   }
-  const parsed = buildSanitizedChunksFromPages(pages, {
+  return { pageNumber, lines };
+}
+
+async function loadPdfArrayBuffer(buf, fallbackTitle = 'PDF Document') {
+  const myLoadId = ++docLoadId;
+  statusEl.textContent = 'Parsing Page 1 (2-Pass XY-Cut)...';
+  console.info('[Research Reader Extension] Using 2-Pass XY-Cut fallback (DocLayout-YOLO ONNX not bundled in extension).');
+  const doc = await pdfjsLib.getDocument({ data: buf }).promise;
+  if (myLoadId !== docLoadId) return doc.destroy();
+
+  const opts = {
     fallbackTitle,
     footnotes: !(skipFootnotesEl?.checked !== false),
-  });
-  setLoaded(parsed);
-  statusEl.textContent = `Loaded PDF · ${doc.numPages} page(s)`;
+    skipHeadersFooters: true,
+    equationMode: 'pointer',
+  };
+
+  // Page 1 immediately for instant playback!
+  const page1 = await extractPdfPageLines(doc, 1);
+  if (myLoadId !== docLoadId) return doc.destroy();
+  const pages = [page1];
+  setLoaded(buildSanitizedChunksFromPages(pages, opts));
+  statusEl.textContent = `Loaded PDF p1/${doc.numPages} (extracting remaining pages...)`;
+
+  // Lazily extract Pages 2..N in the background without stopping playback
+  for (let p = 2; p <= doc.numPages; p++) {
+    try {
+      const nextPage = await extractPdfPageLines(doc, p);
+      if (myLoadId !== docLoadId) return doc.destroy();
+      pages.push(nextPage);
+      const parsed = buildSanitizedChunksFromPages(pages, opts);
+      const nextChunks = applyMicroChunkStart(parsed.chunks, { maxChars: 140, microCount: 3 });
+      const activeAnchor = currentChunks[currentIndex]?.sourceId;
+      currentChunks = nextChunks;
+      if (activeAnchor) {
+        const found = currentChunks.findIndex((c) => c.sourceId === activeAnchor);
+        if (found >= 0) currentIndex = found;
+      }
+      if (isPlaying && !isProducing) void startBackgroundProducer();
+      statusEl.textContent = `Loaded PDF · ${p}/${doc.numPages} page(s)`;
+    } catch (pageErr) {
+      console.warn(`[Research Reader Extension] Skipped page ${p}:`, pageErr);
+    }
+  }
+  if (myLoadId === docLoadId) {
+    statusEl.textContent = `Loaded PDF · ${doc.numPages} page(s)`;
+    updateReadyPill();
+  }
 }
 
 document.getElementById('ext-read-page').onclick = async () => {

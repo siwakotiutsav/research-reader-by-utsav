@@ -37,24 +37,41 @@ async function loadKokoro() {
   const loadingStarted = performance.now();
 
   const candidates = [];
-  // Conservative Auto on unverified adapters. WebGPU must be explicitly selected.
-  if (preference === 'webgpu' && navigator.gpu) {
+  // Prefer high-performance WebGPU, then multi-threaded WASM q8 (when isolated), then single-threaded WASM q8.
+  if (preference !== 'wasm' && typeof navigator !== 'undefined' && navigator.gpu) {
     try {
       const adapter = await navigator.gpu.requestAdapter({
         powerPreference: 'high-performance',
       });
       if (adapter) {
-        candidates.push({ device: 'webgpu', dtype: 'q8' });
-        if (adapter.features.has('shader-f16'))
-          candidates.push({ device: 'webgpu', dtype: 'fp16' });
+        candidates.push({ device: 'webgpu', dtype: 'q8', threads: 1 });
+        if (adapter.features.has('shader-f16')) {
+          candidates.push({ device: 'webgpu', dtype: 'fp16', threads: 1 });
+        }
       }
     } catch {}
   }
-  candidates.push({ device: 'wasm', dtype: 'q8' });
+  const canMultiThread =
+    typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated === true;
+  const hwThreads = Math.min(4, Math.max(2, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2));
+  if (canMultiThread) {
+    candidates.push({ device: 'wasm', dtype: 'q8', threads: hwThreads });
+  }
+  candidates.push({ device: 'wasm', dtype: 'q8', threads: 1 });
+
   ttsInstance = await validatedEngine(
     candidates,
-    async ({ device, dtype }) => {
-      const label = (device === 'wasm' ? 'CPU/WASM' : 'WebGPU') + ' ' + dtype;
+    async ({ device, dtype, threads }) => {
+      if (device === 'wasm' && env?.backends?.onnx?.wasm) {
+        env.backends.onnx.wasm.numThreads = threads || 1;
+      }
+      const modeTag =
+        device === 'wasm'
+          ? threads > 1
+            ? `CPU/WASM-MT(${threads})`
+            : 'CPU/WASM'
+          : 'WebGPU';
+      const label = `${modeTag} ${dtype}`;
       self.postMessage({ type: 'status', stage: 'Loading Kokoro ' + label });
       const engine = await KokoroTTS.from_pretrained(
         'onnx-community/Kokoro-82M-v1.0-ONNX',
@@ -63,8 +80,14 @@ async function loadKokoro() {
       self.postMessage({ type: 'status', stage: 'Checking Kokoro ' + label });
       return engine;
     },
-    ({ device, dtype }, warmupMs) => {
-      activeBackend = (device === 'wasm' ? 'CPU/WASM' : 'WebGPU') + ' ' + dtype;
+    ({ device, dtype, threads }, warmupMs) => {
+      const modeTag =
+        device === 'wasm'
+          ? threads > 1
+            ? `CPU/WASM-MT(${threads})`
+            : 'CPU/WASM'
+          : 'WebGPU';
+      activeBackend = `${modeTag} ${dtype}`;
       self.postMessage({
         type: 'ready',
         backend: activeBackend,

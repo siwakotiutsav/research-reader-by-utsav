@@ -137,7 +137,7 @@ class EquationDetector {
           return '$label contains an integral.';
         }
         return number == null
-            ? 'See the displayed equation in the paper.'
+            ? 'See the equation in the paper.'
             : 'See equation $number in the paper.';
       case EquationReadingMode.readSimple:
         final simple = _trySpeakSimpleEquation(core);

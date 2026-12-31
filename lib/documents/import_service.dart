@@ -246,6 +246,7 @@ class DocumentImportService {
       onStage('Extracting scientific layout & sections...');
       ParsedDocument? parsed;
       String? parseWarning;
+      var fullParseComplete = false;
       try {
         final layout = await layoutExtractor.extractFromFile(
           destFile.path,
@@ -262,6 +263,7 @@ class DocumentImportService {
                         layout: ExtractedDocumentLayout(pages: [pageOne]),
                         fallbackTitle: fallbackTitle,
                       );
+                      if (fullParseComplete || _cancelRequested) return;
                       final quickPaper = Paper(
                         id: paperId,
                         title: quickDoc.detectedTitle.isNotEmpty
@@ -296,6 +298,7 @@ class DocumentImportService {
           layout: layout,
           fallbackTitle: fallbackTitle,
         );
+        fullParseComplete = true;
       } catch (e) {
         if (_cancelRequested) {
           return ImportFileOutcome(sourcePath: sourcePath, wasCancelled: true);

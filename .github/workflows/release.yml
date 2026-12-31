@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v4.2.0)'
+        description: 'Release tag (e.g. v4.3.0)'
         required: true
-        default: 'v4.2.0'
+        default: 'v4.3.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.2.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.3.0' }}
 
 jobs:
   verify:
@@ -288,11 +288,10 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v4.2.0
-          - Smart preparation starts near your reading position without playing aloud. Battery Saver limits background work. You can still prepare a whole paper for offline listening.
-          - Improved handling of scientific units, intervals, equations, captions and section boundaries. Check the original PDF for complex layouts and formulas.
-          - Web playback reuses speech across speed changes and schedules prepared clips at 1×. Native playback preloads the next clip and validates saved audio before reuse.
-          - See [measurements and limitations](https://github.com/siwakotiutsav/research-reader-by-utsav/blob/v4.2.0/docs/4.2-performance.md). Uncached speech can still take several seconds on CPU.
+          ### What's New in v4.3.0
+          - **Instant Warm Engine, Priority 0 Interrupt & 60s Prefetch:** Kokoro (`af_heart`) warms up once at launch across Flutter, `/web`, and `/extension` (WebGPU `high-performance` → multi-threaded WASM `q8` → single-threaded WASM `q8` on web/extension; DirectML → CUDA → CPU on Windows Desktop). Clicking any paragraph immediately cancels stale lookahead, starts playback with zero upfront multi-chunk wait, and builds up to **60 seconds ready ahead** with instant replay caching.
+          - **Stronger Academic Layout & Garbage Filtering:** Splits columns cleanly below centered spanning titles/figures, hard-masks PDF spans inside `Picture`/`Table` boxes (`>= 30%` area or center, keeping captions), outputs `"See equation N in the paper."` / `"See the equation in the paper."` for formulas, normalizes numeric/percentage ranges (`7–10%` → `"7 to 10 percent"`) before punctuation stripping, adds Unicode superscript exponent preservation, logs explicit XY-Cut fallback diagnostics, and bumps layout cache schema (`v43` / `layoutSchemaVersion = 2`).
+          - **Browser Extension Parity:** Launch Kokoro warmup, concurrent 60s background producer, replay cache, Priority-0 interrupt, and lazy Page-1-first multi-page PDF loading.
 
           ### Android migration from 2.3.0 and earlier
 

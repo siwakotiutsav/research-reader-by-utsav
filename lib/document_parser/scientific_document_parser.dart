@@ -102,7 +102,7 @@ class ScientificDocumentParser {
     caseSensitive: false,
   );
   static final RegExp _copyrightPublisherRegex = RegExp(
-    r'(?:©|\bcopyright\b|\ball\s+rights\s+reserved\b|\bpreprint\b|\barxiv:\d|\belsevier\b|\bspringer\b|\bieee\b.*\bpermission|\bcreative\s+commons\b|\bcc\s+by\b|\bpublished\s+by\b|\bdownloaded\s+from\b|\bdoi:\s*10\.|\borcid\b|\b0000-\d{4}-\d{4}-\d{3}[\dX]\b|\bmanuscript\s+received\b|\baccepted\s+\d)',
+    r'(?:©|\bcopyright\b|\ball\s+rights\s+reserved\b|\bpreprint\b|\barxiv:\d|\belsevier\b|\bspringer\b|\bieee\b.*\bpermission|\bcreative\s+commons\b|\bcc[- ]by\b|\bpublished\s+(?:by|in|online)\b|\bdownloaded\s+from\b|\bdoi:\s*10\.|\borcid\b|\b0000-\d{4}-\d{4}-\d{3}[\dX]\b|\b(?:manuscript\s+)?received\s+\d|\brevised\s+\d|\baccepted\s+\d|\blicense\b)',
     caseSensitive: false,
   );
   static final RegExp _numberedHeadingRegex = RegExp(
@@ -113,7 +113,7 @@ class ScientificDocumentParser {
     caseSensitive: false,
   );
   static final RegExp _affiliationHintRegex = RegExp(
-    r'(?:@|university|institute|department\s+of|faculty\s+of|laboratory|school\s+of|hospital|medical\s+center|correspondence\s*:|orcid|equal\s+contribution|corresponding\s+author)',
+    r'(?:@|e-?mail\s*:|university|institute|department\s+of|dept\.?\s+of|faculty\s+of|laboratory|school\s+of|college\s+of|centre\s+for|center\s+for|hospital|medical\s+center|correspondence\s*:|orcid|equal\s+contribution|corresponding\s+author)',
     caseSensitive: false,
   );
   static final RegExp _referenceEntryStartRegex = RegExp(
@@ -1048,7 +1048,7 @@ class ScientificDocumentParser {
         depth + 1,
       );
       final b = split(
-        band.where((l) => l.rightRatio > cut! + .002).toList(),
+        band.where((l) => l.leftRatio >= cut! - .002).toList(),
         depth + 1,
       );
       final offset = a.map((l) => math.max(1, l.columnIndex)).reduce(math.max);
@@ -1077,8 +1077,18 @@ class ScientificDocumentParser {
           !rows.any(
             (other) => other != l && (other.top - l.top).abs() < l.height * .6,
           );
+      final hasRowSibling = rows.any(
+        (other) => other != l && (other.top - l.top).abs() < l.height * .6,
+      );
+      final spansCenter =
+          !hasRowSibling &&
+          l.leftRatio < .45 &&
+          l.rightRatio > .55 &&
+          l.widthRatio > .52 &&
+          (((l.leftRatio + l.rightRatio) / 2.0) - 0.5).abs() < 0.12;
       if (detachedCaption ||
           l.widthRatio > .69 ||
+          spansCenter ||
           (l.leftRatio < .39 &&
               l.rightRatio > .61 &&
               (_figureCaptionRegex.hasMatch(l.text) ||

@@ -321,15 +321,15 @@
             <textarea id="lexicon" rows="3" maxlength="5000" placeholder="Nyquist = Nye quist"></textarea>
             <output id="lex-preview"></output>
           </label>
-          <div class="rule-row"><span>Lookahead Buffer Target (<strong id="settings-buffer-val">90s</strong>)</span>
-            <input type="range" id="settings-buffer-slider" min="15" max="90" step="5" value="90" />
+          <div class="rule-row"><span>Lookahead Buffer Target (<strong id="settings-buffer-val">60s</strong>)</span>
+            <input type="range" id="settings-buffer-slider" min="15" max="90" step="5" value="60" />
           </div>
         </section>
 
         <section class="settings-card">
           <h3>Page geometry &amp; Engine Diagnostics</h3>
           <label class="rule-row">Narration backend<select id="audio-backend"><option value="auto">Auto</option><option value="webgpu">WebGPU</option><option value="wasm">CPU/WASM</option></select></label>
-          <p class="dialog-sub">Auto uses CPU/WASM for consistent sound. WebGPU is optional and falls back to CPU if validation fails.</p>
+          <p class="dialog-sub">Auto prefers WebGPU (high-performance), then multi-threaded WASM q8, then single-threaded WASM q8.</p>
           <output id="audio-stats" class="dialog-sub">Waiting for a paper</output>
           <div class="rule-row">
             <span>Page geometry</span>

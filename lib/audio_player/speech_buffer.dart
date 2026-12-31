@@ -5,13 +5,13 @@ import 'dart:typed_data';
 /// Zero upfront reserve gate (`openingMs = 0`): pressing Play or tapping any
 /// sentence cancels stale lookahead, synthesizes only that target sentence
 /// immediately, and starts speaking the moment it finishes while the producer
-/// fills up to **30 seconds** / **4 chunks** ahead.
+/// fills up to **60 seconds** / **4 chunks** ahead.
 class SpeechBuffer {
   static const int openingMs = 0;
-  static const int minTargetMs = 30000;
+  static const int minTargetMs = 60000;
   static const int minChunksAhead = 4;
   static const Duration deadline = Duration(seconds: 20);
-  static const int maxSegments = 32;
+  static const int maxSegments = 64;
 
   final Map<int, int> durations = {};
   double? realTimeFactor;
@@ -32,11 +32,7 @@ class SpeechBuffer {
     if (audioMs > 0) durations[index] = audioMs;
   }
 
-  int get targetMs {
-    final ratio = realTimeFactor ?? 0.5;
-    if (ratio >= 0.85 || misses > 0) return 60000;
-    return ratio >= 0.45 ? 40000 : minTargetMs;
-  }
+  int get targetMs => minTargetMs;
 
   int contiguousChunkCount(int first, int length, bool Function(int) ready) {
     var count = 0;

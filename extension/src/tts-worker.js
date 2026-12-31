@@ -1,6 +1,13 @@
+import { validatedEngine } from '../../web/src/pcm.js';
+
 /**
  * Dedicated Web Worker running Kokoro-82M-v1.0-ONNX 100% locally inside the
- * Browser Side Panel Extension (WebGPU with automatic WASM fallback).
+ * Browser Side Panel Extension:
+ * - WebGPU (`powerPreference: 'high-performance'`) first
+ * - Multi-threaded WASM (`q8`) when cross-origin isolated
+ * - Single-threaded WASM (`q8`) final fallback
+ * - Silent 1-word kernel warmup at launch (never cold-starts on click)
+ * - Serialized queue with epoch-based cancellation; no browser OS voice fallback
  */
 
 let ttsInstance = null;
@@ -18,46 +25,88 @@ function ensureKokoroLoaded() {
 
 async function loadKokoro() {
   if (ttsInstance) return { tts: ttsInstance, backend: activeBackend };
-  const { KokoroTTS } = await import('kokoro-js');
+  const { KokoroTTS, env } = await import('kokoro-js');
+  const loadingStarted = performance.now();
 
-  let chosenDevice = 'wasm';
-  if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
+  const candidates = [];
+  if (typeof navigator !== 'undefined' && navigator.gpu) {
     try {
-      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (adapter) chosenDevice = 'webgpu';
+      const adapter = await navigator.gpu.requestAdapter({
+        powerPreference: 'high-performance',
+      });
+      if (adapter) {
+        candidates.push({ device: 'webgpu', dtype: 'q8', threads: 1 });
+        if (adapter.features.has('shader-f16')) {
+          candidates.push({ device: 'webgpu', dtype: 'fp16', threads: 1 });
+        }
+      }
     } catch {
-      chosenDevice = 'wasm';
+      // fall through to WASM candidates
     }
   }
-
-  self.postMessage({
-    type: 'status',
-    stage: `Loading Kokoro-82M (${chosenDevice.toUpperCase()})...`,
-    progress: 0.1,
-  });
-
-  try {
-    ttsInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-      dtype: chosenDevice === 'webgpu' ? 'fp16' : 'q8',
-      device: chosenDevice,
-    });
-    activeBackend = chosenDevice.toUpperCase();
-  } catch {
-    ttsInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-      dtype: 'q8',
-      device: 'wasm',
-    });
-    activeBackend = 'WASM';
+  const canMultiThread =
+    typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated === true;
+  const hwThreads = Math.min(
+    4,
+    Math.max(2, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2),
+  );
+  if (canMultiThread) {
+    candidates.push({ device: 'wasm', dtype: 'q8', threads: hwThreads });
   }
+  candidates.push({ device: 'wasm', dtype: 'q8', threads: 1 });
 
-  self.postMessage({ type: 'ready', backend: activeBackend });
+  ttsInstance = await validatedEngine(
+    candidates,
+    async ({ device, dtype, threads }) => {
+      if (device === 'wasm' && env?.backends?.onnx?.wasm) {
+        env.backends.onnx.wasm.numThreads = threads || 1;
+      }
+      const modeTag =
+        device === 'wasm'
+          ? threads > 1
+            ? `CPU/WASM-MT(${threads})`
+            : 'CPU/WASM'
+          : 'WebGPU';
+      self.postMessage({
+        type: 'status',
+        stage: `Loading Kokoro-82M (${modeTag} ${dtype})...`,
+        progress: 0.1,
+      });
+      const engine = await KokoroTTS.from_pretrained(
+        'onnx-community/Kokoro-82M-v1.0-ONNX',
+        { device, dtype },
+      );
+      self.postMessage({
+        type: 'status',
+        stage: `Warming Kokoro-82M (${modeTag} ${dtype})...`,
+        progress: 0.85,
+      });
+      return engine;
+    },
+    ({ device, dtype, threads }, warmupMs) => {
+      const modeTag =
+        device === 'wasm'
+          ? threads > 1
+            ? `CPU/WASM-MT(${threads})`
+            : 'CPU/WASM'
+          : 'WebGPU';
+      activeBackend = `${modeTag} ${dtype}`;
+      self.postMessage({
+        type: 'ready',
+        backend: activeBackend,
+        warmedUp: true,
+        loadMs: performance.now() - loadingStarted - warmupMs,
+        warmupMs,
+      });
+    },
+  );
   return { tts: ttsInstance, backend: activeBackend };
 }
 
-self.onmessage = async (event) => {
+async function handle(event) {
   const msg = event.data || {};
   if (msg.type === 'cancel') {
-    activeEpoch++;
+    activeEpoch = msg.epoch ?? activeEpoch + 1;
     return;
   }
   if (msg.type === 'init') {
@@ -76,11 +125,42 @@ self.onmessage = async (event) => {
     }
     try {
       const { tts } = await ensureKokoroLoaded();
-      const audio = await tts.generate(text, { voice, speed });
-      const buf = await audio.toBlob().arrayBuffer();
-      self.postMessage({ type: 'result', requestId, ok: true, wavBuffer: buf }, [buf]);
+      if (epoch < activeEpoch) {
+        self.postMessage({ type: 'result', requestId, cancelled: true });
+        return;
+      }
+      const start = performance.now();
+      const buf = await tts(text, { voice, speed });
+      if (epoch < activeEpoch) {
+        self.postMessage({ type: 'result', requestId, cancelled: true });
+        return;
+      }
+      self.postMessage(
+        {
+          type: 'result',
+          requestId,
+          ok: true,
+          inferenceMs: performance.now() - start,
+          wavBuffer: buf,
+        },
+        [buf],
+      );
     } catch (err) {
-      self.postMessage({ type: 'result', requestId, ok: false, error: String(err) });
+      self.postMessage({
+        type: 'result',
+        requestId,
+        ok: false,
+        error: String(err),
+      });
     }
   }
+}
+
+let inference = Promise.resolve();
+self.onmessage = (event) => {
+  if (event.data?.type !== 'synthesize') return void handle(event);
+  inference = inference.then(
+    () => handle(event),
+    () => handle(event),
+  );
 };

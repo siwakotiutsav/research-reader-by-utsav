@@ -82,13 +82,13 @@ let activeBackendLabel = 'Kokoro: Initializing...';
 let visionLayoutMode = 'auto';
 const backendSelect=document.querySelector('#audio-backend');
 backendSelect.value=localStorage.getItem('rr-backend')||'auto';
-let lookaheadTargetSeconds = 90;
+let lookaheadTargetSeconds = 60;
 let skipHeadersFootersSetting = true;
 let captionsOnlySetting = true;
 let equationModeSetting = 'explain';
 try {
   visionLayoutMode = localStorage.getItem('rr-vision-mode') || 'auto';
-  lookaheadTargetSeconds = Number(localStorage.getItem('rr-buffer-target') || '90') || 90;
+  lookaheadTargetSeconds = Number(localStorage.getItem('rr-buffer-target') || '60') || 60;
   skipHeadersFootersSetting = localStorage.getItem('rr-skip-headers') !== 'false';
   captionsOnlySetting = localStorage.getItem('rr-captions-only') !== 'false';
   equationModeSetting = localStorage.getItem('rr-equation-mode') || 'explain';
@@ -99,11 +99,13 @@ function ensureLayoutWorker() {
   layoutWorker = new Worker(new URL('./layout.worker.js', import.meta.url), { type: 'module' });
   layoutWorker.onmessage = (ev) => {
     const msg = ev.data || {};
-    if (msg.type === 'result' && msg.documentId===documentId && currentPdfHash && Array.isArray(msg.boxes)) {
+    if (msg.type === 'diagnostic') {
+      console.info('[Research Reader Layout]', msg.message);
+    } else if (msg.type === 'result' && msg.documentId===documentId && currentPdfHash && Array.isArray(msg.boxes)) {
       layoutBoxCache.set(currentPdfHash, msg.pageNumber, msg.boxes);
       if (layoutBadge) {
         layoutBadge.classList.remove('hidden');
-        layoutBadge.textContent = `Geometry · p${msg.pageNumber}`;
+        layoutBadge.textContent = `${msg.fallback === 'xy-cut' ? 'XY-Cut' : 'DocLayout'} · p${msg.pageNumber}`;
       }
     }
   };
@@ -637,7 +639,7 @@ async function requestSpeech(index,epoch,text,voice){
       try{worker.postMessage({type:'synthesize',preference,requestId,epoch,text,voice,speed:1});}
       catch(error){finish({failedWorker:true,error:String(error)});}
     });
-    if(!result?.failedWorker || preference!=='webgpu' || epoch!==workerEpoch)return result;
+    if(!result?.failedWorker || preference==='wasm' || epoch!==workerEpoch)return result;
     gpuFailed=true;
     if(ttsWorker===worker){worker.terminate();ttsWorker=null;}
     setEnginePill(false,'Retrying with CPU/WASM');
@@ -1128,7 +1130,7 @@ async function openPdf(file, id) {
   record('firstCanvasMs', performance.now() - start);
   const extractionStart = performance.now();
   const digest=await hash;
-  const geometryKey='geometry/v42/'+digest;
+  const geometryKey='geometry/v43/'+digest;
   const saved=cache.ephemeralMode?null:await cache.get(geometryKey);
   const geometry=Array.isArray(saved)&&saved.length===doc.numPages&&saved.every((p,i)=>p.pageNumber===i+1&&Array.isArray(p.lines))?saved:null;
   const page1Extracted=geometry?.[0]??await extractPageLines(page1,1);
@@ -1144,7 +1146,7 @@ async function openPdf(file, id) {
   engineBadge.textContent = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
   const signature=()=>JSON.stringify([order,activeReadingRules,captionsOnlySetting,equationModeSetting,
     skipHeadersFootersSetting,skipNotes.checked,fallbackTitle,[...filters.querySelectorAll('input')].map(el=>el.checked)]);
-  const planKey='plan/v42/'+digest;
+  const planKey='plan/v43/'+digest;
   const cachedPlan=geometry?await cache.get(planKey):null;
   if(id!==documentId)return;
   const validPlan=()=>cachedPlan?.signature===signature()&&Array.isArray(cachedPlan?.plan?.chunks)&&

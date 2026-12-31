@@ -34,7 +34,7 @@ const FIGURE_CAPTION_RE = /^(?:fig(?:ure)?\.?\s*\d+[a-z]?)\s*[:.\-—–]/i;
 const TABLE_CAPTION_RE = /^(?:table\s*\d+[a-z]?|tab\.?\s*\d+)\s*[:.\-—–]/i;
 const PAGE_NUM_ONLY_RE = /^(?:page\s*)?[-–—]?\s*\d{1,4}\s*[-–—]?$/i;
 const AFFILIATION_OR_NOISE_RE =
-  /(?:@|university|institute|department\s+of|dept\.?\s+of|faculty\s+of|school\s+of|college\s+of|hospital|laboratory|centre\s+for|center\s+for|orcid|0000-\d{4}|doi:\s*10\.|https?:\/\/|arxiv:\d|©|copyright|preprint|submitted\s+to|published\s+(?:by|in)|cc-by|license|corresponding\s+author|correspondence\s*:|equal\s+contribution|keywords?\s*:|received\s+\d|accepted\s+\d)/i;
+  /(?:@|e-?mail\s*:|university|institute|department\s+of|dept\.?\s+of|faculty\s+of|school\s+of|college\s+of|hospital|laboratory|centre\s+for|center\s+for|orcid|0000-\d{4}|doi:\s*10\.|https?:\/\/|arxiv:\d|©|copyright|preprint|submitted\s+to|published\s+(?:by|in|online)|cc[- ]by|license|corresponding\s+author|correspondence\s*:|equal\s+contribution|keywords?\s*:|received\s+\d|revised\s+\d|accepted\s+\d)/i;
 
 const ABBR_EXPANSIONS = [
   [/\bFig\./gi, 'Figure'],
@@ -84,8 +84,12 @@ export function cleanAcademicText(raw) {
 }
 
 export function prepareSpokenText(displayText) {
-  let spoken = science(displayText)
-    .replace(/(?<![\w^])(\d+(?:\.\d+)?)\s*[-–—−]\s*(\d+(?:\.\d+)?)(\s*%)?/g,(_,a,b,pct)=>a+' to '+b+(pct?' percent':''))
+  // Normalize numeric/percentage ranges BEFORE punctuation/unit stripping!
+  const withRanges = String(displayText || '').replace(
+    /(?<![\w^])(\d+(?:\.\d+)?)\s*[-–—−]\s*(\d+(?:\.\d+)?)(\s*%)?/g,
+    (_, a, b, pct) => `${a} to ${b}${pct ? ' percent' : ''}`,
+  );
+  let spoken = science(withRanges)
     .replace(/(\b[a-zA-Z]{1,3}|\d+)\^([−+-]?\d+)/g,(_,base,n)=>base+(n==='2'?' squared':n==='3'?' cubed':' to the power of '+n.replace(/^[−-]/,'minus ')))
     .replace(/\b([a-zA-Z]{1,3})⁻([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g,(_,unit,n)=>unit+' to the power of minus '+[...n].map(d=>'⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d)).join(''))
     .replace(/\bE\s*=\s*mc²(?![\p{L}\p{N}])/gu, 'E equals m c squared')

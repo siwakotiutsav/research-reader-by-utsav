@@ -2,6 +2,15 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.3.0] - 2026-12-31
+
+### Fixed & Improved (Speed-First Kokoro Playback + Stronger Academic Layout)
+- **Instant Warm Engine & WebGPU-First Fallback:** Loaded `Kokoro-82M-v1.0-ONNX` (`af_heart`) as a warm singleton at startup with silent 1-word kernel compilation across Flutter, `/web`, and `/extension`. On `/web` & `/extension`, requests WebGPU (`powerPreference: "high-performance"`) first, then multi-threaded WASM (`q8`, when cross-origin isolated), then single-threaded WASM (`q8`) with zero `speechSynthesis` fallback. On Windows Desktop, fixed `synthesize()` missing `isWindows` and added DirectML → CUDA → CPU fallback.
+- **Priority 0 Instant Interrupt & 60-Second Concurrent Prefetch:** Pressing Play or clicking any paragraph/sentence immediately cancels stale lookahead, flushes queued future audio while keeping cached chunks warm (`0 ms` replay), skips blocking SQLite writes on click-to-speak, and starts playback immediately while the background producer builds up to **60 seconds ready ahead** (`SpeechBuffer.minTargetMs = 60000`, `maxSegments = 64`, web/extension default `60s`). Guards against delayed Page-1 streaming downgrading a completed multi-page document.
+- **True Column-First Order & Centered Spanning Splits:** Fixed `regions()` (`/web`) and `_regionalOrder` (Flutter) to split bands cleanly around centered solo spanning headers/figures without breaking unequal double columns, and added `col`/`columnIndex` compatibility with spanning-band sorting in `layout-mapper.js` and `VisionLayoutEngine`.
+- **Strict Academic Garbage Filtering & Cache Schema Bump:** Hard-masked every PDF text span whose center or `>= 30%` area falls inside a `Picture`, `Table`, or `Formula` bounding box (preserving `Caption` boxes), unified unnumbered formula replacement to `"See the equation in the paper."`, normalized numeric/percentage ranges (`7–10%` → `"7 to 10 percent"`, `2020–2024` → `"2020 to 2024"`) **before** `science()`/punctuation stripping, added Unicode superscript exponent support (`cm⁻³`, `10^5`, `m²`), expanded Page-1 noise filtering, added explicit XY-Cut fallback diagnostics, and bumped layout cache schema (`v43` on web, `layoutSchemaVersion = 2` on Flutter) so stale cached layouts re-parse automatically.
+- **Extension Parity:** Upgraded `/extension` sidepanel with launch Kokoro warmup, chunk cache, concurrent 60s background producer, Priority-0 interrupt, and lazy Page-1-first multi-page PDF loading.
+
 ## [4.2.1] - 2026-12-31 (web)
 
 - Validate Kokoro warm-up and every clip before playback or storage. Encode mono 24 kHz PCM16 with bounded conversion. Retry failed accelerated inference on CPU, including a watchdog for unresponsive GPU workers.

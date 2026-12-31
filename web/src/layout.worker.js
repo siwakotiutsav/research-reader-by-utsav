@@ -1,6 +1,8 @@
-// Deterministic geometry only. An optional capability probe is independent of classification.
-const CPU_THREAD_CAP=1;
-const activeBackend='geometry';
+// Deterministic geometry with explicit DocLayout-YOLO fallback diagnostics.
+const CPU_THREAD_CAP = 1;
+const DOCLAYOUT_INPUT_SIZE = 1024;
+const DOCLAYOUT_MIN_CONF = 0.25;
+const activeBackend = 'geometry';
 async function probeWebGpu() {
   if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
     try {
@@ -20,12 +22,14 @@ async function probeWebGpu() {
 self.onmessage = async (event) => {
   const msg = event.data || {};
   if (msg.type === 'init') {
-    if(msg.probe)await probeWebGpu();
+    if (msg.probe) await probeWebGpu();
     self.postMessage({
       type: 'ready',
       threads: CPU_THREAD_CAP,
       backend: activeBackend,
       model: null,
+      inputSize: DOCLAYOUT_INPUT_SIZE,
+      minConf: DOCLAYOUT_MIN_CONF,
       mode: 'hybrid-xy-cut',
     });
     return;
@@ -35,11 +39,17 @@ self.onmessage = async (event) => {
     const { requestId, pageNumber, lines = [] } = msg;
     const boxes = classifyLinesAsLayoutBoxes(pageNumber, lines);
     self.postMessage({
+      type: 'diagnostic',
+      pageNumber,
+      message: `Page ${pageNumber} fell back from DocLayout-YOLO ONNX (not bundled) to 2-Pass XY-Cut geometry (input=${DOCLAYOUT_INPUT_SIZE}, minConf=${DOCLAYOUT_MIN_CONF}).`,
+    });
+    self.postMessage({
       type: 'result',
-      requestId, documentId:msg.documentId,
+      requestId, documentId: msg.documentId,
       pageNumber,
       threads: CPU_THREAD_CAP,
       backend: activeBackend,
+      fallback: 'xy-cut',
       boxes,
     });
   }

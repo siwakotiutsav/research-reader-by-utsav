@@ -99,10 +99,14 @@ export async function validatedEngine(candidates, load, report) {
     try {
       return encodeSpeech(await engine.generate(text, options));
     } catch (error) {
-      if (selected.device !== 'webgpu') throw error;
+      if (!candidates.length) throw error;
+      const wasGpu = selected.device === 'webgpu';
       await discard(error);
       // A kernel can succeed at warm-up and fail for another input shape.
-      candidates = candidates.filter((c) => c.device === 'wasm');
+      if (wasGpu) {
+        candidates = candidates.filter((c) => c.device === 'wasm');
+      }
+      if (!candidates.length) throw error;
       await open();
       return encodeSpeech(await engine.generate(text, options));
     }

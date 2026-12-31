@@ -146,10 +146,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
         ? narration.activeDocument
         : await library.loadParsedDocument(widget.paper.id);
     if (parsed != null &&
-        widget.paper.pageCount > 1 &&
-        !parsed.blocks.any((b) => b.pageNumber > 1) &&
+        (parsed.layoutSchemaVersion <
+                ParsedDocument.currentLayoutSchemaVersion ||
+            (widget.paper.pageCount > 1 &&
+                !parsed.blocks.any((b) => b.pageNumber > 1))) &&
         (_treeBytes != null || File(widget.paper.filePath).existsSync())) {
-      // Never get stuck on a Page-1-only preview doc from streaming import!
+      // Never reuse stale layout schema or get stuck on a Page-1-only preview doc!
       parsed = null;
     }
     if (parsed == null &&
@@ -159,6 +161,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       try {
         const extractor = PdfLayoutExtractor();
         const parser = ScientificDocumentParser();
+        var fullParseComplete = false;
         final layout = await extractor.extractFromFile(
           widget.paper.filePath,
           bytes: _treeBytes,
@@ -172,7 +175,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   fallbackTitle: widget.paper.title,
                 )
                 .then((quickDoc) {
-                  if (mounted && _parsedDoc == null) {
+                  if (mounted && !fullParseComplete && _parsedDoc == null) {
                     setState(() => _parsedDoc = quickDoc);
                   }
                 })
@@ -184,6 +187,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           layout: layout,
           fallbackTitle: widget.paper.title,
         );
+        fullParseComplete = true;
         await library.saveParsedDocumentEdits(parsed);
         if (narration.activePaper?.id == widget.paper.id) {
           narration.upgradeToFullDocumentSeamless(

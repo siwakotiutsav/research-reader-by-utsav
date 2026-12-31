@@ -288,8 +288,13 @@ class ParsedDocument {
     this.isTwoColumn = false,
     this.isScanned = false,
     this.pageCount = 0,
+    this.layoutSchemaVersion = currentLayoutSchemaVersion,
     required this.parsedAt,
   });
+
+  /// Bumped whenever layout detection, column splitting, or garbage filtering
+  /// changes so older cached `parsed_documents` rows re-parse automatically.
+  static const int currentLayoutSchemaVersion = 2;
 
   final String paperId;
   final String detectedTitle;
@@ -304,6 +309,7 @@ class ParsedDocument {
   final bool isTwoColumn;
   final bool isScanned;
   final int pageCount;
+  final int layoutSchemaVersion;
   final DateTime parsedAt;
 
   String get extractedFullText => blocks
@@ -320,6 +326,7 @@ class ParsedDocument {
     List<DocumentBlock>? blocks,
     String? detectedTitle,
     String? detectedAbstract,
+    int? layoutSchemaVersion,
   }) {
     return ParsedDocument(
       paperId: paperId,
@@ -335,6 +342,7 @@ class ParsedDocument {
       isTwoColumn: isTwoColumn,
       isScanned: isScanned,
       pageCount: pageCount,
+      layoutSchemaVersion: layoutSchemaVersion ?? this.layoutSchemaVersion,
       parsedAt: parsedAt,
     );
   }
@@ -353,6 +361,7 @@ class ParsedDocument {
     'isTwoColumn': isTwoColumn,
     'isScanned': isScanned,
     'pageCount': pageCount,
+    'layoutSchemaVersion': layoutSchemaVersion,
     'parsedAt': parsedAt.toIso8601String(),
   });
 
@@ -380,6 +389,7 @@ class ParsedDocument {
       isTwoColumn: json['isTwoColumn'] as bool? ?? false,
       isScanned: json['isScanned'] as bool? ?? false,
       pageCount: json['pageCount'] as int? ?? 0,
+      layoutSchemaVersion: (json['layoutSchemaVersion'] as num?)?.toInt() ?? 0,
       parsedAt:
           DateTime.tryParse(json['parsedAt'] as String? ?? '') ??
           DateTime.now(),

@@ -18,7 +18,7 @@ export function regions(rows) {
     if (!cut) return lines;
     found=true;
     const left=split(lines.filter(l=>l.right<=cut+.002),depth+1);
-    const right=split(lines.filter(l=>l.right>cut+.002),depth+1);
+    const right=split(lines.filter(l=>l.left>=cut-.002),depth+1);
     const offset=1+Math.max(...left.map(l=>l.col??0));
     return [...left.map(l=>({...l,col:l.col??0})), ...right.map(l=>({...l,col:offset+(l.col??0)}))];
   }
@@ -27,7 +27,16 @@ export function regions(rows) {
     const detached=band.length && l.top-band.at(-1).bottom>1.25*(l.bottom-l.top) &&
       /^(fig(?:ure)?\.?\s*\d|table\s*\d)/i.test(l.text) &&
       !rows.some(other=>other!==l&&Math.abs(other.top-l.top)<(l.bottom-l.top)*.6);
-    if (detached || l.right-l.left>.69 || (l.left<.39 && l.right>.61 && /^(fig(?:ure)?\.?\s*\d|table\s*\d|\|)/i.test(l.text))) {
+    const hasRowSibling = rows.some(
+      (other) => other !== l && Math.abs(other.top - l.top) < (l.bottom - l.top) * 0.6,
+    );
+    const spansCenter =
+      !hasRowSibling &&
+      l.left < 0.45 &&
+      l.right > 0.55 &&
+      l.right - l.left > 0.52 &&
+      Math.abs((l.left + l.right) / 2 - 0.5) < 0.12;
+    if (detached || spansCenter || l.right-l.left>.69 || (l.left<.39 && l.right>.61 && /^(fig(?:ure)?\.?\s*\d|table\s*\d|\|)/i.test(l.text))) {
       out.push(...split(band),l);
       band.length=0;
     } else band.push(l);
@@ -92,14 +101,16 @@ export function explainEquation(text){
   const label=number?'Equation '+number[1]:'This equation';
   if(/∑|\\sum\b/.test(core))return label+' contains a sum.';
   if(/∫|\\int\b/.test(core))return label+' contains an integral.';
-  return number?'See equation '+number[1]+' in the paper.':'See the displayed equation in the paper.';
+  return number?'See equation '+number[1]+' in the paper.':'See the equation in the paper.';
 }
 
 // Compare baselines in page coordinates before PDF.js items become lines.
 export function cleanRaisedSpans(items) {
+  const supMap={'⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9','⁻':'-','⁺':'+'};
+  const normSup=s=>[...s].map(c=>supMap[c]??c).join('');
   const removed=new Set(), powers=new Map();
   for (const mark of items) {
-    const t=mark.text.trim();
+    const t=normSup(mark.text.trim());
     if(!/^[+−-]?\d+(?:\s*[,–—−-]\s*\d+)*$/.test(t))continue;
     let base;
     for(const candidate of items){
@@ -109,7 +120,7 @@ export function cleanRaisedSpans(items) {
       if(!base||candidate.right>base.right)base=candidate;
     }
     if(!base)continue;
-    if(/(?:\b(?:[a-zA-Z]|cm|mm|km|nm|µm|kg|mol)|\d|\))$/.test(base.text.trimEnd())&&/^[+−-]?\d+$/.test(t))powers.set(base,'^'+t);
+    if(/(?:\b(?:[a-zA-Z]|cm|mm|km|nm|µm|μm|kg|mol)|\d|\))$/.test(base.text.trimEnd())&&/^[+−-]?\d+$/.test(t))powers.set(base,'^'+t);
     removed.add(mark);
   }
   return items.filter(i=>!removed.has(i)).map(i=>powers.has(i)?{...i,text:i.text.trimEnd()+powers.get(i)}:i);

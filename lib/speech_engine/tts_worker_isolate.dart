@@ -542,6 +542,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
 
     final tuning = OrtXnnpackTuningConfig.forHardware(
       isAndroid: Platform.isAndroid,
+      isWindows: Platform.isWindows,
       availableProcessors: Platform.numberOfProcessors,
       useExperimentalNnapi: useExperimentalNnapi,
       configuredWorkers: _configuredWorkers,
@@ -761,6 +762,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
 
         final providersToTry = <String>[
           desiredProvider,
+          if (Platform.isWindows && desiredProvider == 'directml') 'cuda',
           if (desiredProvider != 'cpu') 'cpu',
         ];
         Object? lastErr;

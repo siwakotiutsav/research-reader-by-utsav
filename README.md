@@ -2,7 +2,13 @@
 
 Read a paper in its original PDF while listening to local narration. The native Flutter app includes a searchable library. The web companion runs in your browser. Both use Kokoro v1.0 with Heart as the preferred voice.
 
-> **Web** `4.2.1` · **Native and extension** `4.2.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Web, Native & Extension** `4.3.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+
+## New in 4.3.0
+
+- **Instant Warm Engine, Priority 0 Interrupt & 60s Prefetch:** Kokoro (`af_heart`) warms up once at launch across Flutter, `/web`, and `/extension` with WebGPU (`high-performance`) → multi-threaded WASM `q8` → single-threaded WASM `q8` on web/extension and DirectML → CUDA → CPU on Windows Desktop. Clicking any paragraph immediately cancels stale lookahead, plays with zero upfront multi-chunk wait, and builds up to **60 seconds ready ahead** (with `0 ms` replay cache).
+- **Stronger Academic Layout & Filtering:** Splits columns cleanly below centered spanning titles/figures, hard-masks spans inside `Picture`/`Table` boxes (`>= 30%` area or center, keeping captions), unifies formula pointers to `"See the equation in the paper."`, normalizes numeric/percentage ranges before punctuation stripping (`7–10%` → `"7 to 10 percent"`), logs explicit XY-Cut fallback diagnostics, and bumps layout cache schema (`v43` / `layoutSchemaVersion = 2`).
+- **Extension Parity:** Side Panel now warms Kokoro at launch, runs a concurrent 60s background producer, caches replay chunks, and loads multi-page PDFs lazily Page-1-first.
 
 ## Web narration hotfix 4.2.1
 
@@ -54,25 +60,25 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 
 ### 2. Native Desktop & Android Installers
 
-For a single installer, use GitHub Releases. To download all nine 4.2.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
+For a single installer, use GitHub Releases. To download all nine 4.3.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
 
 ```sh
-oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:4.2.0
+oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:4.3.0
 sha256sum -c SHA256SUMS.txt
 ```
 
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-4.2.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-4.3.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-4.2.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-4.3.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-4.2.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-4.3.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-4.2.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-4.2.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
-- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-4.2.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-4.3.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-4.3.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-4.3.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
 
 ### 3. Voice setup
 

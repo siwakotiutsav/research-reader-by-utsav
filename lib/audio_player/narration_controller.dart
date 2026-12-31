@@ -127,7 +127,7 @@ class ResearchAudioHandler extends BaseAudioHandler {
 /// - Persistent singleton [TtsWorkerIsolate] for Kokoro-ONNX (`af_heart`) / Piper
 ///   (loaded once, cached in memory; switching Kokoro voices never reloads)
 /// - Priority 0 instant start (zero upfront buffer wait on Play or tap-to-read)
-/// - Concurrent producer-consumer lookahead keeping ~30s / 4 chunks ready ahead
+/// - Concurrent producer-consumer lookahead keeping up to **60s** ready ahead
 /// - Local WAV caching, Full-Paper WAV export, and SQLite progress restore
 class NarrationController extends ChangeNotifier {
   NarrationController({
@@ -407,8 +407,8 @@ class NarrationController extends ChangeNotifier {
     }
   }
 
-  /// Concurrent producer loop: keeps ~30 seconds / 4 chunks synthesized ahead
-  /// of playback without ever blocking the currently playing audio chunk.
+  /// Concurrent producer loop: keeps up to **60 seconds** / **4 chunks**
+  /// synthesized ahead of playback without ever blocking the active chunk.
   void _fillReserve({bool opening = false}) {
     if (!_useConcurrentReserve ||
         _fill != null ||
@@ -1222,6 +1222,11 @@ class NarrationController extends ChangeNotifier {
     required ParsedDocument pageOneDocument,
     bool autoPlay = false,
   }) async {
+    if (_activePaper?.id == quickPaper.id &&
+        _activeDocument != null &&
+        _activeDocument!.blocks.any((b) => b.pageNumber > 1)) {
+      return;
+    }
     final load = ++_loadId;
     await stop(persist: false);
     if (load != _loadId || _isDisposed) return;
@@ -1421,7 +1426,7 @@ class NarrationController extends ChangeNotifier {
 
   /// Priority 0 instant start: cancels stale lookahead on jumps, synthesizes
   /// ONLY the current target chunk immediately, starts speaking the moment it
-  /// finishes, and kicks off the ~30s concurrent producer right behind it.
+  /// finishes, and kicks off the **60s** concurrent producer right behind it.
   Future<void> playCurrentSegment({
     bool keepReserve = false,
     bool advancing = false,
@@ -1438,14 +1443,16 @@ class NarrationController extends ChangeNotifier {
     final hasInstantCachedWav = alreadyBakedFile != null;
 
     final preservedLookahead = <int, File>{};
-    for (
-      var i = _currentIndex + 1;
-      i <= _currentIndex + lookaheadWindowSize;
-      i++
-    ) {
-      final f = _prefetchRingBuffer[i];
-      if (f != null) {
-        preservedLookahead[i] = f;
+    if (keepReserve || advancing) {
+      for (
+        var i = _currentIndex + 1;
+        i <= _currentIndex + lookaheadWindowSize;
+        i++
+      ) {
+        final f = _prefetchRingBuffer[i];
+        if (f != null) {
+          preservedLookahead[i] = f;
+        }
       }
     }
     if ((keepReserve || preparingOpening) &&
@@ -1487,11 +1494,8 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (hasInstantCachedWav) {
-        unawaited(_persistProgress().catchError((Object _) {}));
-      } else {
-        await _persistProgress();
-      }
+      // Never block Priority-0 click-to-speak on SQLite disk I/O.
+      unawaited(_persistProgress().catchError((Object _) {}));
       if (token != _playbackSessionToken || cancelToken.isCancelled) return;
 
       final segment = _queue[_currentIndex];
@@ -1538,6 +1542,21 @@ class NarrationController extends ChangeNotifier {
           if (wavFile != null) {
             _prebakedIndices.add(_currentIndex);
             _bakedChunkWavs[_currentIndex] = wavFile;
+            _prefetchRingBuffer.remove(_currentIndex);
+            var measuredMs = _reserve.durations[_currentIndex] ?? 0;
+            if (measuredMs <= 0) {
+              try {
+                measuredMs = SpeechBuffer.wavDurationMs(
+                  await wavFile.readAsBytes(),
+                );
+                if (measuredMs > 0) {
+                  _reserve.recordDuration(_currentIndex, measuredMs);
+                }
+              } catch (_) {}
+            }
+            if (measuredMs > 0) {
+              _segmentDuration = Duration(milliseconds: measuredMs);
+            }
             _usingNativeEngine = false;
             if (enablePlatformAudio && _audioPlayer != null) {
               final primed =
@@ -1548,9 +1567,9 @@ class NarrationController extends ChangeNotifier {
                 _standby = null;
                 _standbyPath = null;
                 _primed = false;
-                _segmentDuration = Duration(
-                  milliseconds: _reserve.durations[_currentIndex] ?? 0,
-                );
+                if (measuredMs > 0) {
+                  _segmentDuration = Duration(milliseconds: measuredMs);
+                }
                 unawaited(previous.dispose().catchError((Object _) {}));
               }
               await _audioPlayer!.setVolume(_settings.volume.clamp(0.0, 1.0));
@@ -1572,6 +1591,15 @@ class NarrationController extends ChangeNotifier {
               }
             }
             _status = PlaybackStatus.playing;
+            // Expose already-cached lookahead chunks immediately for 0ms transitions & accurate ready pill
+            for (
+              var i = _currentIndex + 1;
+              i <= _currentIndex + lookaheadWindowSize && i < _queue.length;
+              i++
+            ) {
+              final cached = _bakedChunkWavs[i];
+              if (cached != null) _prefetchRingBuffer[i] = cached;
+            }
             unawaited(_primeNext());
             _updateMediaSession();
             notifyListeners();

@@ -242,10 +242,10 @@ void main() {
 
   group('v4.0.0 Instant Priority 0 & Lean ReadingRules', () {
     test(
-      'SpeechBuffer has zero upfront buffer gate and 30s / 4-chunk lookahead',
+      'SpeechBuffer has zero upfront buffer gate and 60s / 4-chunk lookahead',
       () {
         expect(SpeechBuffer.openingMs, 0);
-        expect(SpeechBuffer.minTargetMs, 30000);
+        expect(SpeechBuffer.minTargetMs, 60000);
         expect(SpeechBuffer.minChunksAhead, 4);
       },
     );

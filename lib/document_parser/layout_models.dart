@@ -60,9 +60,31 @@ List<ExtractedTextSpan> cleanRaisedSpans(List<ExtractedTextSpan> source) {
   final items = [...source]..sort((a, b) => a.left.compareTo(b.left));
   final powers = <ExtractedTextSpan, String>{};
   final removed = <ExtractedTextSpan>{};
+  String normalizeSup(String raw) {
+    const map = {
+      '⁰': '0',
+      '¹': '1',
+      '²': '2',
+      '³': '3',
+      '⁴': '4',
+      '⁵': '5',
+      '⁶': '6',
+      '⁷': '7',
+      '⁸': '8',
+      '⁹': '9',
+      '⁻': '-',
+      '⁺': '+',
+    };
+    final buf = StringBuffer();
+    for (final ch in raw.split('')) {
+      buf.write(map[ch] ?? ch);
+    }
+    return buf.toString();
+  }
+
   for (var i = 0; i < items.length; i++) {
     final mark = items[i];
-    final token = mark.text.trim();
+    final token = normalizeSup(mark.text.trim());
     if (!RegExp(r'^[+−-]?\d+(?:\s*[,–—−-]\s*\d+)*$').hasMatch(token)) continue;
     ExtractedTextSpan? base;
     for (var j = i - 1; j >= 0; j--) {
@@ -84,7 +106,7 @@ List<ExtractedTextSpan> cleanRaisedSpans(List<ExtractedTextSpan> source) {
     if (base == null) continue;
     final prev = base.text.trimRight();
     final power =
-        RegExp(r'(?:\b(?:[a-zA-Z]|cm|mm|km|nm|µm|kg|mol)|\d|\))$')
+        RegExp(r'(?:\b(?:[a-zA-Z]|cm|mm|km|nm|µm|μm|kg|mol)|\d|\))$')
             .hasMatch(prev) &&
         RegExp(r'^[+−-]?\d+$').hasMatch(token);
     if (power) {

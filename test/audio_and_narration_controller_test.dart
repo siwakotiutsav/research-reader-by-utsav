@@ -368,9 +368,9 @@ void main() {
     for (var i = 0; i < 100; i++) {
       buffer.observe(i, 1000, 200);
     }
-    expect(buffer.targetMs, 30000);
+    expect(buffer.targetMs, 60000);
     expect(buffer.contiguousMs(0, 100, (i) => i != 2), 2000);
-    expect(buffer.contiguousMs(0, 100, (_) => true), 32000);
+    expect(buffer.contiguousMs(0, 100, (_) => true), 64000);
     for (var i = 0; i < 10; i++) {
       buffer.observe(i, 1000, 1200);
     }
