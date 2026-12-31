@@ -988,8 +988,10 @@ class NarrationController extends ChangeNotifier {
         _isDisposed ||
         _usingNativeEngine ||
         !isPlaying ||
-        !(_settings.smartPreparation || _settings.downloadFullAudioForOffline))
+        !(_settings.smartPreparation ||
+            _settings.downloadFullAudioForOffline)) {
       return;
+    }
     final next = _bakedChunkWavs[_currentIndex + 1];
     if (next == null || next.path == _standbyPath) return;
     _dropStandby();
@@ -1653,8 +1655,9 @@ class NarrationController extends ChangeNotifier {
         _reserve.recordDuration(chunkIndex, done.durationMs);
         return done.file;
       }
-      if (cancelToken?.isCancelled == true || epoch != _cacheVoiceEpoch)
+      if (cancelToken?.isCancelled == true || epoch != _cacheVoiceEpoch) {
         return null;
+      }
     }
     final share = Completer<({File file, int durationMs})?>();
     _syntheses[sharedKey] = share.future;
@@ -1712,8 +1715,9 @@ class NarrationController extends ChangeNotifier {
       return saved;
     } finally {
       if (!share.isCompleted) share.complete(null);
-      if (identical(_syntheses[sharedKey], share.future))
+      if (identical(_syntheses[sharedKey], share.future)) {
         _syntheses.remove(sharedKey);
+      }
     }
   }
 
