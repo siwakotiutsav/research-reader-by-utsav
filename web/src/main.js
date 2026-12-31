@@ -476,13 +476,17 @@ function setEnginePill(ready, detailText) {
   }
 }
 
-function showKokoroError(message) {
+let lastPlaybackError = false;
+function showKokoroError(message, { playback = false } = {}) {
+  lastPlaybackError = playback;
   const banner = document.getElementById('kokoro-error-banner');
   const txt = document.getElementById('kokoro-error-text');
   if (txt) txt.textContent = message;
   banner?.classList.remove('hidden');
+  console.error('[RR Audio] ERROR:', message);
 }
 function hideKokoroError() {
+  lastPlaybackError = false;
   document.getElementById('kokoro-error-banner')?.classList.add('hidden');
 }
 let gpuFailed=false;
@@ -491,12 +495,16 @@ function selectedBackend(){
 }
 
 document.getElementById('kokoro-retry-btn')?.addEventListener('click', () => {
+  const shouldReplay = lastPlaybackError && currentChunks.length > 0;
   hideKokoroError();
   gpuFailed=false;
   cancelWorkerQueue();
   ttsWorker?.terminate();
   ttsWorker = null;
   ensureWorker().postMessage({ type: 'init', preference:selectedBackend(), voice: voiceSelect.value });
+  if (shouldReplay) {
+    void playCurrentChunk();
+  }
 });
 
 backendSelect.onchange=()=>{
@@ -513,20 +521,22 @@ function ensureWorker() {
   if (ttsWorker) return ttsWorker;
   ttsWorker = new Worker(new URL('./tts-worker.js', import.meta.url), { type: 'module' });
   const owner=ttsWorker;
-  ttsWorker.onerror = () => {
+  ttsWorker.onerror = (event) => {
     if(owner!==ttsWorker)return;
+    const reason = event?.message || event?.error?.message || 'Worker script failed to load or crashed';
+    console.error('[RR Audio] tts-worker error:', reason, event);
     ttsWorker?.terminate();
     ttsWorker = null;
     const fallback=selectedBackend()==='webgpu';
     if(fallback)gpuFailed=true;
-    for (const resolve of pendingWorkerReqs.values()) resolve({failedWorker:true});
+    for (const resolve of pendingWorkerReqs.values()) resolve({failedWorker:true, error: reason});
     pendingWorkerReqs.clear();
     if(fallback){
       ensureWorker().postMessage({type:'init',preference:'wasm'});
       return;
     }
     engineBadge.textContent = 'Kokoro unavailable';
-    showKokoroError('Kokoro-82M voice worker failed to start. Click Retry or install the Native App for offline Sherpa-ONNX Kokoro.');
+    showKokoroError(`Kokoro-82M voice worker failed: ${reason}. Click Retry Kokoro or install the Native App.`, { playback: currentChunks.length > 0 });
   };
   ttsWorker.onmessage = (event) => {
     if(owner!==ttsWorker)return;
@@ -536,7 +546,7 @@ function ensureWorker() {
     } else if (msg.type === 'status') {
       setEnginePill(false, msg.stage);
     } else if (msg.type === 'ready') {
-      hideKokoroError();
+      if (!lastPlaybackError) hideKokoroError();
       if(msg.loadMs!=null){record('modelLoadMs',msg.loadMs);record('warmupMs',msg.warmupMs);}
       const b = String(msg.backend || 'WASM');
       if(backendSelect.value==='webgpu'&&b.includes('WASM'))gpuFailed=true;
@@ -636,7 +646,10 @@ async function requestSpeech(index,epoch,text,voice){
         resolve(reply);
       }
       pendingWorkerReqs.set(requestId,finish);
-      try{worker.postMessage({type:'synthesize',preference,requestId,epoch,text,voice,speed:1});}
+      try{
+        console.info(`[RR Audio] t1=chunkQueued idx=${index} req=${requestId} chars=${text.length} voice=${voice} pref=${preference}`);
+        worker.postMessage({type:'synthesize',preference,requestId,epoch,text,voice,speed:1});
+      }
       catch(error){finish({failedWorker:true,error:String(error)});}
     });
     if(!result?.failedWorker || preference==='wasm' || epoch!==workerEpoch)return result;
@@ -679,7 +692,10 @@ function synthesizeChunkCached(index,priority=0){
         record('queueWaitMs',start-requested);
         const res=await requestSpeech(index,epoch,text,voice);
         if(!res?.ok||epoch!==workerEpoch||!isWav(res.wavBuffer)){
-          if(res?.error&&epoch===workerEpoch)showKokoroError('Kokoro could not verify this clip. '+res.error);
+          if(epoch===workerEpoch && !res?.cancelled){
+            const reason = res?.error || (res?.ok ? 'Invalid or silent PCM output' : 'Worker returned empty audio');
+            showKokoroError(`Kokoro could not synthesize this chunk: ${reason}`, { playback: true });
+          }
           return null;
         }
         const elapsed=res.inferenceMs??(performance.now()-start);
@@ -691,6 +707,8 @@ function synthesizeChunkCached(index,priority=0){
         record('generatedMs',duration);
         return res.wavBuffer;
       });
+    } else {
+      console.info(`[RR Audio] t3=cacheHit idx=${index} bytes=${wav.byteLength} durationMs=${durationMs(wav)}`);
     }
     if(!valid()||!isWav(wav))return null;
     if(!firstReady){firstReady=performance.now();record('firstPreparedMs',firstReady-openedAt);}
@@ -923,10 +941,12 @@ async function renderVisualPdfPage(pdfPage, pageNumber) {
   wrapper.appendChild(highlightLayer);
   pdfPagesEl.appendChild(wrapper);
 
-  wrapper.addEventListener('click', (e) => {
+  wrapper.title = 'Double-click any paragraph to read from here';
+  wrapper.addEventListener('dblclick', (e) => {
     const rect = wrapper.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width;
     const ny = (e.clientY - rect.top) / rect.height;
+    console.info(`[RR Audio] t0=pdfDoubleClick page=${pageNumber} nx=${nx.toFixed(3)} ny=${ny.toFixed(3)}`);
     handlePdfTap(pageNumber, nx, ny);
   });
 
@@ -1058,7 +1078,11 @@ async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown =
       const p = document.createElement('p');
       p.className = `text-chunk${idx === 0 ? ' active' : ''}`;
       p.textContent = c.displayText;
-      p.onclick = () => jumpAndPlay(idx);
+      p.title = 'Double-click to read from here';
+      p.ondblclick = () => {
+        console.info(`[RR Audio] t0=textDoubleClick idx=${idx}`);
+        jumpAndPlay(idx);
+      };
       textReaderEl.appendChild(p);
     });
   }
@@ -1234,11 +1258,26 @@ async function openPdf(file, id) {
 // ---------------------------------------------------------------------------
 let context,clock,decoding;
 function unlock(){
-  if(rate()!==1||!window.AudioContext)return;
+  if(rate()!==1||!window.AudioContext)return Promise.resolve(false);
   try{
     context??=new AudioContext();
-    void context.resume().catch(()=>{});
-  }catch{}
+    if(context.state==='suspended'){
+      return context.resume().then(
+        ()=>{
+          console.info(`[RR Audio] AudioContext resumed state=${context.state}`);
+          return context.state==='running';
+        },
+        (err)=>{
+          console.warn('[RR Audio] AudioContext resume rejected:', err);
+          return false;
+        }
+      );
+    }
+    return Promise.resolve(context.state==='running');
+  }catch(err){
+    console.warn('[RR Audio] AudioContext init error:', err);
+    return Promise.resolve(false);
+  }
 }
 async function scheduleMore(){
   const player=clock;
@@ -1324,12 +1363,13 @@ function stopAudioElement() {
   }
 }
 
-async function playCurrentChunk() {
+async function playCurrentChunk(unlockPromise = unlock()) {
   if (currentChunks.length === 0) return;
-  unlock(); waiting=false; manual=false; resumeSource='';
+  waiting=false; manual=false; resumeSource='';
   rememberPosition();
   const ticket = ++playId;
   const requested=performance.now();
+  console.info(`[RR Audio] t0=playTrigger idx=${currentIndex} rate=${rate()} chunks=${currentChunks.length}`);
   stopAudioElement();
   isPlaying = true;
   playBtn.textContent = 'Pause';
@@ -1343,6 +1383,7 @@ async function playCurrentChunk() {
   let wavBuf = lookaheadBuffer.get(currentIndex) || null;
   if (wavBuf) {
     lookaheadBuffer.delete(currentIndex);
+    console.info(`[RR Audio] t3=lookaheadHit idx=${currentIndex} bytes=${wavBuf.byteLength} durationMs=${durationMs(wavBuf)}`);
   } else {
     if (endedAt) { underruns++; record('bufferMiss'); }
     wavBuf = await synthesizeChunkCached(currentIndex);
@@ -1352,12 +1393,19 @@ async function playCurrentChunk() {
 
   if (!wavBuf) {
     // Strict Kokoro-only quality policy: never fall back to robotic browser OS voices
-    showKokoroError('Kokoro-82M audio synthesis failed for this chunk. Click Retry Kokoro or download the Native App.');
+    if (!lastPlaybackError) {
+      showKokoroError('Kokoro-82M audio synthesis failed for this chunk. Click Retry Kokoro or download the Native App.', { playback: true });
+    }
     stopPlayback();
     return;
   }
 
-  function started(){
+  await unlockPromise;
+  if (!isPlaying || ticket !== playId) return;
+
+  function started(mode){
+    console.info(`[RR Audio] t4=audioStarted mode=${mode} idx=${currentIndex} ctxState=${context?.state || 'none'} elapsedMs=${Math.round(performance.now()-(endedAt||requested))}`);
+    if (!lastPlaybackError) hideKokoroError();
     record(endedAt?'transitionMs':'playToPlayingMs',performance.now()-(endedAt||requested));
     endedAt=0;
     void fillLookaheadBuffer();
@@ -1372,11 +1420,15 @@ async function playCurrentChunk() {
         currentAudio=clock=new AudioClock(context,advance);
         clock.bytes=wavBuf;
         clock.append(decoded,currentIndex);
-        started();
+        started('AudioClock');
         void scheduleMore();
         return;
       }
-    }catch{if(ticket!==playId)return;record('decodeFailure');}
+    }catch(err){
+      if(ticket!==playId)return;
+      console.warn('[RR Audio] decodeAudioData failed, falling back to HTMLAudio:', err);
+      record('decodeFailure');
+    }
   }
   const blob = new Blob([wavBuf], { type: 'audio/wav' });
   currentAudioUrl = URL.createObjectURL(blob);
@@ -1386,11 +1438,14 @@ async function playCurrentChunk() {
   audio.src = currentAudioUrl;
   audio.preservesPitch=true;
   audio.playbackRate=rate();
-  audio.onplaying=()=>{audio.onplaying=null;if(ticket===playId)started();};
+  audio.onplaying=()=>{audio.onplaying=null;if(ticket===playId)started('HTMLAudio');};
   audio.onended=()=>{if(ticket===playId)advance();};
   try { await currentAudio.play(); }
-  catch {
-    if (ticket === playId) stopPlayback();
+  catch (err) {
+    if (ticket === playId) {
+      showKokoroError(`Audio playback could not start: ${err?.message || err}. Click Listen or Retry Kokoro.`, { playback: true });
+      stopPlayback();
+    }
     return;
   }
   if (ticket !== playId || !isPlaying) return;
@@ -1399,6 +1454,7 @@ async function playCurrentChunk() {
 
 function jumpAndPlay(targetIndex) {
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
+  const unlockPromise = unlock();
   lookaheadCancelled = true;
   lookaheadRunId++;
   // Drop pending speculative jobs but preserve the in-flight, shared kernel.
@@ -1411,7 +1467,7 @@ function jumpAndPlay(targetIndex) {
   endedAt = 0;
   retryAfter=0; filling=true;
   currentIndex = clamped;
-  playCurrentChunk();
+  void playCurrentChunk(unlockPromise);
 }
 
 function stopPlayback() {
@@ -1436,10 +1492,18 @@ playBtn.addEventListener('click', () => {
   } else if (currentAudio && !currentAudio.ended && playBtn.textContent === 'Resume') {
     isPlaying = true;
     playBtn.textContent = 'Pause';
-    manual=false;currentAudio.play().catch(stopPlayback);
+    manual=false;
+    Promise.resolve(currentAudio.play()).then(
+      () => console.info(`[RR Audio] t4=audioResumed idx=${currentIndex}`),
+      (err) => {
+        showKokoroError(`Audio resume failed: ${err?.message || err}. Click Retry Kokoro.`, { playback: true });
+        stopPlayback();
+      },
+    );
     fillLookaheadBuffer();
   } else {
-    playCurrentChunk();
+    const unlockPromise = unlock();
+    void playCurrentChunk(unlockPromise);
   }
 });
 
@@ -1464,7 +1528,7 @@ voiceSelect.addEventListener('change', () => {
   prebakedIndices.clear();
   lookaheadBuffer.clear();
   updatePrebakeBadge();
-  if (wasPlaying) playCurrentChunk();
+  if (wasPlaying) void playCurrentChunk(unlock());
   else if(!offlineBakeCheckbox.checked){manual=false;prepareAhead();}
   else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
     startOptInOfflineDownload(currentIndex);
@@ -1487,7 +1551,10 @@ speedSelect.addEventListener('change',()=>{
       audio.playbackRate=rate();
       audio.currentTime=offset;
       audio.onended=()=>{if(ticket===playId)advance();};
-      if(resume)audio.play().catch(stopPlayback);
+      if(resume)audio.play().catch((err)=>{
+        showKokoroError(`Audio playback failed after speed change: ${err?.message || err}.`, { playback: true });
+        stopPlayback();
+      });
     }
   }
   if(currentAudio===audio)audio.playbackRate=rate();

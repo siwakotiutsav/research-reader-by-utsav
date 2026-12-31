@@ -57,6 +57,8 @@ class _PriorityFakeBackend implements NeuralTtsBackend {
   String get activeExecutionProvider => 'cpu';
   @override
   int get maxConcurrentWorkers => 2;
+  @override
+  String? get lastError => null;
 
   @override
   Future<bool> prewarmModel({

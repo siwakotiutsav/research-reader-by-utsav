@@ -99,6 +99,46 @@ class MiniAudioPlayer extends StatelessWidget {
                             played: narration.playedFraction,
                             ready: narration.readyFraction,
                           ),
+                          if (narration.status == PlaybackStatus.error &&
+                              narration.statusMessage != null)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              color: theme.colorScheme.errorContainer,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.error_outline_rounded,
+                                    size: 18,
+                                    color: theme.colorScheme.onErrorContainer,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      narration.statusMessage!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onErrorContainer,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  FilledButton.tonal(
+                                    onPressed: () =>
+                                        narration.playCurrentSegment(),
+                                    child: const Text('Retry'),
+                                  ),
+                                ],
+                              ),
+                            ),
                           if (narration.isExportingWav)
                             Padding(
                               padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),

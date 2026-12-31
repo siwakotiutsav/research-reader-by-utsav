@@ -90,6 +90,7 @@ abstract class NeuralTtsBackend {
   int get warmupSynthesisCount;
   String get activeExecutionProvider;
   int get maxConcurrentWorkers;
+  String? get lastError => null;
 
   Future<bool> prewarmModel({
     required VoiceProfile profile,
@@ -168,6 +169,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
   int _modelLoadCount = 0;
   bool _isWarmedUp = false;
   int _warmupSynthesisCount = 0;
+  String? _lastError;
   String _activeExecutionProvider = Platform.isAndroid
       ? 'xnnpack'
       : (Platform.isWindows ? 'directml' : 'cpu');
@@ -192,6 +194,9 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
 
   @override
   String get activeExecutionProvider => _activeExecutionProvider;
+
+  @override
+  String? get lastError => _lastError;
 
   @override
   int get maxConcurrentWorkers => resolveParallelWorkerCount(
@@ -485,9 +490,13 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       final resp = await completer.future.timeout(const Duration(seconds: 45));
       if (resp['nativeUnsupported'] == true) {
         _nativeSupported = false;
+        _lastError =
+            resp['error'] as String? ??
+            'Sherpa-ONNX native library unavailable';
         return false;
       }
       if (resp['ok'] == true) {
+        _lastError = null;
         if (resp['reloaded'] == true) _modelLoadCount++;
         if (resp['warmedUp'] == true) {
           _isWarmedUp = true;
@@ -498,8 +507,10 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
         if (usedProvider != null) _activeExecutionProvider = usedProvider;
         return true;
       }
+      _lastError = resp['error'] as String? ?? 'Failed to warm Kokoro model';
       return false;
-    } catch (_) {
+    } catch (e) {
+      _lastError = 'Kokoro warmup failed: $e';
       _pendingRequests.remove(reqId);
       return false;
     }
@@ -519,7 +530,12 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     if (text.trim().isEmpty) return null;
     if (cancelToken?.isCancelled == true) return null;
     final slot0 = await _ensureSlotStarted(0);
-    if (slot0 == null || cancelToken?.isCancelled == true) return null;
+    if (slot0 == null || cancelToken?.isCancelled == true) {
+      if (cancelToken?.isCancelled != true) {
+        _lastError ??= 'Failed to start TTS worker isolate';
+      }
+      return null;
+    }
 
     final reqId = _nextRequestId++;
     final epoch = _activeEpoch;
@@ -590,10 +606,19 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       }
       if (resp['nativeUnsupported'] == true) {
         _nativeSupported = false;
+        _lastError =
+            resp['error'] as String? ??
+            'Sherpa-ONNX native library unavailable';
         return null;
       }
-      if (resp['ok'] != true) return null;
+      if (resp['ok'] != true) {
+        _lastError =
+            resp['error'] as String? ??
+            'Kokoro worker returned failure without details';
+        return null;
+      }
 
+      _lastError = null;
       if (resp['reloaded'] == true) _modelLoadCount++;
       _isWarmedUp = true;
       _loadedModelKey = '${profile.engineType.name}:$modelDir:$desiredProvider';
@@ -601,14 +626,18 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       if (usedProvider != null) _activeExecutionProvider = usedProvider;
 
       final transferable = resp['wavTransferable'] as TransferableTypedData?;
-      if (transferable == null) return null;
+      if (transferable == null) {
+        _lastError = 'Kokoro worker returned empty WAV payload';
+        return null;
+      }
       final wavBytes = transferable.materialize().asUint8List();
       return SynthesizedAudioResult(
         wavBytes: wavBytes,
         sampleRate: resp['sampleRate'] as int? ?? 24000,
         durationMs: resp['durationMs'] as int? ?? 0,
       );
-    } catch (_) {
+    } catch (e) {
+      _lastError = 'Kokoro synthesis error: $e';
       _pendingRequests.remove(reqId);
       return null;
     }
@@ -759,6 +788,35 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
         final resolvedLexiconPath = lexiconName.isNotEmpty
             ? _resolveExistingFile(modelDir, [lexiconName, 'lexicon-us-en.txt'])
             : '';
+
+        if (!File(resolvedModelPath).existsSync() ||
+            File(resolvedModelPath).lengthSync() == 0) {
+          return (
+            ok: false,
+            reloaded: false,
+            provider: activeProvider,
+            error: 'Missing or empty ONNX model file: $resolvedModelPath',
+          );
+        }
+        if (!File(resolvedTokensPath).existsSync() ||
+            File(resolvedTokensPath).lengthSync() == 0) {
+          return (
+            ok: false,
+            reloaded: false,
+            provider: activeProvider,
+            error: 'Missing or empty tokens file: $resolvedTokensPath',
+          );
+        }
+        if (engineType == VoiceEngineType.sherpaKokoro.name &&
+            (!File(resolvedVoicesPath).existsSync() ||
+                File(resolvedVoicesPath).lengthSync() == 0)) {
+          return (
+            ok: false,
+            reloaded: false,
+            provider: activeProvider,
+            error: 'Missing or empty Kokoro voices file: $resolvedVoicesPath',
+          );
+        }
 
         final providersToTry = <String>[
           desiredProvider,

@@ -2,6 +2,16 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.3.1] - 2026-12-31
+
+### Fixed (P0 Audio Playback Audit, Visible Errors & Double-Click Paragraph Jump)
+- **End-to-End Audio Pipeline Fix (`/web`, `/extension`, Flutter):**
+  - On `/web`, awaited `AudioContext.resume()` synchronously inside the user gesture handler (`Play` / `double-click`) so `AudioClock` starts cleanly instead of expiring the gesture and failing silently in `audio.play()`. Surfaced `decodeAudioData()`, `audio.play()`, resume, speed-change, and worker crash reasons visibly in `#kokoro-error-banner` with working **Retry Kokoro** recovery, and preserved lookahead errors even if the active chunk starts playing.
+  - On `/extension`, fixed missing MV3 `"content_security_policy"` (`'wasm-unsafe-eval'`) in Chrome & Firefox manifests, bundled local `ort-wasm-simd-threaded.jsep.{mjs,wasm}` via `env.wasmPaths` (instead of blocked `cdn.jsdelivr.net`), configured `numThreads` via `@huggingface/transformers` `env`, added `worker.onerror`, gapless `AudioClock`, and an inline error banner with **Retry**.
+  - On Flutter (Android / Desktop), added `NeuralTtsBackend.lastError`, verified `model`/`tokens`/`voices` files exist and are non-empty before constructing `OfflineTts` (in both `TtsWorkerIsolate` and `SherpaOnnxTtsEngine`), activated `AudioSession.setActive(true)` before playing, attached `AudioPlayer.onLog` error monitoring, stopped silently falling back to robotic OS TTS when an installed Kokoro model fails synthesis, and added an inline **Retry** error banner in `MiniAudioPlayer`.
+  - Added concise `t0 → t4` diagnostic pipeline logs (`playTrigger`, `chunkQueued`, `synthStart`, `pcmReturned` with sample count + sampleRate, `audioStarted`) across `/web`, `/extension`, and Flutter.
+- **Double-Click / Double-Tap to Jump to Paragraph:** Switched PDF page and text/Markdown paragraph jumps from single-click (`click`/`onTapUp`/`onTap`) to `dblclick` (`/web`) and `onDoubleTap` (Flutter) so scrolling, clicking, and selecting text never interrupt playback accidentally.
+
 ## [4.3.0] - 2026-12-31
 
 ### Fixed & Improved (Speed-First Kokoro Playback + Stronger Academic Layout)

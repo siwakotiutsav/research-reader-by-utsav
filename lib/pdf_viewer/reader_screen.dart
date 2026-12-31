@@ -77,6 +77,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   int _currentPage = 1;
   String? _lastAutoScrolledSegmentKey;
   int? _seenLocate;
+  Offset? _lastDoubleTapLocalPosition;
   final _interaction = Stopwatch();
   void _holdFollow() {
     _interaction
@@ -1044,20 +1045,23 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     ),
                   ),
                 ),
-          // Accurate column-aware tap-to-read hit layer over the PDF page
+          // Accurate column-aware double-tap-to-read hit layer over the PDF page
+          // (single taps/clicks never interrupt playback or switch paragraphs)
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onTapUp: (details) {
-                if (pageRect.width <= 0 || pageRect.height <= 0) return;
-                final nx = (details.localPosition.dx / pageRect.width).clamp(
-                  0.0,
-                  1.0,
-                );
-                final ny = (details.localPosition.dy / pageRect.height).clamp(
-                  0.0,
-                  1.0,
-                );
+              onDoubleTapDown: (details) {
+                _lastDoubleTapLocalPosition = details.localPosition;
+              },
+              onDoubleTap: () {
+                final pos = _lastDoubleTapLocalPosition;
+                if (pos == null ||
+                    pageRect.width <= 0 ||
+                    pageRect.height <= 0) {
+                  return;
+                }
+                final nx = (pos.dx / pageRect.width).clamp(0.0, 1.0);
+                final ny = (pos.dy / pageRect.height).clamp(0.0, 1.0);
                 context.read<NarrationController>().playFromPdfTap(
                   pageNumber: page.pageNumber,
                   normalizedX: nx,
@@ -1352,7 +1356,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(10),
-                  onTap: () => narration.playFromBlockIndex(block.index),
+                  onDoubleTap: () => narration.playFromBlockIndex(block.index),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,

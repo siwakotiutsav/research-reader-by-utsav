@@ -77,7 +77,7 @@ test('v4.2.1 WebGPU requests high-performance adapter & Settings tab exposes all
   const mainJs = readFileSync(resolve('src/main.js'), 'utf8');
   const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
 
-  assert.equal(pkg.version, '4.3.0');
+  assert.equal(pkg.version, '4.3.1');
   assert.ok(ttsWorker.includes("powerPreference: 'high-performance'"));
   assert.ok(layoutWorker.includes("powerPreference: 'high-performance'"));
   assert.ok(extWorker.includes("powerPreference: 'high-performance'"));

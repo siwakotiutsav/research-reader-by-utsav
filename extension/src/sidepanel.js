@@ -19,6 +19,7 @@ import {
 } from './extractor.js';
 import { applyMicroChunkStart, durationMs } from '../../web/src/reserve.js';
 import { isWav } from '../../web/src/pcm.js';
+import { AudioClock } from '../../web/src/session.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -30,7 +31,10 @@ let currentIndex = 0;
 let activeTheme = DEFAULT_THEME_MODE;
 let activePalette = DEFAULT_PALETTE_ID;
 let isPlaying = false;
-let currentAudio = new Audio();
+let audioCtx = null;
+let clock = null;
+const mediaAudio = new Audio();
+let currentAudio = null;
 let currentAudioUrl = null;
 let worker = null;
 let workerEpoch = 1;
@@ -39,11 +43,15 @@ let producerRunId = 0;
 let isProducing = false;
 let playTicket = 0;
 let docLoadId = 0;
+let lastPlaybackError = false;
 const pendingReqs = new Map();
 const lookahead = new Map();
 const chunkCache = new Map(); // voice::spokenText -> WAV ArrayBuffer
 
 const statusEl = document.getElementById('ext-status');
+const errorBannerEl = document.getElementById('ext-error-banner');
+const errorTextEl = document.getElementById('ext-error-text');
+const retryBtn = document.getElementById('ext-retry-btn');
 const titleEl = document.getElementById('ext-title');
 const captionEl = document.getElementById('ext-caption');
 const readyPillEl = document.getElementById('ext-ready-pill');
@@ -51,6 +59,39 @@ const playBtn = document.getElementById('ext-play-btn');
 const paletteSel = document.getElementById('ext-palette');
 const themeBtn = document.getElementById('ext-theme-btn');
 const skipFootnotesEl = document.getElementById('ext-skip-footnotes');
+
+function showError(message, { playback = false } = {}) {
+  lastPlaybackError = playback;
+  statusEl.textContent = `Error: ${message}`;
+  if (errorTextEl) errorTextEl.textContent = message;
+  errorBannerEl?.classList.remove('hidden');
+  console.error('[RR Audio] Extension ERROR:', message);
+}
+
+function hideError() {
+  lastPlaybackError = false;
+  errorBannerEl?.classList.add('hidden');
+}
+
+function unlockAudioContext() {
+  if (!window.AudioContext) return Promise.resolve(false);
+  try {
+    audioCtx ??= new AudioContext();
+    if (audioCtx.state === 'suspended') {
+      return audioCtx.resume().then(
+        () => audioCtx.state === 'running',
+        (err) => {
+          console.warn('[RR Audio] AudioContext resume failed:', err);
+          return false;
+        },
+      );
+    }
+    return Promise.resolve(audioCtx.state === 'running');
+  } catch (err) {
+    console.warn('[RR Audio] AudioContext unavailable:', err);
+    return Promise.resolve(false);
+  }
+}
 
 for (const p of SITE_PALETTES) {
   const o = document.createElement('option');
@@ -81,12 +122,26 @@ function rememberCached(key, wav) {
 function ensureWorker() {
   if (worker) return worker;
   worker = new Worker(new URL('./tts-worker.js', import.meta.url), { type: 'module' });
+  const owner = worker;
+  worker.onerror = (event) => {
+    if (owner !== worker) return;
+    const reason = event?.message || event?.error?.message || 'TTS worker failed to load';
+    worker?.terminate();
+    worker = null;
+    for (const r of pendingReqs.values()) r({ ok: false, error: reason });
+    pendingReqs.clear();
+    showError(`Kokoro worker failed: ${reason}`, { playback: currentChunks.length > 0 });
+  };
   worker.onmessage = (ev) => {
+    if (owner !== worker) return;
     const msg = ev.data || {};
     if (msg.type === 'status') statusEl.textContent = msg.stage;
-    else if (msg.type === 'ready') statusEl.textContent = `Kokoro Ready (${msg.backend})`;
-    else if (msg.type === 'error') statusEl.textContent = `Kokoro Error: ${msg.error}`;
-    else if (msg.type === 'result') {
+    else if (msg.type === 'ready') {
+      if (!lastPlaybackError) hideError();
+      statusEl.textContent = `Kokoro Ready (${msg.backend})`;
+    } else if (msg.type === 'error') {
+      showError(`Kokoro failed to initialize: ${msg.error}`, { playback: currentChunks.length > 0 });
+    } else if (msg.type === 'result') {
       const r = pendingReqs.get(msg.requestId);
       if (r) { pendingReqs.delete(msg.requestId); r(msg); }
     }
@@ -94,6 +149,19 @@ function ensureWorker() {
   worker.postMessage({ type: 'init', voice: 'af_heart' });
   return worker;
 }
+
+retryBtn?.addEventListener('click', () => {
+  const shouldReplay = lastPlaybackError && currentChunks.length > 0;
+  hideError();
+  cancelWorkerQueue();
+  worker?.terminate();
+  worker = null;
+  ensureWorker();
+  if (shouldReplay) {
+    const unlockPromise = unlockAudioContext();
+    void playCurrent(unlockPromise);
+  }
+});
 
 // Pre-warm singleton Kokoro engine + silent 1-word kernel compile on launch!
 ensureWorker();
@@ -109,14 +177,18 @@ function cancelWorkerQueue() {
 
 async function synthChunk(idx, expectedEpoch = workerEpoch) {
   const chunk = currentChunks[idx];
-  if (!chunk) return null;
+  if (!chunk) return { wav: null, error: 'Missing chunk' };
   const key = cacheKeyFor(chunk);
   const hit = chunkCache.get(key);
-  if (isWav(hit)) return hit;
+  if (isWav(hit)) {
+    console.info(`[RR Audio] t3=extCacheHit idx=${idx} durationMs=${durationMs(hit)}`);
+    return { wav: hit, error: null };
+  }
 
   const w = ensureWorker();
   const reqId = nextReqId++;
   const epoch = expectedEpoch;
+  console.info(`[RR Audio] t1=extChunkQueued idx=${idx} req=${reqId} chars=${chunk.spokenText.length}`);
   const res = await new Promise((resolve) => {
     pendingReqs.set(reqId, resolve);
     w.postMessage({
@@ -128,17 +200,18 @@ async function synthChunk(idx, expectedEpoch = workerEpoch) {
       speed: 1.0,
     });
   });
-  if (epoch !== workerEpoch || res?.cancelled) return null;
+  if (epoch !== workerEpoch || res?.cancelled) return { wav: null, cancelled: true, error: null };
   if (res?.ok && isWav(res.wavBuffer)) {
     rememberCached(key, res.wavBuffer);
-    return res.wavBuffer;
+    return { wav: res.wavBuffer, error: null };
   }
-  return null;
+  return { wav: null, error: res?.error || 'Invalid or empty PCM output from Kokoro' };
 }
 
 function getActiveRemainingMs() {
-  if (!currentAudio || !Number.isFinite(currentAudio.duration)) return 0;
-  return Math.max(0, Math.round((currentAudio.duration - currentAudio.currentTime) * 1000));
+  const src = clock || currentAudio;
+  if (!src || !Number.isFinite(src.duration)) return 0;
+  return Math.max(0, Math.round((src.duration - src.currentTime) * 1000));
 }
 
 function getBufferAheadMs() {
@@ -178,16 +251,51 @@ async function startBackgroundProducer() {
         nextIdx++;
       }
       if (nextIdx >= currentChunks.length) break;
-      const wav = await synthChunk(nextIdx, epoch);
-      if (!isPlaying || runId !== producerRunId || epoch !== workerEpoch) break;
+      const { wav, cancelled } = await synthChunk(nextIdx, epoch);
+      if (cancelled || !isPlaying || runId !== producerRunId || epoch !== workerEpoch) break;
       if (!wav) break;
       if (nextIdx > currentIndex) {
         lookahead.set(nextIdx, wav);
         updateReadyPill();
+        void scheduleClockMore();
       }
     }
   } finally {
     if (runId === producerRunId) isProducing = false;
+  }
+}
+
+async function scheduleClockMore() {
+  const player = clock;
+  if (!player || !isPlaying || !audioCtx || audioCtx.state !== 'running') return;
+  try {
+    while (clock === player && player.nodes.length && player.nodes.length < 3) {
+      const next = player.nodes.at(-1).index + 1;
+      const bytes = lookahead.get(next);
+      if (!bytes) return;
+      const buffer = await audioCtx.decodeAudioData(bytes.slice(0));
+      if (clock !== player || !player.nodes.length) return;
+      player.append(buffer, next);
+    }
+  } catch (err) {
+    console.warn('[RR Audio] Extension decodeAudioData schedule error:', err);
+  }
+}
+
+function stopAudioSources() {
+  if (clock) {
+    clock.stop();
+    clock = null;
+  }
+  if (currentAudio === mediaAudio) {
+    mediaAudio.pause();
+    mediaAudio.onended = null;
+    mediaAudio.onplaying = null;
+  }
+  currentAudio = null;
+  if (currentAudioUrl) {
+    URL.revokeObjectURL(currentAudioUrl);
+    currentAudioUrl = null;
   }
 }
 
@@ -202,9 +310,11 @@ function setLoaded(result) {
   updateReadyPill();
 }
 
-async function playCurrent() {
+async function playCurrent(unlockPromise = unlockAudioContext()) {
   if (!currentChunks.length) return;
   const myTicket = ++playTicket;
+  console.info(`[RR Audio] t0=extPlayTrigger idx=${currentIndex}`);
+  stopAudioSources();
   isPlaying = true;
   playBtn.textContent = 'Pause';
   const chunk = currentChunks[currentIndex];
@@ -215,32 +325,75 @@ async function playCurrent() {
   lookahead.delete(currentIndex);
   updateReadyPill();
 
+  let synthError = null;
   if (!wav) {
-    wav = await synthChunk(currentIndex, workerEpoch);
+    const out = await synthChunk(currentIndex, workerEpoch);
+    if (out.cancelled) return;
+    wav = out.wav;
+    synthError = out.error;
   }
   if (!isPlaying || myTicket !== playTicket) return;
 
   if (!wav) {
-    statusEl.textContent = 'Kokoro unavailable — retry or open the Native App.';
+    showError(synthError || 'Kokoro synthesis returned no audio.', { playback: true });
     stop();
     return;
   }
 
-  if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
-  currentAudioUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
-  currentAudio.src = currentAudioUrl;
-  currentAudio.ontimeupdate = updateReadyPill;
-  currentAudio.onended = () => {
-    if (isPlaying && myTicket === playTicket && currentIndex < currentChunks.length - 1) {
+  await unlockPromise;
+  if (!isPlaying || myTicket !== playTicket) return;
+
+  const advance = (next) => {
+    if (!isPlaying || myTicket !== playTicket) return;
+    if (next != null && next < currentChunks.length) {
+      currentIndex = next;
+      lookahead.delete(next);
+      captionEl.textContent = currentChunks[next].displayText;
+      updateReadyPill();
+      void scheduleClockMore();
+      void startBackgroundProducer();
+    } else if (currentIndex < currentChunks.length - 1) {
       currentIndex++;
-      void playCurrent();
-    } else if (myTicket === playTicket) {
+      void playCurrent(unlockAudioContext());
+    } else {
       stop();
     }
   };
-  await currentAudio.play().catch(() => {
-    if (myTicket === playTicket) stop();
-  });
+
+  if (audioCtx && audioCtx.state === 'running') {
+    try {
+      const decoded = await audioCtx.decodeAudioData(wav.slice(0));
+      if (!isPlaying || myTicket !== playTicket) return;
+      clock = new AudioClock(audioCtx, advance);
+      currentAudio = clock;
+      clock.append(decoded, currentIndex);
+      console.info(`[RR Audio] t4=extAudioStarted mode=AudioClock idx=${currentIndex} ctxState=${audioCtx.state}`);
+      if (!lastPlaybackError) hideError();
+      updateReadyPill();
+      void scheduleClockMore();
+      void startBackgroundProducer();
+      return;
+    } catch (err) {
+      console.warn('[RR Audio] Extension AudioClock fallback to Audio element:', err);
+    }
+  }
+
+  currentAudioUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+  currentAudio = mediaAudio;
+  mediaAudio.src = currentAudioUrl;
+  mediaAudio.ontimeupdate = updateReadyPill;
+  mediaAudio.onended = () => advance();
+  try {
+    await mediaAudio.play();
+    console.info(`[RR Audio] t4=extAudioStarted mode=HTMLAudio idx=${currentIndex}`);
+    if (!lastPlaybackError) hideError();
+  } catch (err) {
+    if (myTicket === playTicket) {
+      showError(`Browser blocked or failed audio playback: ${err?.message || err}`, { playback: true });
+      stop();
+    }
+    return;
+  }
   if (!isPlaying || myTicket !== playTicket) return;
   updateReadyPill();
 
@@ -253,21 +406,28 @@ function stop() {
   isPlaying = false;
   producerRunId++;
   isProducing = false;
-  currentAudio.pause();
+  stopAudioSources();
   playBtn.textContent = 'Listen';
   updateReadyPill();
 }
 
 function jumpAndPlay(idx) {
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, idx));
+  const unlockPromise = unlockAudioContext();
   // Priority 0 instant interrupt: cancel stale lookahead, flush future queue, keep model & chunkCache warm
   cancelWorkerQueue();
   lookahead.clear();
   currentIndex = clamped;
-  void playCurrent();
+  void playCurrent(unlockPromise);
 }
 
-playBtn.onclick = () => (isPlaying ? stop() : void playCurrent());
+playBtn.onclick = () => {
+  if (isPlaying) stop();
+  else {
+    const unlockPromise = unlockAudioContext();
+    void playCurrent(unlockPromise);
+  }
+};
 document.getElementById('ext-prev-btn').onclick = () => { if (currentIndex > 0) jumpAndPlay(currentIndex - 1); };
 document.getElementById('ext-next-btn').onclick = () => { if (currentIndex < currentChunks.length - 1) jumpAndPlay(currentIndex + 1); };
 

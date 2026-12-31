@@ -1010,6 +1010,7 @@ class NarrationController extends ChangeNotifier {
     _playerCompleteSub?.cancel();
     _playerDurSub?.cancel();
     _playerPosSub?.cancel();
+    _playerLogSub?.cancel();
     _audioPlayer = player;
     _playerCompleteSub = player.onPlayerComplete.listen((_) {
       if (identical(_audioPlayer, player)) _handleSegmentFinished();
@@ -1024,6 +1025,32 @@ class NarrationController extends ChangeNotifier {
       _segmentDuration = dur;
       notifyListeners();
     });
+    _playerLogSub = player.onLog.listen((msg) {
+      if (!identical(_audioPlayer, player)) return;
+      final lower = msg.toLowerCase();
+      if (lower.contains('error') || lower.contains('failed')) {
+        debugPrint('[RR Audio] AudioPlayer log error: $msg');
+        if (_status == PlaybackStatus.playing) {
+          _status = PlaybackStatus.error;
+          _statusMessage = 'Audio playback error: $msg';
+          notifyListeners();
+        }
+      }
+    });
+  }
+
+  StreamSubscription<String>? _playerLogSub;
+
+  Future<void> _ensureAudioSessionActive() async {
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+      return;
+    }
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (e) {
+      debugPrint('[RR Audio] AudioSession setActive failed: $e');
+    }
   }
 
   Future<void> _initAudioSubsystem() async {
@@ -1071,7 +1098,9 @@ class NarrationController extends ChangeNotifier {
           );
         } catch (_) {}
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[RR Audio] _initAudioSubsystem failed: $e');
+    }
   }
 
   void updateSettings(NarrationSettings newSettings) {
@@ -1486,6 +1515,10 @@ class NarrationController extends ChangeNotifier {
     final cancelToken = CancellationToken();
     _activeCancelToken = cancelToken;
 
+    final segment0 = _queue[_currentIndex];
+    debugPrint(
+      '[RR Audio] t0=playTrigger idx=$_currentIndex advancing=$advancing cached=$hasInstantCachedWav chars=${segment0.spokenText.length}',
+    );
     _atFrontier = false;
     _status = PlaybackStatus.synthesizing;
     _statusMessage = null;
@@ -1529,6 +1562,11 @@ class NarrationController extends ChangeNotifier {
               return;
             }
           }
+          if (wavFile == null) {
+            debugPrint(
+              '[RR Audio] t1=chunkQueued idx=$_currentIndex voice=${voice.id} modelDir=$modelDir',
+            );
+          }
           wavFile ??= await _synthesizeOrGetCached(
             chunkIndex: _currentIndex,
             segment: segment,
@@ -1539,83 +1577,96 @@ class NarrationController extends ChangeNotifier {
           );
           if (token != _playbackSessionToken || cancelToken.isCancelled) return;
 
-          if (wavFile != null) {
-            _prebakedIndices.add(_currentIndex);
-            _bakedChunkWavs[_currentIndex] = wavFile;
-            _prefetchRingBuffer.remove(_currentIndex);
-            var measuredMs = _reserve.durations[_currentIndex] ?? 0;
-            if (measuredMs <= 0) {
-              try {
-                measuredMs = SpeechBuffer.wavDurationMs(
-                  await wavFile.readAsBytes(),
-                );
-                if (measuredMs > 0) {
-                  _reserve.recordDuration(_currentIndex, measuredMs);
-                }
-              } catch (_) {}
-            }
-            if (measuredMs > 0) {
-              _segmentDuration = Duration(milliseconds: measuredMs);
-            }
-            _usingNativeEngine = false;
-            if (enablePlatformAudio && _audioPlayer != null) {
-              final primed =
-                  _primed && _standby != null && _standbyPath == wavFile.path;
-              if (primed) {
-                final previous = _audioPlayer!;
-                _attachPlayer(_standby!);
-                _standby = null;
-                _standbyPath = null;
-                _primed = false;
-                if (measuredMs > 0) {
-                  _segmentDuration = Duration(milliseconds: measuredMs);
-                }
-                unawaited(previous.dispose().catchError((Object _) {}));
-              }
-              await _audioPlayer!.setVolume(_settings.volume.clamp(0.0, 1.0));
-              if (token != _playbackSessionToken || cancelToken.isCancelled) {
-                return;
-              }
-              if (primed) {
-                try {
-                  await _audioPlayer!.resume();
-                } catch (_) {
-                  if (token != _playbackSessionToken) return;
-                  await _audioPlayer!.play(DeviceFileSource(wavFile.path));
-                }
-              } else {
-                await _audioPlayer!.play(DeviceFileSource(wavFile.path));
-              }
-              if (token != _playbackSessionToken || cancelToken.isCancelled) {
-                return;
-              }
-            }
-            _status = PlaybackStatus.playing;
-            // Expose already-cached lookahead chunks immediately for 0ms transitions & accurate ready pill
-            for (
-              var i = _currentIndex + 1;
-              i <= _currentIndex + lookaheadWindowSize && i < _queue.length;
-              i++
-            ) {
-              final cached = _bakedChunkWavs[i];
-              if (cached != null) _prefetchRingBuffer[i] = cached;
-            }
-            unawaited(_primeNext());
-            _updateMediaSession();
+          if (wavFile == null) {
+            final reason =
+                _neuralBackend.lastError ??
+                'Kokoro synthesis returned no audio samples.';
+            debugPrint('[RR Audio] ERROR idx=$_currentIndex reason=$reason');
+            _status = PlaybackStatus.error;
+            _statusMessage = 'Kokoro synthesis failed: $reason';
             notifyListeners();
-            if (_settings.downloadFullAudioForOffline) {
-              if (_prebakedIndices.length < _queue.length && !_isPrebaking) {
-                final nextStart = (_currentIndex + 1).clamp(
-                  0,
-                  _queue.length - 1,
-                );
-                startBackgroundPrebake(startIndex: nextStart);
-              }
-            } else {
-              _fillReserve();
-            }
             return;
           }
+
+          _prebakedIndices.add(_currentIndex);
+          _bakedChunkWavs[_currentIndex] = wavFile;
+          _prefetchRingBuffer.remove(_currentIndex);
+          var measuredMs = _reserve.durations[_currentIndex] ?? 0;
+          if (measuredMs <= 0) {
+            try {
+              measuredMs = SpeechBuffer.wavDurationMs(
+                await wavFile.readAsBytes(),
+              );
+              if (measuredMs > 0) {
+                _reserve.recordDuration(_currentIndex, measuredMs);
+              }
+            } catch (_) {}
+          }
+          if (measuredMs > 0) {
+            _segmentDuration = Duration(milliseconds: measuredMs);
+          }
+          _usingNativeEngine = false;
+          if (enablePlatformAudio && _audioPlayer != null) {
+            await _ensureAudioSessionActive();
+            if (token != _playbackSessionToken || cancelToken.isCancelled) {
+              return;
+            }
+            final primed =
+                _primed && _standby != null && _standbyPath == wavFile.path;
+            if (primed) {
+              final previous = _audioPlayer!;
+              _attachPlayer(_standby!);
+              _standby = null;
+              _standbyPath = null;
+              _primed = false;
+              if (measuredMs > 0) {
+                _segmentDuration = Duration(milliseconds: measuredMs);
+              }
+              unawaited(previous.dispose().catchError((Object _) {}));
+            }
+            await _audioPlayer!.setVolume(_settings.volume.clamp(0.0, 1.0));
+            if (token != _playbackSessionToken || cancelToken.isCancelled) {
+              return;
+            }
+            if (primed) {
+              try {
+                await _audioPlayer!.resume();
+              } catch (_) {
+                if (token != _playbackSessionToken) return;
+                await _audioPlayer!.play(DeviceFileSource(wavFile.path));
+              }
+            } else {
+              await _audioPlayer!.play(DeviceFileSource(wavFile.path));
+            }
+            if (token != _playbackSessionToken || cancelToken.isCancelled) {
+              return;
+            }
+          }
+          debugPrint(
+            '[RR Audio] t4=audioStarted idx=$_currentIndex durationMs=$measuredMs file=${wavFile.path}',
+          );
+          _status = PlaybackStatus.playing;
+          // Expose already-cached lookahead chunks immediately for 0ms transitions & accurate ready pill
+          for (
+            var i = _currentIndex + 1;
+            i <= _currentIndex + lookaheadWindowSize && i < _queue.length;
+            i++
+          ) {
+            final cached = _bakedChunkWavs[i];
+            if (cached != null) _prefetchRingBuffer[i] = cached;
+          }
+          unawaited(_primeNext());
+          _updateMediaSession();
+          notifyListeners();
+          if (_settings.downloadFullAudioForOffline) {
+            if (_prebakedIndices.length < _queue.length && !_isPrebaking) {
+              final nextStart = (_currentIndex + 1).clamp(0, _queue.length - 1);
+              startBackgroundPrebake(startIndex: nextStart);
+            }
+          } else {
+            _fillReserve();
+          }
+          return;
         }
       }
 
@@ -1648,6 +1699,7 @@ class NarrationController extends ChangeNotifier {
       if (token != _playbackSessionToken) return;
       _status = PlaybackStatus.error;
       _statusMessage = 'Narration chunk failed safely: $e';
+      debugPrint('[RR Audio] ERROR exception idx=$_currentIndex: $e');
       notifyListeners();
     }
   }
@@ -1677,6 +1729,9 @@ class NarrationController extends ChangeNotifier {
         final ms = SpeechBuffer.wavDurationMs(bytes);
         if (ms > 0 && epoch == _cacheVoiceEpoch) {
           _reserve.recordDuration(chunkIndex, ms);
+          debugPrint(
+            '[RR Audio] t3=cacheHit idx=$chunkIndex bytes=${bytes.length} durationMs=$ms',
+          );
           return existing;
         }
       }
@@ -1702,6 +1757,9 @@ class NarrationController extends ChangeNotifier {
     final share = Completer<({File file, int durationMs})?>();
     _syntheses[sharedKey] = share.future;
     try {
+      debugPrint(
+        '[RR Audio] t2=synthStart idx=$chunkIndex voice=${voice.id} chars=${segment.spokenText.length} priority=${priority.name}',
+      );
       final result = await _neuralBackend.synthesize(
         profile: voice,
         modelDir: modelDir,
@@ -1721,6 +1779,9 @@ class NarrationController extends ChangeNotifier {
           _activePaper == null) {
         return null;
       }
+      debugPrint(
+        '[RR Audio] t3=pcmReturned idx=$chunkIndex bytes=${result.wavBytes.length} sampleRate=${result.sampleRate} durationMs=${result.durationMs} inferMs=${elapsed.elapsedMilliseconds}',
+      );
 
       _reserve.observe(
         chunkIndex,
@@ -2097,6 +2158,7 @@ class NarrationController extends ChangeNotifier {
     _playerCompleteSub?.cancel();
     _playerPosSub?.cancel();
     _playerDurSub?.cancel();
+    _playerLogSub?.cancel();
     _audioPlayer?.dispose();
     _nativeEngine.dispose();
     super.dispose();

@@ -103,7 +103,7 @@ test('v4.0.0 keeps Kokoro-only worker isolation, zero speechSynthesis, and zero 
   const extSide = readFileSync(resolve('../extension/src/sidepanel.js'), 'utf8');
   const extHtml = readFileSync(resolve('../extension/sidepanel.html'), 'utf8');
 
-  assert.equal(pkg.version, '4.3.0');
+  assert.equal(pkg.version, '4.3.1');
   assert.ok(mainJs.includes('./tts-worker.js'));
   assert.ok(mainJs.includes('./layout.worker.js'));
   assert.ok(!mainJs.includes('bm25.js'));

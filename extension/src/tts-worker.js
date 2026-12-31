@@ -15,6 +15,31 @@ let activeBackend = 'loading';
 let activeEpoch = 0;
 let loading;
 
+self.addEventListener('error', (event) => {
+  self.postMessage({
+    type: 'error',
+    error: event?.message || String(event?.error || 'Unhandled extension worker error'),
+  });
+});
+self.addEventListener('unhandledrejection', (event) => {
+  self.postMessage({
+    type: 'error',
+    error: String(event?.reason || 'Unhandled extension worker rejection'),
+  });
+});
+
+function getWavStats(buf) {
+  if (!(buf instanceof ArrayBuffer) || buf.byteLength < 44) {
+    return { sampleRate: 0, samples: 0, durationMs: 0 };
+  }
+  const view = new DataView(buf);
+  const sampleRate = view.getUint32(24, true);
+  const dataBytes = view.getUint32(40, true);
+  const samples = Math.floor(dataBytes / 2);
+  const durationMs = sampleRate > 0 ? Math.round((samples / sampleRate) * 1000) : 0;
+  return { sampleRate, samples, durationMs };
+}
+
 function ensureKokoroLoaded() {
   return (loading ??= loadKokoro().catch((error) => {
     loading = null;
@@ -26,6 +51,24 @@ function ensureKokoroLoaded() {
 async function loadKokoro() {
   if (ttsInstance) return { tts: ttsInstance, backend: activeBackend };
   const { KokoroTTS, env } = await import('kokoro-js');
+  let ortWasmEnv = null;
+  try {
+    const tf = await import('@huggingface/transformers');
+    ortWasmEnv = tf?.env?.backends?.onnx?.wasm || null;
+  } catch {
+    ortWasmEnv = env?.backends?.onnx?.wasm || null;
+  }
+  // Override CDN wasmPaths with locally bundled ONNX binaries so MV3 CSP allows loading.
+  env.wasmPaths = {
+    mjs: new URL(
+      '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
+      import.meta.url,
+    ).href,
+    wasm: new URL(
+      '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
+      import.meta.url,
+    ).href,
+  };
   const loadingStarted = performance.now();
 
   const candidates = [];
@@ -58,7 +101,9 @@ async function loadKokoro() {
   ttsInstance = await validatedEngine(
     candidates,
     async ({ device, dtype, threads }) => {
-      if (device === 'wasm' && env?.backends?.onnx?.wasm) {
+      if (device === 'wasm' && ortWasmEnv) {
+        ortWasmEnv.numThreads = threads || 1;
+      } else if (device === 'wasm' && env?.backends?.onnx?.wasm) {
         env.backends.onnx.wasm.numThreads = threads || 1;
       }
       const modeTag =
@@ -130,17 +175,23 @@ async function handle(event) {
         return;
       }
       const start = performance.now();
+      console.info(`[RR Audio] t2=synthStart req=${requestId} chars=${text.length} voice=${voice} backend=${activeBackend}`);
       const buf = await tts(text, { voice, speed });
       if (epoch < activeEpoch) {
         self.postMessage({ type: 'result', requestId, cancelled: true });
         return;
       }
+      const stats = getWavStats(buf);
+      const inferenceMs = performance.now() - start;
+      console.info(`[RR Audio] t3=pcmReturned req=${requestId} samples=${stats.samples} sampleRate=${stats.sampleRate} durationMs=${stats.durationMs} inferMs=${Math.round(inferenceMs)}`);
       self.postMessage(
         {
           type: 'result',
           requestId,
           ok: true,
-          inferenceMs: performance.now() - start,
+          inferenceMs,
+          sampleRate: stats.sampleRate,
+          samples: stats.samples,
           wavBuffer: buf,
         },
         [buf],

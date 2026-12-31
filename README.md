@@ -2,7 +2,12 @@
 
 Read a paper in its original PDF while listening to local narration. The native Flutter app includes a searchable library. The web companion runs in your browser. Both use Kokoro v1.0 with Heart as the preferred voice.
 
-> **Web, Native & Extension** `4.3.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Web, Native & Extension** `4.3.1` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+
+## New in 4.3.1
+
+- **End-to-End Kokoro Audio Fix & Visible Errors:** Fixed silent `AudioContext`/playback failures across `/web`, `/extension`, and Flutter (`AudioContext.resume()` awaited inside gesture handler, `AudioSession.setActive(true)` on mobile, non-empty model file verification, local bundled WASM paths + MV3 `'wasm-unsafe-eval'` CSP in `/extension`, and inline error banners with **Retry** instead of silent failure or silent OS-voice fallback).
+- **Double-Click / Double-Tap to Jump to Paragraph:** Single-clicking inside a PDF or Clean reading view no longer interrupts reading; **double-click** (or **double-tap** on Flutter) immediately cancels stale lookahead and starts speaking from that paragraph with `t0 → t4` diagnostics.
 
 ## New in 4.3.0
 
@@ -60,25 +65,25 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 
 ### 2. Native Desktop & Android Installers
 
-For a single installer, use GitHub Releases. To download all nine 4.3.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
+For a single installer, use GitHub Releases. To download all nine 4.3.1 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
 
 ```sh
-oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:4.3.0
+oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:4.3.1
 sha256sum -c SHA256SUMS.txt
 ```
 
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-4.3.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-4.3.1-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-4.3.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-4.3.1-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-4.3.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-4.3.1-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-4.3.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-4.3.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
-- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-4.3.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-4.3.1-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-4.3.1-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-4.3.1-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
 
 ### 3. Voice setup
 

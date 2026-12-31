@@ -60,6 +60,9 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
   int get maxConcurrentWorkers => 3;
 
   @override
+  String? get lastError => null;
+
+  @override
   Future<bool> prewarmModel({
     required VoiceProfile profile,
     required String modelDir,

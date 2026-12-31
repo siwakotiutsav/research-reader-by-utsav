@@ -62,16 +62,51 @@ class SherpaOnnxTtsEngine {
     final hasEspeak = await Directory(espeakDir).exists();
     final threads = Platform.numberOfProcessors.clamp(1, 4);
 
+    String resolveCandidate(List<String> names) {
+      for (final name in names) {
+        if (name.isEmpty) continue;
+        final full = p.join(modelDir, name);
+        final f = File(full);
+        if (f.existsSync() && f.lengthSync() > 0) return full;
+      }
+      return '';
+    }
+
+    final resolvedModel = resolveCandidate([
+      if (profile.modelFileName != null) profile.modelFileName!,
+      'model.int8.onnx',
+      'kokoro-v1.0.onnx',
+      'model.onnx',
+    ]);
+    final resolvedTokens = resolveCandidate([
+      if (profile.tokensFileName != null) profile.tokensFileName!,
+      'tokens.txt',
+    ]);
+    if (resolvedModel.isEmpty || resolvedTokens.isEmpty) {
+      _lastInitError =
+          'Missing or empty ONNX model/tokens in $modelDir (model=${resolvedModel.isNotEmpty}, tokens=${resolvedTokens.isNotEmpty})';
+      return false;
+    }
+
     sherpa.OfflineTtsModelConfig modelConfig;
     if (profile.engineType == VoiceEngineType.sherpaKokoro) {
+      final resolvedVoices = resolveCandidate([
+        if (profile.voicesFileName != null) profile.voicesFileName!,
+        'voices-v1.0.bin',
+        'voices.bin',
+      ]);
+      if (resolvedVoices.isEmpty) {
+        _lastInitError = 'Missing or empty Kokoro voices.bin in $modelDir';
+        return false;
+      }
       final lexiconPath = profile.lexiconFileName != null
           ? p.join(modelDir, profile.lexiconFileName!)
           : '';
       modelConfig = sherpa.OfflineTtsModelConfig(
         kokoro: sherpa.OfflineTtsKokoroModelConfig(
-          model: p.join(modelDir, profile.modelFileName ?? 'model.onnx'),
-          voices: p.join(modelDir, profile.voicesFileName ?? 'voices.bin'),
-          tokens: p.join(modelDir, profile.tokensFileName ?? 'tokens.txt'),
+          model: resolvedModel,
+          voices: resolvedVoices,
+          tokens: resolvedTokens,
           dataDir: hasEspeak ? espeakDir : '',
           lexicon: lexiconPath.isNotEmpty && File(lexiconPath).existsSync()
               ? lexiconPath
@@ -84,8 +119,8 @@ class SherpaOnnxTtsEngine {
     } else {
       modelConfig = sherpa.OfflineTtsModelConfig(
         vits: sherpa.OfflineTtsVitsModelConfig(
-          model: p.join(modelDir, profile.modelFileName ?? 'model.onnx'),
-          tokens: p.join(modelDir, profile.tokensFileName ?? 'tokens.txt'),
+          model: resolvedModel,
+          tokens: resolvedTokens,
           dataDir: hasEspeak ? espeakDir : '',
         ),
         numThreads: threads,
@@ -99,6 +134,7 @@ class SherpaOnnxTtsEngine {
         sherpa.OfflineTtsConfig(model: modelConfig, maxNumSenetences: 1),
       );
       _loadedFolderKey = key;
+      _lastInitError = null;
       return true;
     } catch (e) {
       _lastInitError = e.toString();
