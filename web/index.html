@@ -316,17 +316,21 @@
             <span>Preparation</span>
             <select id="preparation"><option value="smart">Smart</option><option value="battery">Battery Saver</option></select>
           </div>
+          <p id="slow-tip" hidden>Speech is slower than playback. Pause to build a reserve or download full audio offline.</p>
           <label>Pronunciations · one term = reading per line
             <textarea id="lexicon" rows="3" maxlength="5000" placeholder="Nyquist = Nye quist"></textarea>
             <output id="lex-preview"></output>
           </label>
-          <div class="rule-row"><span>Lookahead Buffer Target (<strong id="settings-buffer-val">35s</strong>)</span>
-            <input type="range" id="settings-buffer-slider" min="15" max="60" step="5" value="35" />
+          <div class="rule-row"><span>Lookahead Buffer Target (<strong id="settings-buffer-val">90s</strong>)</span>
+            <input type="range" id="settings-buffer-slider" min="15" max="90" step="5" value="90" />
           </div>
         </section>
 
         <section class="settings-card">
           <h3>Page geometry &amp; Engine Diagnostics</h3>
+          <label class="rule-row">Narration backend<select id="audio-backend"><option value="auto">Auto</option><option value="webgpu">WebGPU</option><option value="wasm">CPU/WASM</option></select></label>
+          <p class="dialog-sub">Auto uses CPU/WASM for consistent sound. WebGPU is optional and falls back to CPU if validation fails.</p>
+          <output id="audio-stats" class="dialog-sub">Waiting for a paper</output>
           <div class="rule-row">
             <span>Page geometry</span>
             <select id="settings-vision-mode">

@@ -1,11 +1,12 @@
 // Kokoro PCM WAV duration. Walks RIFF chunks and computes samples / sampleRate.
-export const TARGET_BUFFER_MS = 35000;
+export const TARGET_BUFFER_MS = 90000;
 export const MIN_READY_CHUNKS = 4;
 
 export function durationMs(wav) {
   if (!(wav instanceof ArrayBuffer) || wav.byteLength < 44) return 0;
   const view = new DataView(wav);
-  if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645) return 0;
+  if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645)
+    return 0;
   let byteRate = 0;
   for (let i = 12; i + 8 <= wav.byteLength;) {
     const length = view.getUint32(i + 4, true);
@@ -27,7 +28,7 @@ export function durationMs(wav) {
   return 0;
 }
 
-export function readyCount(buffer, first, limit = 32) {
+export function readyCount(buffer, first, limit = 256) {
   let n = 0;
   for (let i = first; i < first + limit && buffer.has(i); i++) {
     if (durationMs(buffer.get(i)) <= 0) break;
@@ -38,27 +39,41 @@ export function readyCount(buffer, first, limit = 32) {
 
 export function readyMs(buffer, first, activeRemainingMs = 0) {
   let ms = activeRemainingMs > 0 ? activeRemainingMs : 0;
-  for (let i = first; i < first + 32 && buffer.has(i); i++) {
-    const duration=durationMs(buffer.get(i));
-    if(!duration)break;
+  for (let i = first; i < first + 256 && buffer.has(i); i++) {
+    const duration = durationMs(buffer.get(i));
+    if (!duration) break;
     ms += duration;
   }
   return ms;
 }
 
-export function targetMs(ratio, missed) {
-  if (missed || ratio >= 0.85) return 60000;
-  return ratio >= 0.45 ? 45000 : TARGET_BUFFER_MS;
-}
-
-export function needsMoreBuffer(buffer, first, totalCount, ratio, missed, activeRemainingMs = 0) {
+export function needsMoreBuffer(
+  buffer,
+  first,
+  totalCount,
+  ratio,
+  missed,
+  activeRemainingMs = 0,
+) {
   const count = readyCount(buffer, first);
-  if (first + count >= totalCount || count >= 32) return false;
+  if (first + count >= totalCount || count >= 256) return false;
   const ms = readyMs(buffer, first, activeRemainingMs);
-  return count < MIN_READY_CHUNKS || ms < targetMs(ratio ?? 0.5, missed);
+  return (
+    count < MIN_READY_CHUNKS ||
+    ms <= watermarks(90, missed ? 1 : ratio, false).low
+  );
 }
 
-export function dockProgress(index, count, fraction, started, buffer, offline, activeRemainingMs = 0, rate = 1) {
+export function dockProgress(
+  index,
+  count,
+  fraction,
+  started,
+  buffer,
+  offline,
+  activeRemainingMs = 0,
+  rate = 1,
+) {
   const first = index + Number(started);
   let end = first;
   let ms = activeRemainingMs > 0 ? activeRemainingMs : 0;
@@ -68,7 +83,7 @@ export function dockProgress(index, count, fraction, started, buffer, offline, a
     ms += duration;
     end++;
   }
-  ms/=rate;
+  ms /= rate;
   const played = count ? Math.min(1, (index + fraction) / count) : 0;
   return {
     played,
@@ -85,7 +100,10 @@ export function dockProgress(index, count, fraction, started, buffer, offline, a
  * first 3 body chunks at ~120–160 chars for instant first audio before ramping
  * back up to normal chunk sizes once the lookahead reserve fills.
  */
-export function applyMicroChunkStart(chunks = [], { maxChars = 155, microCount = 3 } = {}) {
+export function applyMicroChunkStart(
+  chunks = [],
+  { maxChars = 155, microCount = 3 } = {},
+) {
   const out = [];
   let bodySeen = 0;
   for (const c of chunks) {
@@ -100,21 +118,52 @@ export function applyMicroChunkStart(chunks = [], { maxChars = 155, microCount =
       continue;
     }
     // Only split when both representations agree on a clause boundary.
-    const split = s => s.split(/(?<=[;,])\s+(?=[A-Za-z])/);
-    const clauses = split(text), spoken = split(c.spokenText || text);
-    if(clauses.length!==spoken.length || clauses.length===1){
-      out.push({...c,id:out.length}); bodySeen++; continue;
+    const split = (s) => s.split(/(?<=[;,])\s+(?=[A-Za-z])/);
+    const clauses = split(text),
+      spoken = split(c.spokenText || text);
+    if (clauses.length !== spoken.length || clauses.length === 1) {
+      out.push({ ...c, id: out.length });
+      bodySeen++;
+      continue;
     }
-    let start=0;
-    for(let i=0;i<clauses.length;i++){
-      const displayText=clauses.slice(start,i+1).join(' ');
-      if(i+1<clauses.length && (bodySeen>=microCount || displayText.length<60 ||
-         displayText.length+clauses[i+1].length<maxChars))continue;
-      out.push({...c,id:out.length,sourceId:c.sourceId+'/'+start,
-        displayText, spokenText:spoken.slice(start,i+1).join(' ')});
-      start=i+1;
+    let start = 0;
+    for (let i = 0; i < clauses.length; i++) {
+      const displayText = clauses.slice(start, i + 1).join(' ');
+      if (
+        i + 1 < clauses.length &&
+        (bodySeen >= microCount ||
+          displayText.length < 60 ||
+          displayText.length + clauses[i + 1].length < maxChars)
+      )
+        continue;
+      out.push({
+        ...c,
+        id: out.length,
+        sourceId: c.sourceId + '/' + start,
+        displayText,
+        spokenText: spoken.slice(start, i + 1).join(' '),
+      });
+      start = i + 1;
       bodySeen++;
     }
   }
   return out;
+}
+
+// All thresholds are wall-clock milliseconds at the selected playback rate.
+export function watermarks(seconds, effectiveRatio, battery, memory) {
+  const constrained = memory > 0 && memory <= 2;
+  const high = battery
+    ? 6000
+    : Math.min(
+        constrained ? 60000 : TARGET_BUFFER_MS,
+        Math.max(15000, seconds * 1000),
+      );
+  return {
+    high,
+    low: Math.round(high * (effectiveRatio >= 0.85 ? 0.85 : 2 / 3)),
+    critical: Math.min(15000, high / 2),
+    clips: battery ? 3 : constrained ? 128 : 256,
+    bytes: (constrained ? 12 : 24) * 1024 * 1024,
+  };
 }

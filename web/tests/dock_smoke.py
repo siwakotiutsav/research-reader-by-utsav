@@ -24,6 +24,7 @@ window.Worker = class extends Original {
           for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]]) v.setUint32(i,n);
           for(const [i,n] of [[4,32036],[16,16],[24,8000],[28,16000],[40,32000]]) v.setUint32(i,n,true);
           for(const [i,n] of [[20,1],[22,1],[32,2],[34,16]]) v.setUint16(i,n,true);
+          for(let i=44;i<wavBuffer.byteLength;i+=2)v.setInt16(i,3500*Math.sin(i*.1),true);
           postMessage({type:'result',ok:true,requestId:data.requestId,wavBuffer});
         };
       };
@@ -54,17 +55,27 @@ def check(page):
     page.set_default_timeout(15000)
     page.goto(f'http://127.0.0.1:{server.server_port}/')
     page.locator('#pdf-input').set_input_files(fixture())
-    page.wait_for_function("document.querySelector('#ready-pill').innerText.includes('16s')")
+    page.wait_for_function("document.querySelector('#ready-pill').innerText.includes('34s')")
 
     def sample():
+        # Wait for the compositor to paint the changed filter before sampling.
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         data = page.locator('canvas').first.screenshot()
         return Image.open(io.BytesIO(data)).convert('RGB').getpixel((15, 15))
 
-    assert min(sample()) > 252
+    def expect_pixel(white):
+        for _ in range(8):
+            rgb = sample()
+            if (min(rgb) > 252 if white else max(rgb) < 2):
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError(f"Unexpected rendered pixel {rgb}, expected white={white}")
+
+    expect_pixel(True)
     page.locator('#theme-toggle').click()
-    assert max(sample()) < 2
+    expect_pixel(False)
     page.locator('.quick-options .invert-page').uncheck()
-    assert min(sample()) > 252
+    expect_pixel(True)
     page.locator('#theme-toggle').click()
     assert not page.locator('.quick-options .invert-page').is_checked()
     page.locator('#play-btn').click()

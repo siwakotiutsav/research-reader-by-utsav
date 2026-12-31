@@ -19,11 +19,20 @@ export class PriorityQueue {
     this.running=true;
     while(this.jobs.size){
       const next=[...this.jobs.values()].sort((a,b)=>a.priority-b.priority)[0];
+      this.active=next;
       try { next.resolve(await next.action()); }
       catch { next.resolve(null); }
+      this.active=null;
       if(this.jobs.get(next.key)===next)this.jobs.delete(next.key);
     }
     this.running=false;
+  }
+  dropPending(){
+    for(const [key,job] of this.jobs){
+      if(job===this.active || job.priority===3)continue;
+      job.resolve(null);
+      this.jobs.delete(key);
+    }
   }
   cancel(){
     for(const job of this.jobs.values()) job.resolve(null);

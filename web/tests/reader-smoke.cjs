@@ -7,7 +7,7 @@ for(let i=0;i<12;i++){
  for(let j=0;j<16;j++)p.drawText('We measured the sample for trial '+(16*i+j+1)+'.',{x:50,y:620-j*31,size:12});
 }
 const buffer=Buffer.from(await pdf.save());
-const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'msedge',headless:true});
+const browser=await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{channel:process.env.BROWSER_CHANNEL || 'msedge'}),headless:true});
 try{
 const page=await browser.newPage();
 page.setDefaultTimeout(8000);
@@ -16,15 +16,15 @@ await page.route('**/*',route=>{
 const path=new URL(route.request().url()).pathname;
 if(!path.startsWith('/assets/')&&path!=='/')return route.abort();
 if(path.includes('tts-worker'))return route.fulfill({contentType:'text/javascript',body:
-"onmessage=e=>{if(e.data.type==='synthesize'){let a=new ArrayBuffer(32044),v=new DataView(a);for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]])v.setUint32(i,n);for(const [i,n] of [[4,32036],[16,16],[24,8000],[28,16000],[40,32000]])v.setUint32(i,n,true);for(const [i,n] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(i,n,true);postMessage({type:'result',ok:true,requestId:e.data.requestId,wavBuffer:a});}} "});
+"onmessage=e=>{if(e.data.type==='synthesize'){let a=new ArrayBuffer(32044),v=new DataView(a);for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]])v.setUint32(i,n);for(const [i,n] of [[4,32036],[16,16],[24,8000],[28,16000],[40,32000]])v.setUint32(i,n,true);for(const [i,n] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(i,n,true);for(let i=44;i<a.byteLength;i+=2)v.setInt16(i,3500*Math.sin(i*.1),true);postMessage({type:'result',ok:true,requestId:e.data.requestId,wavBuffer:a});}} "});
 return route.fulfill({path:'web/dist'+(path==='/'?'/index.html':path)});
 });
 await page.goto('https://reader.test/?readerMetrics');
 await page.setInputFiles('#pdf-input',{name:'fixture.pdf',mimeType:'application/pdf',buffer});
 await page.waitForFunction(()=>document.querySelectorAll('canvas').length===12);
-await page.waitForFunction(()=>document.querySelector('#prebake-badge').textContent.includes('16 s ready'));
+await page.waitForFunction(()=>document.querySelector('#prebake-badge').textContent.includes('90 s ready'));
 assert.equal(await page.textContent('#play-btn'),'Listen');
-assert.equal(await page.evaluate(()=>window.readerMetrics.synthesisMs.count),8);
+assert.equal(await page.evaluate(()=>window.readerMetrics.synthesisMs.count),45);
 console.log(await page.evaluate(()=>[window.readerMetrics,document.querySelector('#position').max,[...document.querySelectorAll('canvas')].filter(c=>c.width>300).length]));
 for(const width of [1366,768,390,320]){
  await page.setViewportSize({width,height:800});

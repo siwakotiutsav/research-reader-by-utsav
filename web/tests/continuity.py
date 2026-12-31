@@ -37,7 +37,7 @@ def verify(browser, root):
     page.evaluate("navigator.serviceWorker.ready.then(()=>true)")
     page.locator('#ephemeral-checkbox').uncheck()
     page.locator('#pdf-input').set_input_files(paper)
-    page.wait_for_function("document.querySelector('#ready-pill').innerText.includes('16s')")
+    page.wait_for_function("readerMetrics.audio?.ahead === 34")
     page.locator('#offline-bake-checkbox').check()
     page.wait_for_function("document.querySelector('#ready-pill').innerText.includes('Offline Ready')")
     assert page.locator('#play-btn').inner_text() == 'Listen'

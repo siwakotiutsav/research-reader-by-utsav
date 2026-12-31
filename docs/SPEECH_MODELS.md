@@ -8,6 +8,12 @@ The worker requests XNNPACK on Android or experimental NNAPI if enabled, DirectM
 
 ## Web
 
-Kokoro runs in a worker. The browser can attempt WebGPU with FP16 or quantized weights and fall back to WASM. First use needs a network connection for model and voice assets. Allow warm-up before judging performance. Production Pages does not provide cross-origin isolation in the tested configuration, so do not assume multithreaded WASM. The [benchmark](4.2-performance.md) used single-threaded WASM.
+Kokoro runs in a worker. Web 4.2.1 defaults to CPU/WASM q8. Explicit WebGPU tries q8 and, on compatible adapters, FP16. Both startup and generated clips must pass waveform checks. On a failed accelerated generation the worker retries that text on CPU. If an accelerated request hangs, a 90-second watchdog replaces its worker. A CPU request times out after 180 seconds. The app cannot detect every audible artifact or measure driver output. Use CPU/WASM if WebGPU sounds unusual.
+
+The worker checks sample rate, finite values, level, clipping, DC offset and first-difference energy. It writes 24 kHz mono PCM16 and the player checks the WAV header and samples before admitting a clip. These checks reject gross corruption. They do not filter the voice. WebGPU and CPU modes use separate recording keys to prevent suspect output following a switch to CPU. Speed changes reuse recordings. Older float recordings are checked and converted on offline cache misses.
+
+An RTF of 1 means generating one second of audio takes one second. Multiply by playback speed to estimate demand. Above 1, fresh synthesis will eventually exhaust a finite reserve. Prepare the entire paper before listening for the most reliable playback on a slower CPU.
+
+First use needs a network connection for model and voice assets. Allow warm-up before judging performance. Production Pages does not provide cross-origin isolation in the tested configuration, so do not assume multithreaded WASM. The [benchmark](4.2-performance.md) used single-threaded WASM.
 
 For travel, disable clear-on-close, select **Download full audio offline**, wait for completion, then test reopening the same PDF offline in the same profile. Changing pronunciation or voice may require new audio. Clearing browser data removes cached resources.

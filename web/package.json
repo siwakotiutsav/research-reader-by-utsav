@@ -1,6 +1,6 @@
 {
   "name": "research-reader-web-companion",
-  "version": "4.2.0",
+  "version": "4.2.1",
   "private": true,
   "type": "module",
   "description": "100% client-side PWA Web Companion for Research Reader by Utsav (PDF.js + geometric layout analysis + Kokoro-82M WebGPU/WASM + siwakotiutsav.com.np palettes).",
@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/web-companion.test.mjs tests/v33.test.mjs tests/v40.test.mjs tests/v41.test.mjs tests/v42.test.mjs"
+    "test": "node --test tests/web-companion.test.mjs tests/v33.test.mjs tests/v40.test.mjs tests/v41.test.mjs tests/v42.test.mjs tests/hotfix.test.mjs"
   },
   "dependencies": {
     "kokoro-js": "^1.2.1",

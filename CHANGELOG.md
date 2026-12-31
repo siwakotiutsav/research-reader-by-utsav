@@ -2,6 +2,14 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.2.1] - 2026-12-31 (web)
+
+- Validate Kokoro warm-up and every clip before playback or storage. Encode mono 24 kHz PCM16 with bounded conversion. Retry failed accelerated inference on CPU, including a watchdog for unresponsive GPU workers.
+- Add Auto, WebGPU and CPU/WASM controls. Auto uses CPU/WASM. Recheck older float WAVs when reopening offline. Keep the same voice and speed when falling back.
+- Replace the 15-second opening limit with a continuous Smart reserve. By default prepare 90 playable seconds, resume near 60 and prioritize the next gap below 15. Adjust for generation speed, device memory, user target and playback rate.
+- Show active precision, synthesis time per second of speech, seconds ahead, job state, next segment, underruns and cache hit rate in Settings. Pause allows Smart to keep preparing.
+- Native installers and the extension remain on 4.2.0.
+
 ## [4.2.0] - 2026-12-31
 
 - Smart preparation starts near your reading position without playing aloud. Battery Saver limits background work. You can still prepare a whole paper for offline listening.

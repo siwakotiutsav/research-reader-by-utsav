@@ -219,7 +219,7 @@ test('Repeated sentence highlights advance to the next line', () => {
   assert.deepEqual(chunks.slice(-2).map(c=>c.rects[0].top), lines.slice(-2).map(l=>l.top));
 });
 
-import {durationMs,readyMs,targetMs} from '../src/reserve.js';
+import {durationMs,readyMs,watermarks} from '../src/reserve.js';
 test('Smart reserve uses measured WAV seconds and stops at a hole',()=>{
   const wav=new ArrayBuffer(32044);
   const view=new DataView(wav);
@@ -228,7 +228,7 @@ test('Smart reserve uses measured WAV seconds and stops at a hole',()=>{
   assert.equal(durationMs(wav),2000);
   assert.equal(durationMs(wav.slice(0,200)),0);
   assert.equal(readyMs(new Map([[0,wav],[2,wav]]),0),2000);
-  assert.deepEqual([targetMs(.2,false),targetMs(.6,false),targetMs(1,false),targetMs(.2,true)],[35000,45000,60000,60000]);
+  assert.deepEqual([.2,.6,1,1.5].map(r=>watermarks(90,r,false,8).low),[60000,60000,76500,76500]);
 });
 
 import {regions,gridRows,explainEquation,tableRange} from '../src/paper.js';

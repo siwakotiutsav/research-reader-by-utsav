@@ -9,7 +9,7 @@ for(let i=0;i<12;i++){
  for(let j=0;j<16;j++)p.drawText('We measured the sample for trial '+(16*i+j+1)+'.',{x:50,y:620-j*31,size:12});
 }
 const buffer=Buffer.from(await pdf.save());
-const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'msedge',headless:true});
+const browser=await chromium.launch({...(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{channel:process.env.BROWSER_CHANNEL || 'msedge'}),headless:true});
 try{
 for (const root of [process.env.BASELINE_DIST, 'web/dist'].filter(Boolean)) {
 const page=await browser.newPage();
@@ -21,7 +21,7 @@ await page.route('**/*',route=>{
 const path=new URL(route.request().url()).pathname;
 if(!path.startsWith('/assets/')&&path!=='/')return route.abort();
 if(path.includes('tts-worker'))return route.fulfill({contentType:'text/javascript',body:
-"onmessage=e=>{if(e.data.type==='synthesize'){let a=new ArrayBuffer(16044),v=new DataView(a);for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]])v.setUint32(i,n);for(const [i,n] of [[4,16036],[16,16],[24,8000],[28,16000],[40,16000]])v.setUint32(i,n,true);for(const [i,n] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(i,n,true);setTimeout(()=>postMessage({type:'result',ok:true,requestId:e.data.requestId,wavBuffer:a})," + latency + ");}} "});
+"onmessage=e=>{if(e.data.type==='synthesize'){let a=new ArrayBuffer(16044),v=new DataView(a);for(const [i,n] of [[0,0x52494646],[8,0x57415645],[12,0x666d7420],[36,0x64617461]])v.setUint32(i,n);for(const [i,n] of [[4,16036],[16,16],[24,8000],[28,16000],[40,16000]])v.setUint32(i,n,true);for(const [i,n] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(i,n,true);for(let i=44;i<a.byteLength;i+=2)v.setInt16(i,3500*Math.sin(i*.1),true);setTimeout(()=>postMessage({type:'result',ok:true,requestId:e.data.requestId,wavBuffer:a})," + latency + ");}} "});
 return route.fulfill({path:root+(path==='/'?'/index.html':path)});
 });
 await page.goto('https://reader.test/?readerMetrics');
@@ -43,7 +43,7 @@ console.log(JSON.stringify({root,latency,inspectionMs,before,misses:summary.buff
   transitions:summary.transitionMs.count}));
 assert.deepEqual(errors,[]);
 if (root==='web/dist') {
-  if (latency===1100) assert.equal(before,15);
+  if (latency===1100) assert(before>=13 && before<=16);
   else assert(before > 6 && before <= Math.ceil(20000/latency));
   assert.equal(summary.bufferMiss?.count || 0,0);
 }

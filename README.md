@@ -2,7 +2,13 @@
 
 Read a paper in its original PDF while listening to local narration. The native Flutter app includes a searchable library. The web companion runs in your browser. Both use Kokoro v1.0 with Heart as the preferred voice.
 
-> **Current Version:** `4.2.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Web** `4.2.1` · **Native and extension** `4.2.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+
+## Web narration hotfix 4.2.1
+
+In Settings, **Auto** uses CPU/WASM for consistent Kokoro audio. Choose WebGPU to try acceleration. If the sound is distorted, choose **CPU/WASM**. This bypasses recordings made in WebGPU mode. The active engine, precision and buffer statistics appear in Settings.
+
+Smart starts preparing the next 90 seconds as soon as the paper has readable text. It normally refills at 60 seconds. Battery Saver, lower-memory devices and custom targets use smaller reserves. If synthesis cannot keep up, pause to let Smart refill or prepare the full recording offline.
 
 ## New in 4.2.0
 
