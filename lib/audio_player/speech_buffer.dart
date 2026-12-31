@@ -106,7 +106,7 @@ class SpeechBuffer {
         final computed = sampleRate * channels * (bitsPerSample ~/ 8);
         byteRate = computed > 0 ? computed : declaredByteRate;
       } else if (id == 0x64617461 && byteRate > 0) {
-        return ((size * 1000) / byteRate).round();
+        return ((size * 1000) / byteRate).ceil();
       }
       offset += 8 + size + (size & 1);
     }

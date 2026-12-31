@@ -206,10 +206,11 @@
       <div class="quick-options"><label><input id="skip-notes" type="checkbox" checked> Skip Footnotes</label>
       <label><input type="checkbox" class="invert-page"> Invert PDF</label></div>
       <div class="filters" hidden>
+        <select id="section-nav" aria-label="Go to section" style="max-width: 12rem"></select>
         <button class="btn-outline" id="review-order" disabled>Reading order</button>
         <strong>Narrate</strong>
         <label><input type="checkbox" name="figures" checked>Figure captions</label>
-        <label><input type="checkbox" name="tables" checked>Table summaries</label>
+        <label><input type="checkbox" name="tables" checked>Table captions</label>
         <label><input type="checkbox" name="references">References</label>
         <label><input type="checkbox" name="appendices">Appendices</label>
         <label><input type="checkbox" name="equations" checked>Formula guidance</label>
@@ -288,6 +289,7 @@
           <div class="rule-row">
             <span>Equation Handling</span>
             <select id="settings-equation-mode">
+              <option value="explain">Read simple formulas</option>
               <option value="pointer">"See equation N in the paper."</option>
               <option value="skip">Skip equations</option>
             </select>

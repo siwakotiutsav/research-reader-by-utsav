@@ -55,7 +55,7 @@ export function cleanAcademicText(raw) {
 
   text = text.replace(NUMERIC_CITATION_RE, (match, offset, full) => {
     const before = full.slice(Math.max(0, offset - 20), offset);
-    if (/(?:interval|range|between|in|CI|bounds?|limits?|indices|index|matrix|vector|∈)\s*$/i.test(before) ) {
+    if (/(?:\b(?:interval|range|between|in|CI|bounds?|limits?|indices|index|matrix|vector)|∈)\s*$/i.test(before) && /[,–—-]/.test(match)) {
       return match;
     }
     if (/\b[a-zA-Z]$/.test(before) && match.startsWith('[')) return match;
@@ -391,9 +391,17 @@ export function sortLinesColumnAware(lines, { pageNumber = 2 } = {}) {
 export function buildSanitizedChunksFromPages(
   pages,
   { fallbackTitle = 'Research Paper', skipReferences = true, skipTrailing = true, figures = true, tables = true,
-    footnotes = false, appendices = false, equations = true, skipHeadersFooters = true, tableSummaries = false, equationMode = 'explain' } = {}
+    footnotes = false, appendices = false, equations = true, skipHeadersFooters = true, readTitle=true, readAuthor=true, readAllAuthors=false, citations=false, tableSummaries = false, equationMode = 'explain' } = {}
 ) {
   const orderedLines = [];
+  const normalized=new Map();
+  function speak(text){
+    if(normalized.has(text))return normalized.get(text);
+    const speech=prepareSpokenText(text);
+    if(normalized.size<256)normalized.set(text,speech);
+    return speech;
+  }
+  const clean = text=>citations?text.trim():cleanAcademicText(text);
   const margins = new Map();
   const marginKey = line => line.top < .065 || line.bottom > .94
     ? line.text.trim().toLowerCase().replace(/\s+\d+$/, '') : '';
@@ -425,6 +433,8 @@ export function buildSanitizedChunksFromPages(
   const titleLines = [];
   for (const l of page1) {
     if (ABSTRACT_HEADING_RE.test(l.text) || INLINE_ABSTRACT_RE.test(l.text)) break;
+    if(titleLines.length && (SECTION_HEADING_RE.test(l.text) ||
+       l.top-titleLines.at(-1).bottom>.038 || /[¹²³†]|^[A-Z][a-z]+ [A-Z][a-z]+(?:,| & | and )/.test(l.text)))break;
     if ((l.fontSize || 10) >= maxFont * 0.88 && !AFFILIATION_OR_NOISE_RE.test(l.text)) {
       titleLines.push(l);
     } else if (titleLines.length > 0) {
@@ -436,6 +446,7 @@ export function buildSanitizedChunksFromPages(
     titleLines.map((l) => l.text).join(' ').replace(/\s+/g, ' ').trim() || fallbackTitle;
 
   const detectedAuthors = [];
+  const authorLines=new Set();
   const lastTitleIdx = titleLines.length > 0 ? page1.indexOf(titleLines[titleLines.length - 1]) : -1;
   for (let i = lastTitleIdx + 1; i < Math.min(page1.length, lastTitleIdx + 6); i++) {
     const t = page1[i].text.trim();
@@ -452,6 +463,7 @@ export function buildSanitizedChunksFromPages(
       const name = part.replace(/\s+/g, ' ').trim();
       if (/^[A-Z][a-z\-']+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z\-']+)+$/.test(name)) {
         detectedAuthors.push(name);
+        authorLines.add(page1[i]);
       }
     }
   }
@@ -470,7 +482,9 @@ export function buildSanitizedChunksFromPages(
         ]
       : [];
 
-  const chunk0Text = formatMandatoryChunkZero(detectedTitle, detectedAuthors);
+  const chunk0Text = !readTitle?'':readAllAuthors&&detectedAuthors.length
+    ? detectedTitle+'. By '+detectedAuthors.join(', ')+'.'
+    : formatMandatoryChunkZero(detectedTitle,readAuthor?detectedAuthors:[]);
   if (chunk0Text) {
     chunks.push({
       id: 0,
@@ -494,12 +508,16 @@ export function buildSanitizedChunksFromPages(
   );
   if (bodyStartIdx < 0) {
     bodyStartIdx = orderedLines.findIndex(
-      (l) => !titleSet.has(l) && !AFFILIATION_OR_NOISE_RE.test(l.text) && l.text.length > 30
+      (l) => !titleSet.has(l) && !authorLines.has(l) && !AFFILIATION_OR_NOISE_RE.test(l.text) && l.text.length > 30
     );
   }
-  if (bodyStartIdx < 0) {
-    return { title: detectedTitle, authors: detectedAuthors, chunks };
-  }
+  const prose=orderedLines.findIndex(l=>!titleSet.has(l)&&!authorLines.has(l)&&
+    !/^(?:department|institute|university|school|faculty|college|hospital|correspondence|keywords?)\b/i.test(l.text)&&
+    /[a-z]{3,}\s+[a-z]{2,}/.test(l.text)&& /[.!?]$/.test(l.text)&&!l.text.includes('@'));
+  if(bodyStartIdx<0 || (prose>=0 && prose<bodyStartIdx &&
+      !ABSTRACT_HEADING_RE.test(orderedLines[bodyStartIdx].text) &&
+      !INLINE_ABSTRACT_RE.test(orderedLines[bodyStartIdx].text)))bodyStartIdx=prose;
+  if(bodyStartIdx<0)bodyStartIdx=orderedLines.length;
 
   let reachedReferences = false;
   let inSkippedTrailing = false;
@@ -528,7 +546,7 @@ export function buildSanitizedChunksFromPages(
       }
     }
 
-    const cleaned = cleanAcademicText(joined.replace(/\$([^$\n]{1,120})\$/g,(_,inner)=>{
+    const cleaned = clean(joined.replace(/\$([^$\n]{1,120})\$/g,(_,inner)=>{
       const value=inner.trim().replace(/\\%/g,'%');
       if(/^(?:(?:p|n|r|CI)\s*[<>=≤≥]\s*)?[+-]?[\d.]+%?$/i.test(value))return value;
       if(!equations)return '';
@@ -591,7 +609,7 @@ export function buildSanitizedChunksFromPages(
           kind: 'sentence',
           pageNumber: rects[0].pageNumber,
           originalText:joined.slice(mappedStart,mappedEnd), displayText: sentence,
-          spokenText: prepareSpokenText(sentence),
+          spokenText: speak(sentence),
           rects,
           isFigureOrTable: false,
         });
@@ -690,7 +708,7 @@ export function buildSanitizedChunksFromPages(
         }
       }
       if (isTable ? !tables : !figures) continue;
-      const cleanCap = cleanAcademicText(caption);
+      const cleanCap = clean(caption);
       const summaryText = isTable
         ? `Table summary: ${cleanCap}` + (tableSummaries ? tableRange(rows) : '')
         : `Figure summary: ${cleanCap}`;
@@ -711,12 +729,19 @@ export function buildSanitizedChunksFromPages(
       continue;
     }
 
-    const explanation=explainEquation(t);
+    // Display equations occasionally wrap at an operator. Preserve both boxes.
+    const continuation=orderedLines[i+1];
+    const wraps=continuation && continuation.pageNumber===l.pageNumber && continuation.col===l.col &&
+      /[=+×−∑]$/.test(t) && !/[a-z]{4}/i.test(t) &&
+      /^[\dα-ωA-Za-z^()+*/=∑∫× .−-]+$/.test(continuation.text)&&!/[a-z]{4}/i.test(continuation.text);
+    const formula=wraps?t+' '+continuation.text:t;
+    const explanation=explainEquation(formula);
     if(explanation){
+      if(wraps)i++;
       flushParagraph();
       if(equations && equationMode !== 'skip'){
-        const text = equationMode === 'pointer' ? formatFormulaReplacement(t) : explanation;
-        chunks.push({id:chunks.length,kind:'equation',originalText:t,pageNumber:l.pageNumber,displayText:text,spokenText:prepareSpokenText(text),rects:[{...l}],isFigureOrTable:false});
+        const text = equationMode === 'pointer' ? formatFormulaReplacement(formula) : explanation;
+        chunks.push({id:chunks.length,kind:'equation',originalText:formula,pageNumber:l.pageNumber,displayText:text,spokenText:prepareSpokenText(text),rects:wraps?[l,continuation]:[l],isFigureOrTable:false});
       }
       continue;
     }

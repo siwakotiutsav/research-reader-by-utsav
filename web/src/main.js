@@ -5,7 +5,6 @@ import {
   applyMicroChunkStart,
   dockProgress,
   durationMs,
-  needsMoreBuffer,
   readyMs,
   targetMs,
 } from './reserve.js';
@@ -71,7 +70,6 @@ let workerEpoch = 0;
 let nextReqId = 1;
 const pendingWorkerReqs = new Map();
 
-const LOOKAHEAD_WINDOW = 3;
 let ratio = null, missed = false;
 const visionLayoutCheckbox = document.getElementById('vision-layout-checkbox');
 const layoutBadge = document.getElementById('layout-badge');
@@ -84,13 +82,13 @@ let visionLayoutMode = 'auto';
 let lookaheadTargetSeconds = 35;
 let skipHeadersFootersSetting = true;
 let captionsOnlySetting = true;
-let equationModeSetting = 'pointer';
+let equationModeSetting = 'explain';
 try {
   visionLayoutMode = localStorage.getItem('rr-vision-mode') || 'auto';
   lookaheadTargetSeconds = Number(localStorage.getItem('rr-buffer-target') || '35') || 35;
   skipHeadersFootersSetting = localStorage.getItem('rr-skip-headers') !== 'false';
   captionsOnlySetting = localStorage.getItem('rr-captions-only') !== 'false';
-  equationModeSetting = localStorage.getItem('rr-equation-mode') || 'pointer';
+  equationModeSetting = localStorage.getItem('rr-equation-mode') || 'explain';
 } catch {}
 
 function ensureLayoutWorker() {
@@ -251,6 +249,10 @@ function parsePages(pages,raw=false) {
   const parsed=buildSanitizedChunksFromPages(pages, {
     fallbackTitle,
     ...options,
+    readTitle:activeReadingRules.readTitle,
+    readAuthor:activeReadingRules.readFirstAuthorEtAl,
+    readAllAuthors:activeReadingRules.readFullAuthorList,
+    citations:activeReadingRules.readInlineAndSuperscriptCitations,
     figures: (options.figures && ruleOpts.figures),
     tables: (options.tables && ruleOpts.tables),
     equations: equationModeSetting !== 'skip' && options.equations && ruleOpts.equations,
@@ -282,7 +284,7 @@ filters.onchange = (event) => {
   currentIndex = Math.max(0, currentChunks.findIndex(c => c.displayText === old?.displayText && c.pageNumber === old?.pageNumber));
   nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'No readable text';
   renderActiveHighlight();
-  manual=false; void hydrateCachedPaperFromManifest();
+  manual=false; prepareAhead();
 };
 const follow = document.querySelector('#follow');
 const position = document.querySelector('#position');
@@ -299,7 +301,14 @@ for (const type of ['wheel','pointerdown','touchmove','keydown']) {
 }
 document.querySelector('#locate').onclick = () => renderActiveHighlight(true);
 position.onchange = () => jumpAndPlay(Number(position.value));
+document.querySelector('#section-nav').onchange=event=>{
+  if(event.target.value!=='')jumpAndPlay(Number(event.target.value));
+  event.target.value='';
+};
 expand.onclick = () => {
+  const nav=document.querySelector('#section-nav');
+  nav.replaceChildren(new Option('Go to section',''));
+  currentChunks.forEach((c,i)=>{if(c.kind==='heading'||c.kind==='title')nav.add(new Option(c.displayText,i));});
   const open = playerBar.classList.toggle('expanded');
   filters.hidden = !open;
   expand.setAttribute('aria-expanded', String(open));
@@ -314,6 +323,7 @@ document.addEventListener('keydown', event => {
 const skipNotes=document.querySelector('#skip-notes');
 skipNotes.checked=localStorage.getItem('rr-filter-footnotes')!=='true';
 skipNotes.onchange=()=>{
+  activeReadingRules.readFootnotes=!skipNotes.checked;
   localStorage.setItem('rr-filter-footnotes',String(!skipNotes.checked));
   filters.onchange();
 };
@@ -392,8 +402,9 @@ if (cache.ephemeralMode) {
   cache.clearPdfAndAudioOnly();
 }
 ephemeralCheckbox.addEventListener('change', () => {
+  cache.memory.clear();
   cache.ephemeralMode = ephemeralCheckbox.checked;
-  if(cache.ephemeralMode){clearOrders();prebakedIndices.clear();offlineBakeCheckbox.checked=false;offlineBakeCancelled=true;}
+  if(cache.ephemeralMode){layoutBoxCache.pagesByHash.clear();clearOrders();prebakedIndices.clear();offlineBakeCheckbox.checked=false;offlineBakeCancelled=true;}
   if (cache.ephemeralMode) {
     cache.clearPdfAndAudioOnly();
   }
@@ -414,6 +425,10 @@ clearCacheBtn.addEventListener('click', async () => {
   lookaheadBuffer.clear();
   cancelWorkerQueue();
   clearOrders();
+  layoutBoxCache.pagesByHash.clear();
+  ttsWorker?.terminate();
+  ttsWorker=null;
+  setEnginePill(false,'Voice cache cleared');
   await cache.clearAllLocalCaches();
   updatePrebakeBadge();
   engineBadge.textContent = 'Local cache & Kokoro model cache cleared';
@@ -427,7 +442,7 @@ if (offlineBakeCheckbox) {
       engineBadge.textContent='Disable clear-on-close to save full offline audio';
       return;
     }
-    if (offlineBakeCheckbox.checked && currentChunks.length > 0) {
+    if (offlineBakeCheckbox.checked && currentChunks.length > 0 && !extracting) {
       startOptInOfflineDownload(currentIndex);
     } else {
       offlineBakeCancelled = true;
@@ -466,6 +481,7 @@ function hideKokoroError() {
 }
 document.getElementById('kokoro-retry-btn')?.addEventListener('click', () => {
   hideKokoroError();
+  cancelWorkerQueue();
   ttsWorker?.terminate();
   ttsWorker = null;
   ensureWorker().postMessage({ type: 'init', voice: voiceSelect.value });
@@ -533,7 +549,7 @@ function ensureWorker() {
   } catch {
     // ignore
   }
-  ensureWorker().postMessage({ type: 'init', voice: voiceSelect.value });
+  if(navigator.onLine && localStorage.getItem('rr-prep')!=='battery')ensureWorker().postMessage({ type: 'init', voice: voiceSelect.value });
 })();
 
 function cancelWorkerQueue() {
@@ -586,8 +602,8 @@ function synthesizeChunkCached(index,priority=0){
     let wav=await cache.get(key);
     let persisted=isWav(wav)&&!cache.ephemeralMode&&!saving.has(key);
     if(!isWav(wav) && !cache.ephemeralMode){
-      const legacy=await cache.getManifest(paper,voice,1);
-      if(legacy?.chunks?.[index]?.phrased_text===text)wav=await cache.get(cache.makeKey(paper,voice,1,index));
+      const legacy=await cache.getManifest(paper.slice(0,16),voice,1);
+      if(legacy?.chunks?.[index]?.phrased_text===text)wav=await cache.get(cache.makeKey(paper.slice(0,16),voice,1,index));
     }
     if(!valid())return null;
     record('cacheHit',Number(isWav(wav)));
@@ -645,14 +661,15 @@ function prepareAhead(){
   if(isPlaying){void fillLookaheadBuffer(currentIndex);return;}
   if(prep.value!=='battery'&&!manual&&!resumeSource)void fillLookaheadBuffer(currentIndex-1,true);
 }
-function hydrateCachedPaperFromManifest(){
-  // Validate actual bytes on demand. Never mark an unverified manifest ready.
-  prepareAhead();
-}
 function updatePrebakeBadge() {
   updateDock();
   if (currentChunks.length === 0) {
     prebakeBadge.classList.add('hidden');
+    return;
+  }
+  if(isPlaying&&!currentAudio){
+    prebakeBadge.classList.remove('hidden');
+    prebakeBadge.textContent=waiting?'Preparing page…':endedAt?'Buffering…':'Preparing speech…';
     return;
   }
   if (isPlaying || (!isDownloadingOffline && lookaheadBuffer.size > 0 && (extracting||prebakedIndices.size!==currentChunks.length))) {
@@ -674,19 +691,6 @@ function updatePrebakeBadge() {
     prebakeBadge.textContent = `Downloading offline audio: ${done}/${total} chunks (${pct}%)`;
     return;
   }
-  if (isPlaying) {
-    let buffered = 0;
-    const maxEnd = Math.min(total - 1, currentIndex + LOOKAHEAD_WINDOW);
-    const maxAhead = Math.max(0, maxEnd - currentIndex);
-    for (let i = currentIndex + 1; i <= maxEnd; i++) {
-      if (lookaheadBuffer.has(i) || prebakedIndices.has(i)) buffered++;
-    }
-    if (maxAhead > 0) {
-      prebakeBadge.classList.remove('hidden');
-      prebakeBadge.textContent = `JIT Buffer · ${buffered}/${maxAhead} ahead`;
-      return;
-    }
-  }
   if (done > 0) {
     prebakeBadge.classList.remove('hidden');
     prebakeBadge.textContent = `${done}/${total} chunks cached`;
@@ -698,9 +702,25 @@ function updatePrebakeBadge() {
 let lookaheadRunId = 0;
 let offlineRunId = 0;
 
-async function fillLookaheadBuffer(fromIndex,opening=false) {
+let producer=null;
+function fillLookaheadBuffer(fromIndex,opening=false){
   lookaheadCancelled=false;
-  const run=++lookaheadRunId;
+  if(producer?.run===lookaheadRunId && producer.opening===opening){
+    producer.requested=fromIndex;
+    return producer.done;
+  }
+  const state=producer={run:++lookaheadRunId,opening,requested:fromIndex};
+  state.done=(async()=>{
+    while(state.requested!=null && state.run===lookaheadRunId){
+      const index=state.requested;
+      state.requested=null;
+      await replenish(index,opening,state);
+    }
+  })().finally(()=>{if(producer===state)producer=null;});
+  return state.done;
+}
+async function replenish(fromIndex,opening,state) {
+  const run=state.run;
   const min=fromIndex+1;
   const battery=prep.value==='battery';
   const end=Math.min(currentChunks.length,min+(opening?16:battery?2:32));
@@ -713,9 +733,10 @@ async function fillLookaheadBuffer(fromIndex,opening=false) {
     if(lookaheadBuffer.has(i))continue;
     const wav=await synthesizeChunkCached(i,i===min?1:2);
     if(run!==lookaheadRunId||lookaheadCancelled||!wav)break;
-    lookaheadBuffer.set(i,wav);
+    if(i>currentIndex||!currentAudio)lookaheadBuffer.set(i,wav);
     updatePrebakeBadge();
     void scheduleMore();
+    if(state.requested!=null)break;
   }
 }
 
@@ -754,8 +775,7 @@ async function sha256Hex(buffer) {
   const hashBuf = await crypto.subtle.digest('SHA-256', buffer);
   return Array.from(new Uint8Array(hashBuf))
     .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-    .slice(0, 16);
+    .join('');
 }
 
 async function extractPageLines(pdfPage, pageNumber) {
@@ -958,7 +978,9 @@ async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown =
 async function handlePdfFile(file) {
   const lower = (file.name || '').toLowerCase();
   if (lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.markdown')) {
+    const load=++documentId;
     const text = await file.text();
+    if(load!==documentId)return;
     await openPlainTextDocument(text, {
       title: file.name.replace(/\.(txt|md|markdown)$/i, ''),
       isMarkdown: lower.endsWith('.md') || lower.endsWith('.markdown'),
@@ -1022,23 +1044,30 @@ async function openPdf(file, id) {
   currentPdfHash = digest;
   order={};
   if(!cache.ephemeralMode){
-    try{order=JSON.parse(localStorage.getItem(orderKey()))||{};}catch{}
+    try{order=JSON.parse(localStorage.getItem(orderKey())||localStorage.getItem('rr-order-v3-'+digest.slice(0,16)))||{};}catch{}
   }
   record('importToFirstTextMs', performance.now() - start);
   fallbackTitle = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
 
   engineBadge.textContent = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
-  const quickParsed = parsePages([page1Extracted]);
+  const signature=()=>JSON.stringify([order,activeReadingRules,captionsOnlySetting,equationModeSetting,
+    skipHeadersFootersSetting,skipNotes.checked,fallbackTitle,[...filters.querySelectorAll('input')].map(el=>el.checked)]);
+  const planKey='plan/v42/'+digest;
+  const cachedPlan=geometry?await cache.get(planKey):null;
+  if(id!==documentId)return;
+  const validPlan=()=>cachedPlan?.signature===signature()&&Array.isArray(cachedPlan?.plan?.chunks)&&
+    cachedPlan.plan.chunks.every(c=>typeof c.spokenText==='string'&&Array.isArray(c.rects));
+  const quickParsed = validPlan()?cachedPlan.plan:parsePages([page1Extracted]);
   manual=false;
   if(!cache.ephemeralMode)resumeSource=localStorage.getItem('rr-position-'+digest)||'';
   currentIndex=0;
   const partial=chunks=>chunks.at(-1)?.kind==='sentence'&&!/[.!?]$/.test(chunks.at(-1).displayText)?chunks.slice(0,-1):chunks;
   installQueue(doc.numPages>1?partial(quickParsed.chunks):quickParsed.chunks);
-  if(geometry)installQueue(parsePages(geometry).chunks);
+  if(geometry&&!validPlan())installQueue(parsePages(geometry).chunks);
   nowTitleEl.textContent = quickParsed.title;
   nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'Ready to listen';
   renderActiveHighlight();
-  manual=false; void hydrateCachedPaperFromManifest();
+  manual=false; prepareAhead();
   updatePrebakeBadge();
 
   // 2. Dispatch lazy Page-1 layout classification in dedicated worker (2 CPU threads max)
@@ -1061,6 +1090,7 @@ async function openPdf(file, id) {
       const pg = await currentPdfDoc.getPage(p);
       if (id !== documentId) return;
       await renderVisualPdfPage(pg, p);
+      if(id!==documentId)return;
       const pgExtracted = geometry?.[p-1]??await extractPageLines(pg, p);
       if (id !== documentId) return;
       allPages.push(pgExtracted);
@@ -1084,7 +1114,9 @@ async function openPdf(file, id) {
   }
 
   if(id!==documentId)return;
-  const fullParsed = parsePages(allPages);
+  const fullParsed = validPlan()?cachedPlan.plan:parsePages(allPages);
+  if(!validPlan()&&!cache.ephemeralMode&&allPages.length===doc.numPages)
+    void cache.commit(planKey,{signature:signature(),plan:fullParsed},'narration/'+digest);
   record('extractionMs', performance.now() - extractionStart);
   if(id!==documentId)return;
   if(!geometry&&!cache.ephemeralMode&&allPages.length===doc.numPages)
@@ -1094,11 +1126,11 @@ async function openPdf(file, id) {
   renderActiveHighlight();
   nowTitleEl.textContent = fullParsed.title;
   nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'No selectable text found';
-  void hydrateCachedPaperFromManifest();
+  prepareAhead();
   updatePrebakeBadge();
 
   // A short first page may have ended before the rest was extracted.
-  if (isPlaying)fillLookaheadBuffer(currentIndex);
+  if (isPlaying)prepareAhead();
   if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
     startOptInOfflineDownload(currentIndex);
   }
@@ -1203,8 +1235,7 @@ async function playCurrentChunk() {
   unlock(); waiting=false; manual=false; resumeSource='';
   rememberPosition();
   const ticket = ++playId;
-  const t0 = performance.now();
-  const requested = t0;
+  const requested=performance.now();
   stopAudioElement();
   isPlaying = true;
   playBtn.textContent = 'Pause';
@@ -1212,7 +1243,7 @@ async function playCurrentChunk() {
   const chunk = currentChunks[currentIndex];
   nowSubEl.textContent = chunk.displayText;
   renderActiveHighlight();
-  const t1 = performance.now();
+  updatePrebakeBadge();
 
   // Priority 0 FIRST: never queue N+1 ahead of N in the single-threaded Kokoro worker!
   let wavBuf = lookaheadBuffer.get(currentIndex) || null;
@@ -1222,7 +1253,7 @@ async function playCurrentChunk() {
     if (endedAt) { missed = true; record('bufferMiss'); }
     wavBuf = await synthesizeChunkCached(currentIndex);
   }
-  const t2 = performance.now();
+
   if (!isPlaying || ticket !== playId) return;
 
   if (!wavBuf) {
@@ -1236,7 +1267,7 @@ async function playCurrentChunk() {
     record(endedAt?'transitionMs':'playToPlayingMs',performance.now()-(endedAt||requested));
     endedAt=0;
     void fillLookaheadBuffer(currentIndex);
-    if(offlineBakeCheckbox.checked&&!isDownloadingOffline&&prebakedIndices.size<currentChunks.length)
+    if(offlineBakeCheckbox.checked&&!extracting&&!isDownloadingOffline&&prebakedIndices.size<currentChunks.length)
       void startOptInOfflineDownload(currentIndex+1);
   }
   if(context?.state==='running'&&rate()===1){
@@ -1491,7 +1522,7 @@ exportWavBtn?.addEventListener('click', async () => {
     const items = [];
     for (let i = 0; i < total; i++) {
       if (exportCancelled) break;
-      const wav = lookaheadBuffer.get(i) || (await synthesizeChunkCached(i));
+      const wav = lookaheadBuffer.get(i) || (await synthesizeChunkCached(i,3));
       if (wav) {
         items.push({
           wavBuffer: wav,
@@ -1555,9 +1586,8 @@ function renderRulesDialog() {
   makeCheck('Front Matter: Title', activeReadingRules.readTitle, (v) => { activeReadingRules.readTitle = v; });
   makeCheck('Front Matter: First Author et al.', activeReadingRules.readFirstAuthorEtAl, (v) => { activeReadingRules.readFirstAuthorEtAl = v; });
   makeCheck('Front Matter: Full Author List', activeReadingRules.readFullAuthorList, (v) => { activeReadingRules.readFullAuthorList = v; });
-  makeCheck('Front Matter: Affiliations / Emails / DOIs', activeReadingRules.readAffiliationsEmailsDois, (v) => { activeReadingRules.readAffiliationsEmailsDois = v; });
   makeSelect('Figures', activeReadingRules.figureRule, [['captionOnly', 'Caption Only'], ['skip', 'Skip']], (v) => { activeReadingRules.figureRule = v; });
-  makeSelect('Tables', activeReadingRules.tableRule, [['rangeSummary', 'Range Summary'], ['captionOnly', 'Caption Only'], ['skip', 'Skip']], (v) => { activeReadingRules.tableRule = v; });
+  makeSelect('Tables', activeReadingRules.tableRule, [['rangeSummary', 'Range Summary'], ['captionOnly', 'Caption Only'], ['skip', 'Skip']], (v) => { activeReadingRules.tableRule = v; captionsOnlySetting=v!=='rangeSummary'; localStorage.setItem('rr-captions-only',String(captionsOnlySetting)); });
   makeCheck('Formula Guidance ("See equation N in the paper.")', activeReadingRules.explainEquations, (v) => { activeReadingRules.explainEquations = v; });
   makeCheck('Read Footnotes (OFF by default)', activeReadingRules.readFootnotes, (v) => {
     activeReadingRules.readFootnotes = v;

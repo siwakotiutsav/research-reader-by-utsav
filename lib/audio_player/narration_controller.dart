@@ -1201,11 +1201,9 @@ class NarrationController extends ChangeNotifier {
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
     if (_settings.smartPreparation && !autoPlay) _prepareIdle();
-    if (autoPlay) {
-      unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
-    } else {
-      await _hydrateFromPersistentPaperCache();
-    }
+    // Finish restoring compatible legacy entries before an explicit autoplay.
+    // Smart prefetch runs independently while the manifest is checked.
+    await _hydrateFromPersistentPaperCache();
     if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
@@ -1250,11 +1248,9 @@ class NarrationController extends ChangeNotifier {
     _status = PlaybackStatus.idle;
     _statusMessage = null;
     if (_settings.smartPreparation && !autoPlay) _prepareIdle();
-    if (autoPlay) {
-      unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
-    } else {
-      await _hydrateFromPersistentPaperCache();
-    }
+    // Finish restoring compatible legacy entries before an explicit autoplay.
+    // Smart prefetch runs independently while the manifest is checked.
+    await _hydrateFromPersistentPaperCache();
     if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
@@ -1648,7 +1644,7 @@ class NarrationController extends ChangeNotifier {
     );
     if (!forceResynthesize) {
       final existing = await audioCache.getCachedWav(key);
-      if (existing != null) {
+      if (existing != null && await audioCache.validPcm(existing)) {
         final bytes = await existing.readAsBytes();
         final ms = SpeechBuffer.wavDurationMs(bytes);
         if (ms > 0 && epoch == _cacheVoiceEpoch) {

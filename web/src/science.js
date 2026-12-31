@@ -9,6 +9,13 @@ const units = {
 };
 const measurement = new RegExp('(\\d)\\s*('+Object.keys(units).join('|')+')(?![a-zA-Z])','g');
 const digits = s => [...s].map(c=>'⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join('');
+function integer(n){
+  const small='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+  if(n<20)return small[n];
+  if(n<100)return 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')[Math.floor(n/10)]+(n%10?'-'+small[n%10]:'');
+  return small[Math.floor(n/100)]+' hundred'+(n%100?' '+integer(n%100):'');
+}
+
 export function science(text) {
   return text
     .replace(/(\d+(?:\.\d+)?)\s*×\s*10⁻([¹²³⁴⁵⁶⁷⁸⁹⁰]+)/g,(_,n,e)=>n+' times ten to the negative '+digits(e))
@@ -20,6 +27,7 @@ export function science(text) {
     .replace(/(\d)\s*×\s*10\^/g,'$1 times 10^')
     .replace(/\b(\d+(?:\.\d+)?)[eE]([+-]?\d+)\b/g,'$1 times 10^$2')
     .replace(/(\d)\s*(m|cm|mm|kg|mg|Gy)\/(s|kg|mL|m|cm|mm)(?![a-z])/g,(_,n,a,b)=>n+' '+units[a]+' per '+units[b].replace(/s$/,''))
+    .replace(/(?<![\d.−—–-])\b([1-9]\d{2})\s*Hz\b/g,(_,n)=>integer(Number(n))+' hertz')
     .replace(measurement,(_,n,u)=>n+' '+units[u])
     .replace(/\b(seconds|meters|centimeters|millimeters|kilograms)⁻([¹²³])/g,(_,unit,e)=>unit+' to the power of minus '+digits(e))
     .replace(/([pPrRβχ]|[\d²])\s*(<=|>=|≤|≥|<|>|=|±|×)\s*(?=[−-]?[\d.])/g,(_,a,o)=>a+' '+({'<':'less than','>':'greater than','=':'equals','±':'plus or minus','×':'times','≤':'less than or equal to','≥':'greater than or equal to','<=':'less than or equal to','>=':'greater than or equal to'})[o]+' ')

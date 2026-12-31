@@ -101,6 +101,7 @@ export class LayoutBoxCache {
   set(pdfHash, pageNumber, boxes) {
     if (!this.pagesByHash.has(pdfHash)) this.pagesByHash.set(pdfHash, new Map());
     this.pagesByHash.get(pdfHash).set(pageNumber, boxes);
+    if(this.pagesByHash.size>3)this.pagesByHash.delete(this.pagesByHash.keys().next().value);
   }
 
   clear(pdfHash = null) {
