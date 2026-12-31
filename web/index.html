@@ -6,7 +6,7 @@
     <title>Research Reader by Utsav — Web Companion</title>
     <meta
       name="description"
-      content="Fast, clean 100% client-side academic paper & document reader with DocLayout-YOLO visual layout detection and offline Kokoro (af_heart) WebGPU/WASM narration."
+      content="Fast, clean 100% client-side academic paper & document reader with geometric layout analysis and offline Kokoro (af_heart) WebGPU/WASM narration."
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
@@ -100,9 +100,9 @@
           <span id="prebake-badge" class="badge badge-secondary hidden"></span>
         </div>
         <div class="status-right">
-          <label class="ephemeral-toggle" title="Use DocLayout-YOLO class rules (2 CPU threads max, cached per PDF)">
+          <label class="ephemeral-toggle" title="Use background geometric classification">
             <input type="checkbox" id="vision-layout-checkbox" checked />
-            <span>Vision layout</span>
+            <span>Page geometry</span>
           </label>
           <label class="ephemeral-toggle" title="Prepare the entire document for offline playback">
             <input type="checkbox" id="offline-bake-checkbox" />
@@ -311,7 +311,14 @@
             <input type="range" id="settings-speed-slider" min="0.75" max="2.0" step="0.05" value="1.0" />
           </div>
           <div class="rule-row">
-            <span>Lookahead Buffer Target (<strong id="settings-buffer-val">35s</strong>)</span>
+            <span>Preparation</span>
+            <select id="preparation"><option value="smart">Smart</option><option value="battery">Battery Saver</option></select>
+          </div>
+          <label>Pronunciations · one term = reading per line
+            <textarea id="lexicon" rows="3" maxlength="5000" placeholder="Nyquist = Nye quist"></textarea>
+            <output id="lex-preview"></output>
+          </label>
+          <div class="rule-row"><span>Lookahead Buffer Target (<strong id="settings-buffer-val">35s</strong>)</span>
             <input type="range" id="settings-buffer-slider" min="15" max="60" step="5" value="35" />
           </div>
         </section>
@@ -319,7 +326,7 @@
         <section class="settings-card">
           <h3>Vision Layout &amp; Engine Diagnostics</h3>
           <div class="rule-row">
-            <span>Vision Layout (DocLayout-YOLO)</span>
+            <span>Page geometry</span>
             <select id="settings-vision-mode">
               <option value="auto">Auto (Recommended)</option>
               <option value="on">ON (Force Vision Layout)</option>

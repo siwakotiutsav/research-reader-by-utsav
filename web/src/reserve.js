@@ -39,7 +39,9 @@ export function readyCount(buffer, first, limit = 32) {
 export function readyMs(buffer, first, activeRemainingMs = 0) {
   let ms = activeRemainingMs > 0 ? activeRemainingMs : 0;
   for (let i = first; i < first + 32 && buffer.has(i); i++) {
-    ms += durationMs(buffer.get(i));
+    const duration=durationMs(buffer.get(i));
+    if(!duration)break;
+    ms += duration;
   }
   return ms;
 }
@@ -56,7 +58,7 @@ export function needsMoreBuffer(buffer, first, totalCount, ratio, missed, active
   return count < MIN_READY_CHUNKS || ms < targetMs(ratio ?? 0.5, missed);
 }
 
-export function dockProgress(index, count, fraction, started, buffer, offline, activeRemainingMs = 0) {
+export function dockProgress(index, count, fraction, started, buffer, offline, activeRemainingMs = 0, rate = 1) {
   const first = index + Number(started);
   let end = first;
   let ms = activeRemainingMs > 0 ? activeRemainingMs : 0;
@@ -66,6 +68,7 @@ export function dockProgress(index, count, fraction, started, buffer, offline, a
     ms += duration;
     end++;
   }
+  ms/=rate;
   const played = count ? Math.min(1, (index + fraction) / count) : 0;
   return {
     played,
@@ -96,32 +99,20 @@ export function applyMicroChunkStart(chunks = [], { maxChars = 155, microCount =
       bodySeen++;
       continue;
     }
-    // Split on clause boundary (comma/semicolon/word) near maxChars
-    let remaining = text;
-    while (remaining.length > maxChars && bodySeen < microCount) {
-      let cut = remaining.lastIndexOf('; ', maxChars);
-      if (cut < 60) cut = remaining.lastIndexOf(', ', maxChars);
-      if (cut < 60) cut = remaining.lastIndexOf(' ', maxChars);
-      if (cut < 40) cut = maxChars;
-      const piece = remaining.slice(0, cut).trim();
-      remaining = remaining.slice(cut).replace(/^[,;\s]+/, '').trim();
-      if (piece) {
-        out.push({
-          ...c,
-          id: out.length,
-          displayText: piece,
-          spokenText: piece,
-        });
-        bodySeen++;
-      }
+    // Only split when both representations agree on a clause boundary.
+    const split = s => s.split(/(?<=[;,])\s+(?=[A-Za-z])/);
+    const clauses = split(text), spoken = split(c.spokenText || text);
+    if(clauses.length!==spoken.length || clauses.length===1){
+      out.push({...c,id:out.length}); bodySeen++; continue;
     }
-    if (remaining) {
-      out.push({
-        ...c,
-        id: out.length,
-        displayText: remaining,
-        spokenText: remaining,
-      });
+    let start=0;
+    for(let i=0;i<clauses.length;i++){
+      const displayText=clauses.slice(start,i+1).join(' ');
+      if(i+1<clauses.length && (bodySeen>=microCount || displayText.length<60 ||
+         displayText.length+clauses[i+1].length<maxChars))continue;
+      out.push({...c,id:out.length,sourceId:c.sourceId+'/'+start,
+        displayText, spokenText:spoken.slice(start,i+1).join(' ')});
+      start=i+1;
       bodySeen++;
     }
   }

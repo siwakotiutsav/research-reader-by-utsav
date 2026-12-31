@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-3.1.0}"
+VERSION="${1:-4.2.0}"
 ARCH_LABEL="${2:-AppleSilicon}"
 APP_PATH="${3:-build/macos/Build/Products/Release/Research Reader.app}"
 OUT_DMG="dist/ResearchReader-${VERSION}-macOS-${ARCH_LABEL}.dmg"

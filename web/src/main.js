@@ -1,3 +1,5 @@
+import {AudioClock,PriorityQueue,identity} from './session.js';
+import {dictionary} from './science.js';
 import {cleanRaisedSpans} from "./paper.js";
 import {
   applyMicroChunkStart,
@@ -96,11 +98,11 @@ function ensureLayoutWorker() {
   layoutWorker = new Worker(new URL('./layout.worker.js', import.meta.url), { type: 'module' });
   layoutWorker.onmessage = (ev) => {
     const msg = ev.data || {};
-    if (msg.type === 'result' && currentPdfHash && Array.isArray(msg.boxes)) {
+    if (msg.type === 'result' && msg.documentId===documentId && currentPdfHash && Array.isArray(msg.boxes)) {
       layoutBoxCache.set(currentPdfHash, msg.pageNumber, msg.boxes);
       if (layoutBadge) {
         layoutBadge.classList.remove('hidden');
-        layoutBadge.textContent = `Layout (${msg.backend === 'webgpu' ? 'WebGPU' : '2T CPU'}) · p${msg.pageNumber}`;
+        layoutBadge.textContent = `Geometry · p${msg.pageNumber}`;
       }
     }
   };
@@ -164,7 +166,7 @@ const orderKey=()=> 'rr-order-v3-'+currentPdfHash;
 const editor=document.querySelector('#order-editor');
 const review=document.querySelector('#review-order');
 function clearOrders(){
-  for(const key of Object.keys(localStorage))if(key.startsWith('rr-order-v3-'))localStorage.removeItem(key);
+  for(const key of Object.keys(localStorage))if(key.startsWith('rr-order-v3-')||key.startsWith('rr-position-'))localStorage.removeItem(key);
   order={};
 }
 function applyOrder(parsed){
@@ -252,6 +254,7 @@ function parsePages(pages,raw=false) {
     figures: captionsOnlySetting ? true : (options.figures && ruleOpts.figures),
     tables: captionsOnlySetting ? true : (options.tables && ruleOpts.tables),
     equations: equationModeSetting !== 'skip' && options.equations && ruleOpts.equations,
+    tableSummaries: !captionsOnlySetting && activeReadingRules.tableRule==='rangeSummary',
     equationMode: equationModeSetting,
     skipHeadersFooters: skipHeadersFootersSetting,
     footnotes: !skipNotes.checked || ruleOpts.footnotes,
@@ -279,7 +282,7 @@ filters.onchange = (event) => {
   currentIndex = Math.max(0, currentChunks.findIndex(c => c.displayText === old?.displayText && c.pageNumber === old?.pageNumber));
   nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'No readable text';
   renderActiveHighlight();
-  void hydrateCachedPaperFromManifest();
+  manual=false; void hydrateCachedPaperFromManifest();
 };
 const follow = document.querySelector('#follow');
 const position = document.querySelector('#position');
@@ -333,8 +336,8 @@ function getActiveRemainingMs() {
 function updateDock(){
   const total=currentChunks.length;
   const fraction=currentAudio?.duration?currentAudio.currentTime/currentAudio.duration:0;
-  const offline=total>0&&prebakedIndices.size===total&&!cache.ephemeralMode;
-  const stats=dockProgress(currentIndex,total,fraction,!!currentAudio,lookaheadBuffer,offline,getActiveRemainingMs());
+  const offline=!extracting&&total>0&&prebakedIndices.size===total&&!cache.ephemeralMode;
+  const stats=dockProgress(currentIndex,total,fraction,!!currentAudio,lookaheadBuffer,offline,getActiveRemainingMs(),rate());
   const pill=document.querySelector('#ready-pill');
   if (pill) {
     pill.textContent='● '+stats.label;
@@ -390,7 +393,7 @@ if (cache.ephemeralMode) {
 }
 ephemeralCheckbox.addEventListener('change', () => {
   cache.ephemeralMode = ephemeralCheckbox.checked;
-  if(cache.ephemeralMode)clearOrders();
+  if(cache.ephemeralMode){clearOrders();prebakedIndices.clear();offlineBakeCheckbox.checked=false;offlineBakeCancelled=true;}
   if (cache.ephemeralMode) {
     cache.clearPdfAndAudioOnly();
   }
@@ -419,6 +422,11 @@ clearCacheBtn.addEventListener('click', async () => {
 if (offlineBakeCheckbox) {
   offlineBakeCheckbox.checked = false;
   offlineBakeCheckbox.addEventListener('change', () => {
+    if(offlineBakeCheckbox.checked && cache.ephemeralMode){
+      offlineBakeCheckbox.checked=false;
+      engineBadge.textContent='Disable clear-on-close to save full offline audio';
+      return;
+    }
     if (offlineBakeCheckbox.checked && currentChunks.length > 0) {
       startOptInOfflineDownload(currentIndex);
     } else {
@@ -439,7 +447,7 @@ if ('serviceWorker' in navigator) {
 // ---------------------------------------------------------------------------
 function setEnginePill(ready, detailText) {
   if (topEnginePill) {
-    topEnginePill.textContent = ready ? 'Engine Ready (Offline)' : 'Warming Engine...';
+    topEnginePill.textContent = ready ? 'Voice ready' : 'Warming Engine...';
     topEnginePill.dataset.ready = ready ? 'true' : 'false';
   }
   if (detailText) {
@@ -528,7 +536,7 @@ function ensureWorker() {
 })();
 
 function cancelWorkerQueue() {
-  workerEpoch++;
+  workerEpoch++; queue.cancel(); offlineRunId++; lookaheadRunId++; isDownloadingOffline=false;
   ttsWorker?.postMessage({ type: 'cancel' });
   for (const [, resolve] of pendingWorkerReqs) {
     resolve({ cancelled: true });
@@ -536,101 +544,110 @@ function cancelWorkerQueue() {
   pendingWorkerReqs.clear();
 }
 
-// A request promoted from lookahead must share any synthesis already in flight.
-const pendingAudio = new Map();
-function synthesizeChunkCached(index) {
-  const chunk = currentChunks[index];
-  if (!chunk) return Promise.resolve(null);
-  const key = [workerEpoch, index, chunk.spokenText].join(':');
-  if (!pendingAudio.has(key)) {
-    pendingAudio.set(key, prepareChunk(index).finally(() => pendingAudio.delete(key)));
-  }
-  return pendingAudio.get(key);
-}
-
-async function prepareChunk(chunkIndex) {
-  if (chunkIndex < 0 || chunkIndex >= currentChunks.length) return null;
-  const chunk = currentChunks[chunkIndex];
-  const voice = chunk.voiceIdOverride || voiceSelect.value;
-  const speed = parseFloat(speedSelect.value) || 1.0;
-  const key = cache.makeKey(currentPdfHash, voice, speed, chunkIndex);
-
-  const epoch = workerEpoch;
-  const manifest = await cache.getManifest(currentPdfHash, voice, speed);
-  const cached = manifest?.chunks?.[chunkIndex]?.phrased_text === chunk.spokenText
-    ? await cache.get(key) : null;
-  if (epoch !== workerEpoch) return null;
-  record('cacheHit', Number(isWav(cached)));
-  if (isWav(cached)) {
-    prebakedIndices.add(chunkIndex);
-    updatePrebakeBadge();
-    return cached;
-  }
-
-  const worker = ensureWorker();
-  const reqId = nextReqId++;
-  const started = performance.now();
-  const res = await new Promise((resolve) => {
-    pendingWorkerReqs.set(reqId, resolve);
-    worker.postMessage({
-      type: 'synthesize',
-      requestId: reqId,
-      epoch,
-      text: chunk.spokenText,
-      voice,
-      speed,
-    });
-  });
-
-  if (!res || res.cancelled || !res.ok || !res.wavBuffer || currentChunks[chunkIndex]?.spokenText !== chunk.spokenText) return null;
-  if (epoch !== workerEpoch) return null;
-  const elapsed = performance.now() - started;
-  const duration = durationMs(res.wavBuffer);
-  if (duration > 0) {
-    ratio = ratio === null ? elapsed/duration : .75*ratio + .25*elapsed/duration;
-    record('synthesisRatio', elapsed/duration);
-  }
-  record('synthesisMs', elapsed);
-  await cache.saveBakedChunk({
-    pdfSha256: currentPdfHash,
-    voiceId: voice,
-    speed,
-    totalChunks: currentChunks.length,
-    chunkId: chunkIndex,
-    chunk,
-    wavBuffer: res.wavBuffer,
-  });
-  if (epoch !== workerEpoch) return null;
-  prebakedIndices.add(chunkIndex);
-  updatePrebakeBadge();
-  return res.wavBuffer;
-}
-
-function isWav(buffer) {
-  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength <= 44) return false;
-  const view = new DataView(buffer);
-  return view.getUint32(0) === 0x52494646 && view.getUint32(8) === 0x57415645 &&
-    view.getUint32(4, true) + 8 <= buffer.byteLength;
-}
-
-async function hydrateCachedPaperFromManifest() {
-  const epoch = workerEpoch;
-  if (!currentPdfHash || currentChunks.length === 0) return;
-  const voice = voiceSelect.value;
-  const speed = parseFloat(speedSelect.value) || 1.0;
-  const manifest = await cache.getManifest(currentPdfHash, voice, speed);
-  if (epoch !== workerEpoch || !manifest || !manifest.chunks) return;
-  for (const keyStr of Object.keys(manifest.chunks)) {
-    const idx = Number(keyStr);
-    if (!Number.isNaN(idx) && idx >= 0 && idx < currentChunks.length) {
-      if (manifest.chunks[keyStr].phrased_text === currentChunks[idx].spokenText) {
-        prebakedIndices.add(idx);
+const queue = new PriorityQueue();
+const prep=document.querySelector('#preparation');
+const lex=document.querySelector('#lexicon');
+lex.value=localStorage.getItem('rr-lex')||'';
+prep.value=localStorage.getItem('rr-prep')||'smart';
+let rewrite=dictionary(lex.value);
+lex.oninput=()=>{
+  const sample=lex.value.split('\n').at(-1).split('=')[0].trim();
+  document.querySelector('#lex-preview').textContent=dictionary(lex.value)(sample);
+};
+lex.onchange=()=>{
+  localStorage.setItem('rr-lex',lex.value);
+  rewrite=dictionary(lex.value);
+  if(extracted.length)filters.onchange();
+  else if(currentChunks.length)voiceSelect.dispatchEvent(new Event('change'));
+};
+prep.onchange=()=>{
+  localStorage.setItem('rr-prep',prep.value);
+  lookaheadRunId++;
+  if(!isPlaying)lookaheadBuffer.clear();
+  prepareAhead();
+};
+const rate=()=>Number(speedSelect.value)||1;
+let extracting=false, waiting=false, resumeSource='', manual=false;
+let firstReady=0;
+const saving=new Map();
+function synthesizeChunkCached(index,priority=0){
+  const chunk=currentChunks[index];
+  if(!chunk)return Promise.resolve(null);
+  const epoch=workerEpoch, voice=chunk.voiceIdOverride||voiceSelect.value;
+  const text=rewrite(chunk.spokenText);
+  const requested=performance.now();
+  const paper=currentPdfHash, generation=cache.generation;
+  const valid=()=>epoch===workerEpoch && generation===cache.generation &&
+    paper===currentPdfHash && currentChunks[index]?.spokenText===chunk.spokenText;
+  return (async()=>{
+    const key=await identity(text,voice);
+    if(!valid())return null;
+    let wav=await cache.get(key);
+    let persisted=isWav(wav)&&!cache.ephemeralMode&&!saving.has(key);
+    if(!isWav(wav) && !cache.ephemeralMode){
+      const legacy=await cache.getManifest(paper,voice,1);
+      if(legacy?.chunks?.[index]?.phrased_text===text)wav=await cache.get(cache.makeKey(paper,voice,1,index));
+    }
+    if(!valid())return null;
+    record('cacheHit',Number(isWav(wav)));
+    if(!isWav(wav)){
+      wav=await queue.run(key,priority,async()=>{
+        if(epoch!==workerEpoch)return null;
+        const hit=cache.memory.get(key);
+        if(isWav(hit))return hit;
+        const worker=ensureWorker(), requestId=nextReqId++;
+        const start=performance.now();
+        record('queueWaitMs',start-requested);
+        const res=await new Promise(resolve=>{
+          pendingWorkerReqs.set(requestId,resolve);
+          worker.postMessage({type:'synthesize',requestId,epoch,text,voice,speed:1});
+        });
+        if(!res?.ok||epoch!==workerEpoch||!isWav(res.wavBuffer))return null;
+        const elapsed=res.inferenceMs??(performance.now()-start);
+        const duration=durationMs(res.wavBuffer);
+        if(duration<1)return null;
+        ratio=ratio===null?elapsed/duration:.75*ratio+.25*elapsed/duration;
+        record('synthesisRatio',elapsed/duration);
+        record('synthesisMs',elapsed);
+        record('generatedMs',duration);
+        return res.wavBuffer;
+      });
+    }
+    if(!valid()||!isWav(wav))return null;
+    if(!firstReady){firstReady=performance.now();record('firstPreparedMs',firstReady-openedAt);}
+    cache.remember(key,wav);
+    if(!cache.ephemeralMode){
+      const source=JSON.stringify(['map3',paper,voice,chunk.sourceId||chunk.anchor||index]);
+      if(persisted)prebakedIndices.add(index);
+      else {
+        const write=cache.commit(key,wav,source,generation);
+        saving.set(key,write);
+        write.then(ok=>{
+          if(saving.get(key)===write)saving.delete(key);
+          if(!ok)cache.memory.delete(key);
+          if(!valid())return;
+          if(ok)prebakedIndices.add(index);
+          else engineBadge.textContent='Storage unavailable · playing from memory';
+          updatePrebakeBadge();
+        });
+        if(priority===3)await write;
       }
     }
-  }
-  updatePrebakeBadge();
+    return wav;
+  })();
 }
-
+function isWav(buffer){
+  return durationMs(buffer)>0 && new DataView(buffer).getUint32(4,true)+8<=buffer.byteLength;
+}
+let openedAt=0;
+function prepareAhead(){
+  if(isPlaying){void fillLookaheadBuffer(currentIndex);return;}
+  if(prep.value!=='battery'&&!manual&&!resumeSource)void fillLookaheadBuffer(currentIndex-1,true);
+}
+function hydrateCachedPaperFromManifest(){
+  // Validate actual bytes on demand. Never mark an unverified manifest ready.
+  prepareAhead();
+}
 function updatePrebakeBadge() {
   updateDock();
   if (currentChunks.length === 0) {
@@ -638,14 +655,14 @@ function updatePrebakeBadge() {
     return;
   }
   if (isPlaying || lookaheadBuffer.size > 0) {
-    const seconds = Math.floor(readyMs(lookaheadBuffer, currentIndex + (currentAudio ? 1 : 0), getActiveRemainingMs()) / 1000);
+    const seconds = Math.floor(readyMs(lookaheadBuffer, currentIndex + (currentAudio ? 1 : 0), getActiveRemainingMs()) / rate() / 1000);
     prebakeBadge.classList.remove('hidden');
-    prebakeBadge.textContent = `${seconds}s ${currentAudio ? 'ready ahead' : 'ready'}`;
+    prebakeBadge.textContent = `${seconds} s ${currentAudio ? 'ready ahead' : 'ready'}`;
     return;
   }
   const done = prebakedIndices.size;
   const total = currentChunks.length;
-  if (done >= total) {
+  if (!extracting && !cache.ephemeralMode && done >= total) {
     prebakeBadge.classList.remove('hidden');
     prebakeBadge.textContent = '100% Cached · Ready Offline';
     return;
@@ -680,27 +697,24 @@ function updatePrebakeBadge() {
 let lookaheadRunId = 0;
 let offlineRunId = 0;
 
-async function fillLookaheadBuffer(fromIndex) {
-  lookaheadCancelled = false;
-  const myRunId = ++lookaheadRunId;
-
-  const minKeep = fromIndex + 1;
-  const maxKeep = Math.min(currentChunks.length - 1, fromIndex + 32);
-  for (const k of Array.from(lookaheadBuffer.keys())) {
-    if (k < minKeep || k > maxKeep) lookaheadBuffer.delete(k);
-  }
-  updatePrebakeBadge();
-
-  for (let i = minKeep; i <= maxKeep; i++) {
-    if (lookaheadCancelled || myRunId !== lookaheadRunId || !isPlaying) break;
-    const msAhead = readyMs(lookaheadBuffer, minKeep, getActiveRemainingMs());
-    if (msAhead >= lookaheadTargetSeconds * 1000 && !needsMoreBuffer(lookaheadBuffer, minKeep, currentChunks.length, ratio ?? 0.5, missed, getActiveRemainingMs())) break;
-    if (lookaheadBuffer.has(i)) continue;
-    const wav = await synthesizeChunkCached(i);
-    if (wav && !lookaheadCancelled && myRunId === lookaheadRunId) {
-      lookaheadBuffer.set(i, wav);
-      updatePrebakeBadge();
-    }
+async function fillLookaheadBuffer(fromIndex,opening=false) {
+  lookaheadCancelled=false;
+  const run=++lookaheadRunId;
+  const min=fromIndex+1;
+  const battery=prep.value==='battery';
+  const end=Math.min(currentChunks.length,min+(opening?8:battery?2:32));
+  for(const k of lookaheadBuffer.keys())if(k<min||k>=end)lookaheadBuffer.delete(k);
+  for(let i=min;i<end;i++){
+    if(lookaheadCancelled||run!==lookaheadRunId||(!opening&&!isPlaying))break;
+    const target=opening?16000:battery?6000:Math.max(lookaheadTargetSeconds*1000,
+      targetMs((ratio??.5)*rate(),missed), (ratio||0)*rate()>1?90000:0);
+    if(readyMs(lookaheadBuffer,min,getActiveRemainingMs())/rate()>=target)break;
+    if(lookaheadBuffer.has(i))continue;
+    const wav=await synthesizeChunkCached(i,i===min?1:2);
+    if(run!==lookaheadRunId||lookaheadCancelled||!wav)break;
+    lookaheadBuffer.set(i,wav);
+    updatePrebakeBadge();
+    void scheduleMore();
   }
 }
 
@@ -722,7 +736,7 @@ async function startOptInOfflineDownload(startFrom = 0) {
     for (const idx of order) {
       if (offlineBakeCancelled || myRunId !== offlineRunId || idx >= currentChunks.length) break;
       // Explicit downloads verify each WAV, even if its manifest entry exists.
-      await synthesizeChunkCached(idx);
+      await synthesizeChunkCached(idx,3);
     }
   } finally {
     if (myRunId === offlineRunId) {
@@ -903,7 +917,7 @@ function handlePdfTap(pageNumber, nx, ny) {
 }
 
 async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown = false } = {}) {
-  documentId++;
+  const id=++documentId; extracting=false; openedAt=performance.now(); firstReady=0;
   observers.splice(0).forEach((o) => o.disconnect());
   stopPlayback();
   cancelWorkerQueue();
@@ -912,10 +926,14 @@ async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown =
   extracted = [];
   currentPdfDoc?.destroy();
   currentPdfDoc = null;
-  currentPdfHash = await sha256Hex(new TextEncoder().encode(rawText).buffer);
+  const digest=await sha256Hex(new TextEncoder().encode(rawText).buffer);
+  if(id!==documentId)return;
+  currentPdfHash=digest;
   const parsed = buildChunksFromPlainText(rawText, { title, isMarkdown });
   currentChunks = applyMicroChunkStart(parsed.chunks, { maxChars: 140, microCount: 3 });
-  currentIndex = 0;
+  currentIndex=cache.ephemeralMode?0:Math.min(Math.max(0,currentChunks.length-1),Number(localStorage.getItem('rr-position-'+digest))||0);
+  resumeSource='';manual=false;
+  prepareAhead();
   emptyState.classList.add('hidden');
   pdfPagesEl.classList.add('hidden');
   textReaderEl?.classList.remove('hidden');
@@ -931,7 +949,7 @@ async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown =
     });
   }
   nowTitleEl.textContent = parsed.title;
-  nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
+  nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'Ready to listen';
   engineBadge.textContent = `${isMarkdown ? 'Markdown' : 'Text'} · ${currentChunks.length} chunks`;
   updatePrebakeBadge();
 }
@@ -956,7 +974,7 @@ async function handlePdfFile(file) {
 }
 
 async function openPdf(file, id) {
-  const start = performance.now();
+  const start = openedAt = performance.now(); firstReady=0; extracting=true; resumeSource="";
   observers.splice(0).forEach(o => o.disconnect());
   review.disabled=true;
   currentChunks = [];
@@ -994,8 +1012,11 @@ async function openPdf(file, id) {
   if (id !== documentId) return;
   record('firstCanvasMs', performance.now() - start);
   const extractionStart = performance.now();
-  const page1Extracted = await extractPageLines(page1, 1);
-  const digest = await hash;
+  const digest=await hash;
+  const geometryKey='geometry/v42/'+digest;
+  const saved=cache.ephemeralMode?null:await cache.get(geometryKey);
+  const geometry=Array.isArray(saved)&&saved.length===doc.numPages&&saved.every((p,i)=>p.pageNumber===i+1&&Array.isArray(p.lines))?saved:null;
+  const page1Extracted=geometry?.[0]??await extractPageLines(page1,1);
   if (id !== documentId) return;
   currentPdfHash = digest;
   order={};
@@ -1007,18 +1028,22 @@ async function openPdf(file, id) {
 
   engineBadge.textContent = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
   const quickParsed = parsePages([page1Extracted]);
-  currentChunks = quickParsed.chunks;
-  currentIndex = 0;
+  manual=false;
+  if(!cache.ephemeralMode)resumeSource=localStorage.getItem('rr-position-'+digest)||'';
+  currentIndex=0;
+  const partial=chunks=>chunks.at(-1)?.kind==='sentence'&&!/[.!?]$/.test(chunks.at(-1).displayText)?chunks.slice(0,-1):chunks;
+  installQueue(doc.numPages>1?partial(quickParsed.chunks):quickParsed.chunks);
+  if(resumeSource&&geometry)installQueue(parsePages(geometry).chunks);
   nowTitleEl.textContent = quickParsed.title;
-  nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
+  nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'Ready to listen';
   renderActiveHighlight();
-  void hydrateCachedPaperFromManifest();
+  manual=false; void hydrateCachedPaperFromManifest();
   updatePrebakeBadge();
 
   // 2. Dispatch lazy Page-1 layout classification in dedicated worker (2 CPU threads max)
   if (visionLayoutMode !== 'off' && visionLayoutCheckbox?.checked) {
     ensureLayoutWorker().postMessage({
-      type: 'detect',
+      type: 'detect',documentId:id,
       requestId: layoutReqId++,
       pageNumber: 1,
       lines: page1Extracted.lines,
@@ -1035,43 +1060,36 @@ async function openPdf(file, id) {
       const pg = await currentPdfDoc.getPage(p);
       if (id !== documentId) return;
       await renderVisualPdfPage(pg, p);
-      const pgExtracted = await extractPageLines(pg, p);
+      const pgExtracted = geometry?.[p-1]??await extractPageLines(pg, p);
       if (id !== documentId) return;
       allPages.push(pgExtracted);
       if (visionLayoutMode !== 'off' && visionLayoutCheckbox?.checked) {
         ensureLayoutWorker().postMessage({
-          type: 'detect',
+          type: 'detect',documentId:id,
           requestId: layoutReqId++,
           pageNumber: p,
           lines: pgExtracted.lines,
         });
       }
-      // Progressive flush: append newly extracted pages immediately so audio flows seamlessly Page 1 -> 2 -> ... -> N!
-      const progParsed = parsePages(allPages);
-      if (progParsed.chunks.length > currentChunks.length) {
-        currentChunks = progParsed.chunks;
-        currentIndex = Math.min(currentIndex, Math.max(0, currentChunks.length - 1));
-        engineBadge.textContent = `${p}/${doc.numPages} pages · ${currentChunks.length} chunks`;
+      // Coalesce long documents and always reconcile the complete final queue.
+      if(p<doc.numPages && (p<5 || p%12===0) && !geometry){
+        installQueue(partial(parsePages(allPages).chunks));
+        engineBadge.textContent=p+'/'+doc.numPages+' pages';
         renderActiveHighlight();
-        if (isPlaying) void fillLookaheadBuffer(currentIndex);
       }
     } catch (pageErr) {
       console.warn(`[Research Reader] Skipping unreadable page ${p}:`, pageErr);
     }
   }
 
+  if(id!==documentId)return;
   const fullParsed = parsePages(allPages);
   record('extractionMs', performance.now() - extractionStart);
-  for (const index of lookaheadBuffer.keys()) {
-    if (currentChunks[index]?.spokenText !== fullParsed.chunks[index]?.spokenText) lookaheadBuffer.delete(index);
-  }
-  if (currentChunks.some((c,i) => c.spokenText !== fullParsed.chunks[i]?.spokenText)) {
-    lookaheadRunId++;
-    prebakedIndices.clear();
-  }
-  currentChunks = fullParsed.chunks;
+  if(id!==documentId)return;
+  if(!geometry&&!cache.ephemeralMode&&allPages.length===doc.numPages)
+    void cache.commit(geometryKey,allPages,'parsed/'+digest);
+  installQueue(fullParsed.chunks,true);
   review.disabled=false;
-  currentIndex = Math.min(currentIndex, Math.max(0, currentChunks.length - 1));
   renderActiveHighlight();
   nowTitleEl.textContent = fullParsed.title;
   nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'No selectable text found';
@@ -1089,7 +1107,85 @@ async function openPdf(file, id) {
 // ---------------------------------------------------------------------------
 // 5. Playback Transport & Instant Cancellation
 // ---------------------------------------------------------------------------
+let context,clock,decoding;
+function unlock(){
+  if(rate()!==1||!window.AudioContext)return;
+  try{
+    context??=new AudioContext();
+    void context.resume().catch(()=>{});
+  }catch{}
+}
+async function scheduleMore(){
+  const player=clock;
+  if(!player||!isPlaying||decoding===player)return;
+  decoding=player;
+  try{
+    while(clock===player && player.nodes.length && player.nodes.length<3){
+      const next=player.nodes.at(-1).index+1;
+      const bytes=lookaheadBuffer.get(next);
+      if(!bytes)return;
+      const buffer=await context.decodeAudioData(bytes.slice(0));
+      if(clock!==player||lookaheadBuffer.get(next)!==bytes||!player.nodes.length)return;
+      player.append(buffer,next);
+    }
+  }catch{record('decodeFailure');}
+  finally{if(decoding===player)decoding=null;}
+}
+function rememberPosition(){
+  const c=currentChunks[currentIndex];
+  if(c&&!cache.ephemeralMode){
+    try{localStorage.setItem('rr-position-'+currentPdfHash,c.sourceId||c.anchor||String(currentIndex));}catch{}
+  }
+}
+function advance(next){
+  if(!isPlaying)return;
+  if(next!=null){
+    currentIndex=next;
+    rememberPosition();
+    lookaheadBuffer.delete(next);
+    nowSubEl.textContent=currentChunks[next].displayText;
+    renderActiveHighlight();
+    record('transitionMs',Math.max(0,clock.currentTime*1000));
+    updatePrebakeBadge();
+    void scheduleMore();
+    prepareAhead();
+  }else if(currentIndex+1<currentChunks.length){
+    endedAt=performance.now();
+    currentIndex++;
+    void playCurrentChunk();
+  }else if(extracting){
+    waiting=true;
+    stopAudioElement();
+    nowSubEl.textContent='Preparing next page…';
+  }else stopPlayback();
+}
+setInterval(()=>{if(isPlaying&&clock)updateDock();},200);
+
+function installQueue(chunks,done=false){
+  const active=currentChunks[currentIndex];
+  const anchor=resumeSource||active?.sourceId||active?.anchor;
+  const found=anchor?chunks.findIndex(c=>(c.sourceId||c.anchor)===anchor):-1;
+  const revised=currentChunks.some((c,i)=>chunks[i]?.spokenText!==c.spokenText);
+  if(revised){
+    lookaheadRunId++;
+    offlineRunId++;
+    isDownloadingOffline=false;
+    lookaheadBuffer.clear();
+    prebakedIndices.clear();
+    if(clock)for(const n of clock.nodes.splice(1)){n.onended=null;n.stop();n.disconnect();}
+  }
+  currentChunks=chunks;
+  currentIndex=found>=0?found:Math.max(0,Math.min(currentIndex,chunks.length-1));
+  if(found>=0||done)resumeSource='';
+  if(done)extracting=false;
+  if(waiting&&(done||currentIndex+1<chunks.length)){
+    waiting=false;advance();
+  }else if(revised&&isPlaying&&!currentAudio)void playCurrentChunk();
+  else if(!manual&&(done||revised||found>=0))prepareAhead();
+}
+
 function stopAudioElement() {
+  if(clock){clock.stop();clock=null;currentAudio=null;}
   if (currentAudio) {
     currentAudio.pause();
     currentAudio.onended = null;
@@ -1103,6 +1199,8 @@ function stopAudioElement() {
 
 async function playCurrentChunk() {
   if (currentChunks.length === 0) return;
+  unlock(); waiting=false; manual=false; resumeSource='';
+  rememberPosition();
   const ticket = ++playId;
   const t0 = performance.now();
   const requested = t0;
@@ -1133,33 +1231,36 @@ async function playCurrentChunk() {
     return;
   }
 
+  function started(){
+    record(endedAt?'transitionMs':'playToPlayingMs',performance.now()-(endedAt||requested));
+    endedAt=0;
+    void fillLookaheadBuffer(currentIndex);
+    if(offlineBakeCheckbox.checked&&!isDownloadingOffline&&prebakedIndices.size<currentChunks.length)
+      void startOptInOfflineDownload(currentIndex+1);
+  }
+  if(context?.state==='running'&&rate()===1){
+    try{
+      const decoded=await context.decodeAudioData(wavBuf.slice(0));
+      if(ticket!==playId||!isPlaying)return;
+      if(rate()===1){
+        currentAudio=clock=new AudioClock(context,advance);
+        clock.append(decoded,currentIndex);
+        started();
+        void scheduleMore();
+        return;
+      }
+    }catch{if(ticket!==playId)return;record('decodeFailure');}
+  }
   const blob = new Blob([wavBuf], { type: 'audio/wav' });
   currentAudioUrl = URL.createObjectURL(blob);
   currentAudio = audio;
   audio.ontimeupdate = updateDock;
   updateDock();
   audio.src = currentAudioUrl;
-  audio.onplaying = () => {
-    const t3 = performance.now();
-    console.info(
-      `[RR Timing] chunk=${currentIndex} text=${(t1 - t0).toFixed(1)}ms synth=${(t2 - t1).toFixed(1)}ms play=${(t3 - t0).toFixed(1)}ms`
-    );
-    record(endedAt ? 'transitionMs' : 'playToPlayingMs', t3 - (endedAt || requested));
-    endedAt = 0;
-    audio.onplaying = null;
-  };
-  currentAudio.onended = () => {
-    if (ticket !== playId) return;
-    if (isPlaying && currentIndex < currentChunks.length - 1) {
-      endedAt = performance.now();
-      currentIndex++;
-      playCurrentChunk();
-    } else {
-      isPlaying = false;
-      playBtn.textContent = 'Listen';
-      updatePrebakeBadge();
-    }
-  };
+  audio.preservesPitch=true;
+  audio.playbackRate=rate();
+  audio.onplaying=()=>{audio.onplaying=null;if(ticket===playId)started();};
+  audio.onended=()=>{if(ticket===playId)advance();};
   try { await currentAudio.play(); }
   catch {
     if (ticket === playId) stopPlayback();
@@ -1167,21 +1268,12 @@ async function playCurrentChunk() {
   }
   if (ticket !== playId || !isPlaying) return;
 
-  // NOW run the background Kokoro producer loop concurrently while chunk N plays!
-  if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
-    startOptInOfflineDownload(currentIndex + 1);
-  } else {
-    void fillLookaheadBuffer(currentIndex);
-  }
 }
 
 function jumpAndPlay(targetIndex) {
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
   lookaheadCancelled = true;
-  // Always cancel stale in-flight lookahead immediately on jump for instant Priority 0 start
-  if (!lookaheadBuffer.has(clamped) && !prebakedIndices.has(clamped)) {
-    cancelWorkerQueue();
-  }
+  lookaheadRunId++;
   for (const k of Array.from(lookaheadBuffer.keys())) {
     if (k < clamped || k > clamped + 32) {
       lookaheadBuffer.delete(k);
@@ -1193,6 +1285,7 @@ function jumpAndPlay(targetIndex) {
 }
 
 function stopPlayback() {
+  manual=true;waiting=false; lookaheadRunId++;
   playId++;
   endedAt = 0;
   isPlaying = false;
@@ -1204,16 +1297,16 @@ function stopPlayback() {
 
 playBtn.addEventListener('click', () => {
   if (isPlaying) {
-    if (currentAudio && !audio.ended) {
+    if (currentAudio && !currentAudio.ended) {
       isPlaying = false;
       lookaheadCancelled = true;
-      audio.pause();
+      manual=true;lookaheadRunId++;currentAudio.pause();
       playBtn.textContent = 'Resume';
     } else stopPlayback();
-  } else if (currentAudio && !audio.ended && playBtn.textContent === 'Resume') {
+  } else if (currentAudio && !currentAudio.ended && playBtn.textContent === 'Resume') {
     isPlaying = true;
     playBtn.textContent = 'Pause';
-    audio.play().catch(stopPlayback);
+    manual=false;currentAudio.play().catch(stopPlayback);
     fillLookaheadBuffer(currentIndex);
   } else {
     playCurrentChunk();
@@ -1242,28 +1335,17 @@ voiceSelect.addEventListener('change', () => {
   lookaheadBuffer.clear();
   updatePrebakeBadge();
   if (wasPlaying) playCurrentChunk();
+  else if(!offlineBakeCheckbox.checked){manual=false;prepareAhead();}
   else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
     startOptInOfflineDownload(currentIndex);
   }
 });
 
-speedSelect.addEventListener('change', () => {
-  const wasPlaying = isPlaying;
-  ratio = null; missed = false;
-  stopPlayback();
-  lookaheadCancelled = true;
-  offlineBakeCancelled = true;
-  isDownloadingOffline = false;
-  cancelWorkerQueue();
-  prebakedIndices.clear();
-  lookaheadBuffer.clear();
+speedSelect.addEventListener('change',()=>{
+  if(currentAudio===audio)audio.playbackRate=rate();
+  if(isPlaying)prepareAhead();
   updatePrebakeBadge();
-  if (wasPlaying) playCurrentChunk();
-  else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
-    startOptInOfflineDownload(currentIndex);
-  }
 });
-
 pdfInput.addEventListener('change', (e) => {
   const file = e.target.files?.[0];
   if (file) handlePdfFile(file);

@@ -25,6 +25,7 @@ export class WebAudioCache {
     this.memory = new Map();
     this.manifestsMemory = new Map();
     this._dbPromise = null;
+    this.generation = 0;
   }
 
   get ephemeralMode() {
@@ -75,12 +76,13 @@ export class WebAudioCache {
     this.memory.delete(key);
     this.memory.set(key, buffer);
     // IndexedDB remains the source of truth for persistent sessions.
-    if (this.useIndexedDb && !this.ephemeralMode && this.memory.size > 16) {
+    while (this.memory.size > 32 || [...this.memory.values()].reduce((n,b)=>n+(b.byteLength||0),0)>32*1024*1024) {
       this.memory.delete(this.memory.keys().next().value);
     }
   }
 
   async get(key) {
+    const generation=this.generation;
     if (this.memory.has(key)) return this.memory.get(key);
     if (this.ephemeralMode) return null;
     const db = await this._openDb();
@@ -90,7 +92,8 @@ export class WebAudioCache {
         const tx = db.transaction(CHUNK_STORE, 'readonly');
         const req = tx.objectStore(CHUNK_STORE).get(key);
         req.onsuccess = () => {
-          if (req.result) this.remember(key, req.result);
+          if(generation!==this.generation)return resolve(null);
+          if (req.result instanceof ArrayBuffer) this.remember(key, req.result);
           resolve(req.result || null);
         };
         req.onerror = () => resolve(null);
@@ -215,7 +218,25 @@ export class WebAudioCache {
     return updated;
   }
 
+  // v3 records are keyed separately from legacy per-paper manifests. Each
+  // mapping and its content are committed in one transaction, across tabs.
+  async commit(key, wav, source, generation=this.generation) {
+    if(this.ephemeralMode || generation!==this.generation)return false;
+    const db=await this._openDb();
+    if(!db || this.ephemeralMode || generation!==this.generation)return false;
+    return new Promise(resolve=>{
+      try{
+        const tx=db.transaction([CHUNK_STORE,MANIFEST_STORE],'readwrite');
+        tx.oncomplete=()=>resolve(true);
+        tx.onabort=tx.onerror=()=>resolve(false);
+        tx.objectStore(CHUNK_STORE).put(wav,key);
+        tx.objectStore(MANIFEST_STORE).put(key,source);
+      }catch{resolve(false);}
+    });
+  }
+
   async clearPdfAndAudioOnly() {
+    this.generation++;
     this.memory.clear();
     this.manifestsMemory.clear();
     const db = await this._openDb();

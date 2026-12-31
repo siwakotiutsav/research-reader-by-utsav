@@ -138,7 +138,7 @@ self.onmessage = async (event) => {
         self.postMessage({ type: 'result', requestId, cancelled: true });
         return;
       }
-      const audio = await tts.generate(text, { voice, speed });
+      const start=performance.now(); const audio = await tts.generate(text, { voice, speed });
       if (epoch < activeEpoch) {
         self.postMessage({ type: 'result', requestId, cancelled: true });
         return;
@@ -146,7 +146,7 @@ self.onmessage = async (event) => {
       const blob = audio.toBlob();
       const buf = await blob.arrayBuffer();
       self.postMessage(
-        { type: 'result', requestId, ok: true, wavBuffer: buf },
+        { type: 'result', requestId, ok: true, inferenceMs:performance.now()-start, wavBuffer: buf },
         [buf]
       );
     } catch (err) {

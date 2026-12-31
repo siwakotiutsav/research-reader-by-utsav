@@ -44,7 +44,7 @@ export function createReadingRulesPreset(preset = 'fullPaper') {
       references: 'skip',
     },
     figureRule: 'captionOnly', // captionOnly | aiSummary | skip
-    tableRule: 'rangeSummary', // rangeSummary | captionOnly | skip
+    tableRule: 'captionOnly', // rangeSummary | captionOnly | skip
     explainEquations: true,
     readFootnotes: false,
     readInlineAndSuperscriptCitations: false,

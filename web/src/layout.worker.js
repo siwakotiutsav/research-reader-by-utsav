@@ -1,41 +1,31 @@
-/**
- * Dedicated Background Worker for Visual Page Layout Detection
- * (`DocLayout-YOLO` / `yolo26m-doc-layout-onnx`).
- *
- * - Completely isolated from `tts-worker.js` (Kokoro) and `PDF.js`.
- * - Caps CPU threads at `2` so Kokoro always retains full synthesis headroom.
- * - Falls back cleanly (`fallback: true`) to the deterministic 2-Pass XY-Cut
- *   geometry parser when no ONNX model weights are cached/available.
- */
-
-const CPU_THREAD_CAP = 2;
-let activeBackend = 'cpu';
-
+// Deterministic geometry only. An optional capability probe is independent of classification.
+const CPU_THREAD_CAP=1;
+const activeBackend='geometry';
 async function probeWebGpu() {
   if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
     try {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (adapter) {
-        activeBackend = 'webgpu';
+
         return 'webgpu';
       }
     } catch {
       // fall through to CPU-capped mode
     }
   }
-  activeBackend = 'cpu';
+
   return 'cpu';
 }
 
 self.onmessage = async (event) => {
   const msg = event.data || {};
   if (msg.type === 'init') {
-    await probeWebGpu();
+    if(msg.probe)await probeWebGpu();
     self.postMessage({
       type: 'ready',
       threads: CPU_THREAD_CAP,
       backend: activeBackend,
-      model: 'doclayout-yolo-docstructbench-onnx',
+      model: null,
       mode: 'hybrid-xy-cut',
     });
     return;
@@ -46,7 +36,7 @@ self.onmessage = async (event) => {
     const boxes = classifyLinesAsLayoutBoxes(pageNumber, lines);
     self.postMessage({
       type: 'result',
-      requestId,
+      requestId, documentId:msg.documentId,
       pageNumber,
       threads: CPU_THREAD_CAP,
       backend: activeBackend,
@@ -94,7 +84,7 @@ function classifyLinesAsLayoutBoxes(pageNumber, lines) {
       right: l.right,
       bottom: l.bottom,
       col: l.col || 0,
-      confidence: 0.92,
+      confidence: null,
     };
   });
 }

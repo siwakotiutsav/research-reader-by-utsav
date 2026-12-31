@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v4.1.0)'
+        description: 'Release tag (e.g. v4.2.0)'
         required: true
-        default: 'v4.1.0'
+        default: 'v4.2.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.1.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.2.0' }}
 
 jobs:
   verify:
@@ -288,7 +288,7 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v4.1.0
+          ### What's New in v4.2.0
           - **Fixed Page-1 Stuck Bug (Full Multi-Page Loading):** Both `/web` and Native Flutter now guarantee Pages `1..N` are extracted, queued progressively (with per-page error isolation in `/web`), and upgraded seamlessly in `ReaderScreen` so narration flows continuously from Page 1 through the end of the paper.
           - **Strict Page-1 Front-Matter Rule & Equation Pointer:** Speaks strictly `Title. By First Author et al.` → `Abstract`, hard-skipping corresponding-author notes, preprints, licenses, university addresses, DOIs, emails, headers/footers, and References by default. Formulas default to `"See equation N in the paper."` (zero raw math read aloud).
           - **Dedicated `/web` Settings Tab:** Polished frosted-glass `⚙ Settings` panel in the top bar covering Appearance & Theme (`Pure White` / `AMOLED Black` / `Invert PDF Page` / 10 palettes), Reading Rules, Voice & Playback (speed & buffer target sliders), and Vision Layout & Engine Diagnostics (live backend badge + cache status + `Clear Cache`), persisted in `localStorage`.

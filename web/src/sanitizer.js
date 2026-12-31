@@ -1,3 +1,4 @@
+import {science} from './science.js';
 import {regions,gridRows,tableRange,explainEquation} from './paper.js';
 import { formatFormulaReplacement } from './layout-mapper.js';
 /**
@@ -24,11 +25,11 @@ const YEAR_AFTER_AUTHOR_RE =
 const REFERENCES_HEADING_RE =
   /^(?:(?:\d+|[IVXLCDM]+)\.?\s+)?(?:references|bibliography|works\s+cited|literature\s+cited)\s*$/i;
 const TRAILING_BOILERPLATE_RE =
-  /^(?:(?:\d+|[IVXLCDM]+|[A-Z])\.?\s+)?(?:acknowledg(?:e)?ments?|funding(?:\s+statement|\s+information)?|financial\s+support|conflict(?:s)?\s+of\s+interest|competing\s+interests?|declarations?|appendix(?:\s+[A-Z0-9]+.*)?|appendices)\s*$/i;
+  /^(?:(?:\d+|[IVXLCDM]+|[A-Z])\.?\s+)?(?:acknowledg(?:e)?ments?|funding(?:\s+statement|\s+information)?|financial\s+support|conflict(?:s)?\s+of\s+interest|competing\s+interests?|declarations?|author contributions?|ethics (?:approval|statement)|disclosures?|supplementary (?:materials?|information)|appendix(?:\s+[A-Z0-9]+.*)?|appendices)\s*$/i;
 const ABSTRACT_HEADING_RE = /^(?:abstract|summary)\s*[:.\-—–]?\s*$/i;
 const INLINE_ABSTRACT_RE = /^(?:abstract|summary)(?:\s*[:.\-—–]+\s*|\s+)(.+)$/i;
 const SECTION_HEADING_RE =
-  /^(?:(?:\d+(?:\.\d+)*|[IVXLCDM]+)\.?\s+[A-Za-z].{1,80}|introduction|background|related\s+work|methods?|methodology|results?|discussion|limitations?|conclusion(?:s)?)$/i;
+  /^(?:(?:\d+(?:\.\d+)*|[IVXLCDM]+)\.?\s+[A-Za-z].{1,80}|introduction|background|theory|literature review|mathematical framework|materials and methods|experimental setup|experiments|observations|datasets?|data analysis|analysis|future work|study design|related\s+work|methods?|methodology|results?|discussion|limitations?|conclusion(?:s)?)$/i;
 const FIGURE_CAPTION_RE = /^(?:fig(?:ure)?\.?\s*\d+[a-z]?)\s*[:.\-—–]/i;
 const TABLE_CAPTION_RE = /^(?:table\s*\d+[a-z]?|tab\.?\s*\d+)\s*[:.\-—–]/i;
 const PAGE_NUM_ONLY_RE = /^(?:page\s*)?[-–—]?\s*\d{1,4}\s*[-–—]?$/i;
@@ -54,9 +55,10 @@ export function cleanAcademicText(raw) {
 
   text = text.replace(NUMERIC_CITATION_RE, (match, offset, full) => {
     const before = full.slice(Math.max(0, offset - 20), offset);
-    if (/(?:interval|range|between|in)\s*$/i.test(before) && match.includes(',')) {
+    if (/(?:interval|range|between|in|CI|bounds?|limits?|indices|index|matrix|vector|∈)\s*$/i.test(before) ) {
       return match;
     }
+    if (/\b[a-zA-Z]$/.test(before) && match.startsWith('[')) return match;
     return '';
   });
 
@@ -82,7 +84,7 @@ export function cleanAcademicText(raw) {
 }
 
 export function prepareSpokenText(displayText) {
-  let spoken = displayText
+  let spoken = science(displayText)
     .replace(/(?<![\w^])(\d+(?:\.\d+)?)\s*[-–—−]\s*(\d+(?:\.\d+)?)(\s*%)?/g,(_,a,b,pct)=>a+' to '+b+(pct?' percent':''))
     .replace(/(\b[a-zA-Z]{1,3}|\d+)\^([−+-]?\d+)/g,(_,base,n)=>base+(n==='2'?' squared':n==='3'?' cubed':' to the power of '+n.replace(/^[−-]/,'minus ')))
     .replace(/\b([a-zA-Z]{1,3})⁻([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g,(_,unit,n)=>unit+' to the power of minus '+[...n].map(d=>'⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d)).join(''))
@@ -389,7 +391,7 @@ export function sortLinesColumnAware(lines, { pageNumber = 2 } = {}) {
 export function buildSanitizedChunksFromPages(
   pages,
   { fallbackTitle = 'Research Paper', skipReferences = true, skipTrailing = true, figures = true, tables = true,
-    footnotes = false, appendices = false, equations = true, skipHeadersFooters = true, equationMode = 'explain' } = {}
+    footnotes = false, appendices = false, equations = true, skipHeadersFooters = true, tableSummaries = false, equationMode = 'explain' } = {}
 ) {
   const orderedLines = [];
   const margins = new Map();
@@ -530,7 +532,7 @@ export function buildSanitizedChunksFromPages(
       const value=inner.trim().replace(/\\%/g,'%');
       if(/^(?:(?:p|n|r|CI)\s*[<>=≤≥]\s*)?[+-]?[\d.]+%?$/i.test(value))return value;
       if(!equations)return '';
-      if(/^[a-zα-ω]$/i.test(value))return value;
+      if(/^[\wα-ω.+−^=<>±× %/-]+$/i.test(value))return value;
       return explainEquation(value)?.replace(/\.$/,'') || 'the expression';
     }));
     if (cleaned && !looksLikeRawTableCells(cleaned)) {
@@ -588,7 +590,7 @@ export function buildSanitizedChunksFromPages(
           id: chunks.length,
           kind: 'sentence',
           pageNumber: rects[0].pageNumber,
-          displayText: sentence,
+          originalText:joined.slice(mappedStart,mappedEnd), displayText: sentence,
           spokenText: prepareSpokenText(sentence),
           rects,
           isFigureOrTable: false,
@@ -690,14 +692,14 @@ export function buildSanitizedChunksFromPages(
       if (isTable ? !tables : !figures) continue;
       const cleanCap = cleanAcademicText(caption);
       const summaryText = isTable
-        ? `Table summary: ${cleanCap}` + tableRange(rows)
+        ? `Table summary: ${cleanCap}` + (tableSummaries ? tableRange(rows) : '')
         : `Figure summary: ${cleanCap}`;
       chunks.push({
         id: chunks.length,
         kind: isTable ? 'table' : 'figure',
         pageNumber: l.pageNumber,
         displayText: summaryText,
-        spokenText: prepareSpokenText(summaryText),
+        spokenText: prepareSpokenText(summaryText.replace(/^(Figure|Table) summary: /,'')), originalText:caption,
         rects: captionRects,
         isFigureOrTable: true,
       });
@@ -714,7 +716,7 @@ export function buildSanitizedChunksFromPages(
       flushParagraph();
       if(equations && equationMode !== 'skip'){
         const text = equationMode === 'pointer' ? formatFormulaReplacement(t) : explanation;
-        chunks.push({id:chunks.length,kind:'equation',pageNumber:l.pageNumber,displayText:text,spokenText:prepareSpokenText(text),rects:[{...l}],isFigureOrTable:false});
+        chunks.push({id:chunks.length,kind:'equation',originalText:t,pageNumber:l.pageNumber,displayText:text,spokenText:prepareSpokenText(text),rects:[{...l}],isFigureOrTable:false});
       }
       continue;
     }
@@ -737,7 +739,7 @@ export function buildSanitizedChunksFromPages(
       const prev = paraLines[paraLines.length - 1];
       const gap = l.top - prev.bottom;
       const newPageOrCol = l.pageNumber !== prev.pageNumber || l.col !== prev.col;
-      if ((newPageOrCol && /[.!?]$/.test(prev.text.trim())) || gap > 0.028) {
+      if ((newPageOrCol && /[.!?]$/.test(prev.text.trim())) || (!newPageOrCol && gap > 0.028)) {
         flushParagraph();
       }
     }
@@ -745,5 +747,17 @@ export function buildSanitizedChunksFromPages(
   }
   flushParagraph();
 
+  let sectionId='opening';
+  const repeats=new Map();
+  for(const c of chunks){
+    const r=c.rects[0] || {};
+    const anchor=[c.pageNumber,r.left,r.top,c.kind].join('/');
+    const ordinal=repeats.get(anchor)||0;
+    repeats.set(anchor,ordinal+1);
+    c.sourceId=anchor+'/'+ordinal;
+    if(c.kind==='heading')sectionId=c.sourceId;
+    c.sectionId=sectionId;
+    c.originalText??=c.displayText;
+  }
   return { title: detectedTitle, authors: detectedAuthors, chunks };
 }

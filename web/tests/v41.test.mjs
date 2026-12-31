@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 import { buildSanitizedChunksFromPages } from '../src/sanitizer.js';
 
-test('v4.1.0 multi-page PDF queues ALL pages (1..3), flows continuously, and stops at References', () => {
+test('v4.2.0 multi-page PDF queues ALL pages (1..3), flows continuously, and stops at References', () => {
   const pages = [
     {
       pageNumber: 1,
@@ -69,7 +69,7 @@ test('v4.1.0 multi-page PDF queues ALL pages (1..3), flows continuously, and sto
   assert.ok(parsed.chunks.some((c) => c.spokenText.includes('7 to 10 percent')));
 });
 
-test('v4.1.0 WebGPU requests high-performance adapter & Settings tab exposes all required controls', () => {
+test('v4.2.0 WebGPU requests high-performance adapter & Settings tab exposes all required controls', () => {
   const ttsWorker = readFileSync(resolve('src/tts-worker.js'), 'utf8');
   const layoutWorker = readFileSync(resolve('src/layout.worker.js'), 'utf8');
   const extWorker = readFileSync(resolve('../extension/src/tts-worker.js'), 'utf8');
@@ -77,7 +77,7 @@ test('v4.1.0 WebGPU requests high-performance adapter & Settings tab exposes all
   const mainJs = readFileSync(resolve('src/main.js'), 'utf8');
   const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
 
-  assert.equal(pkg.version, '4.1.0');
+  assert.equal(pkg.version, '4.2.0');
   assert.ok(ttsWorker.includes("powerPreference: 'high-performance'"));
   assert.ok(layoutWorker.includes("powerPreference: 'high-performance'"));
   assert.ok(extWorker.includes("powerPreference: 'high-performance'"));
