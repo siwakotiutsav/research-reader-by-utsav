@@ -1,11 +1,11 @@
 """Exercise real-time refill with unique text, a delayed worker and GPU failure.
-Run after npm run build with Playwright, ReportLab and Chromium.
+Run after npm run build with Playwright, Pillow and ReportLab. Set BROWSER=firefox for Firefox with a real-time audio sink.
 """
 
 from pathlib import Path
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import io, shutil, threading
+import io, os, shutil, threading
 from reportlab.pdfgen.canvas import Canvas
 from playwright.sync_api import sync_playwright
 from dock_smoke import FAKE_WORKER
@@ -60,7 +60,10 @@ with ThreadingHTTPServer(
     ),
 ) as server, sync_playwright() as pw:
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+    if os.getenv("BROWSER") == "firefox":
+        browser = pw.firefox.launch()
+    else:
+        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
     p = browser.new_page()
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
@@ -84,6 +87,7 @@ with ThreadingHTTPServer(
     p.wait_for_function("readerMetrics.audio.ahead<70")
     p.wait_for_function("readerMetrics.audio.ahead>=89")
     print("Refill at 1.5x", p.evaluate("readerMetrics.audio"))
+    p.wait_for_function("readerMetrics.audio.index>16")
     p.click("#play-btn")
     p.wait_for_timeout(800)
     assert p.evaluate(

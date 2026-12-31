@@ -68,7 +68,10 @@ if __name__ == '__main__':
     handler = partial(SimpleHTTPRequestHandler, directory=Path(__file__).resolve().parents[1])
     with ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright() as pw:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM') or shutil.which('chromium'))
+        if os.getenv('BROWSER') == 'firefox':
+            browser = pw.firefox.launch()
+        else:
+            browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM') or shutil.which('chromium'))
         try:
             verify(browser, f'http://127.0.0.1:{server.server_port}')
         finally:
