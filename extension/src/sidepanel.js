@@ -10,39 +10,29 @@ import {
 } from '../../web/src/palettes.js';
 import { buildSanitizedChunksFromPages } from '../../web/src/sanitizer.js';
 import { cleanRaisedSpans } from '../../web/src/paper.js';
-import {
-  createReadingRulesPreset,
-  DEFAULT_READING_RULES,
-  rulesToParserOptions,
-} from '../../web/src/reading-rules.js';
-import { buildPodcastModeChunks, buildSummaryModeChunks } from '../../web/src/modes.js';
-import { askGroundedQuestion, LocalBm25Index } from '../../web/src/bm25.js';
-import { detectBrowserLocalAi, runBrowserLocalAiPrompt } from '../../web/src/local-ai.js';
+import { buildChunksFromPlainText } from '../../web/src/text-importer.js';
 import {
   buildChunksFromBlocks,
   buildChunksFromTextSelection,
   extractArticleFromDocument,
   isPdfUrl,
 } from './extractor.js';
+import { durationMs } from '../../web/src/reserve.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 let currentChunks = [];
-let baseChunks = [];
 let currentIndex = 0;
-let activeMode = 'full';
-let activeRules = DEFAULT_READING_RULES;
 let activeTheme = DEFAULT_THEME_MODE;
 let activePalette = DEFAULT_PALETTE_ID;
 let isPlaying = false;
 let currentAudio = new Audio();
 let currentAudioUrl = null;
 let worker = null;
+let workerEpoch = 1;
 let nextReqId = 1;
 const pendingReqs = new Map();
 const lookahead = new Map();
-const bm25 = new LocalBm25Index();
-let aiProvider = { kind: 'deterministic', label: 'Deterministic Sanitizer', available: false };
 
 const statusEl = document.getElementById('ext-status');
 const titleEl = document.getElementById('ext-title');
@@ -51,14 +41,8 @@ const readyPillEl = document.getElementById('ext-ready-pill');
 const playBtn = document.getElementById('ext-play-btn');
 const paletteSel = document.getElementById('ext-palette');
 const themeBtn = document.getElementById('ext-theme-btn');
-const ollamaCheck = document.getElementById('ext-ollama-toggle');
-const ollamaUrlInput = document.getElementById('ext-ollama-url');
-const qaForm = document.getElementById('ext-qa-form');
-const qaInput = document.getElementById('ext-qa-input');
-const qaLog = document.getElementById('ext-qa-log');
-const qaPanel = document.getElementById('ext-qa-panel');
+const skipFootnotesEl = document.getElementById('ext-skip-footnotes');
 
-// Theme init (Pure White #FFFFFF default + True AMOLED #000000)
 for (const p of SITE_PALETTES) {
   const o = document.createElement('option');
   o.value = p.id;
@@ -73,7 +57,6 @@ applyTheme();
 paletteSel.onchange = () => { activePalette = paletteSel.value; applyTheme(); };
 themeBtn.onclick = () => { activeTheme = activeTheme === 'dark' ? 'light' : 'dark'; applyTheme(); };
 
-// Kokoro Web Worker
 function ensureWorker() {
   if (worker) return worker;
   worker = new Worker(new URL('./tts-worker.js', import.meta.url), { type: 'module' });
@@ -90,49 +73,56 @@ function ensureWorker() {
   return worker;
 }
 
+function cancelWorkerQueue() {
+  workerEpoch++;
+  worker?.postMessage({ type: 'cancel' });
+  for (const r of pendingReqs.values()) r({ cancelled: true });
+  pendingReqs.clear();
+}
+
 async function synthChunk(idx) {
   const chunk = currentChunks[idx];
   if (!chunk) return null;
   const w = ensureWorker();
   const reqId = nextReqId++;
+  const epoch = workerEpoch;
   const res = await new Promise((resolve) => {
     pendingReqs.set(reqId, resolve);
     w.postMessage({
       type: 'synthesize',
       requestId: reqId,
-      epoch: 1,
+      epoch,
       text: chunk.spokenText,
       voice: chunk.voiceIdOverride || 'af_heart',
       speed: 1.0,
     });
   });
+  if (epoch !== workerEpoch || res?.cancelled) return null;
   return res?.ok && res.wavBuffer ? res.wavBuffer : null;
 }
 
 function updateReadyPill() {
-  let count = 0;
-  for (let i = currentIndex + 1; i < currentChunks.length; i++) {
-    if (!lookahead.has(i)) break;
-    count++;
+  let ms = 0;
+  if (currentAudio && Number.isFinite(currentAudio.duration)) {
+    ms += Math.max(0, Math.round((currentAudio.duration - currentAudio.currentTime) * 1000));
   }
-  readyPillEl.textContent = `● ${count * 4}s ready`;
-  readyPillEl.classList.toggle('low', count * 4 < 10);
+  for (let i = currentIndex + 1; i < currentChunks.length; i++) {
+    const wav = lookahead.get(i);
+    if (!wav) break;
+    ms += durationMs(wav);
+  }
+  const secs = Math.floor(ms / 1000);
+  readyPillEl.textContent = `● ${secs}s ready`;
+  readyPillEl.classList.toggle('low', secs < 10);
 }
 
 function setLoaded(result) {
   stop();
+  cancelWorkerQueue();
   lookahead.clear();
-  baseChunks = result.chunks || [];
-  bm25.indexChunks(baseChunks);
-  titleEl.textContent = result.title || 'Loaded Source';
-  rebuildModeChunks();
-}
-
-function rebuildModeChunks() {
-  if (activeMode === 'summary') currentChunks = buildSummaryModeChunks(baseChunks);
-  else if (activeMode === 'podcast') currentChunks = buildPodcastModeChunks(baseChunks, activeRules);
-  else currentChunks = [...baseChunks];
+  currentChunks = result.chunks || [];
   currentIndex = 0;
+  titleEl.textContent = result.title || 'Loaded Source';
   captionEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
   updateReadyPill();
 }
@@ -144,12 +134,12 @@ async function playCurrent() {
   const chunk = currentChunks[currentIndex];
   captionEl.textContent = chunk.displayText;
 
+  // Priority 0 instant start
   const wav = lookahead.get(currentIndex) || (await synthChunk(currentIndex));
   lookahead.delete(currentIndex);
   if (!isPlaying) return;
 
   if (!wav) {
-    // Strict Kokoro-only quality policy: never fall back to robotic browser OS voices
     statusEl.textContent = 'Kokoro unavailable — retry or open the Native App.';
     stop();
     return;
@@ -158,6 +148,7 @@ async function playCurrent() {
   if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
   currentAudioUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
   currentAudio.src = currentAudioUrl;
+  currentAudio.ontimeupdate = updateReadyPill;
   currentAudio.onended = () => {
     if (isPlaying && currentIndex < currentChunks.length - 1) {
       currentIndex++;
@@ -166,12 +157,15 @@ async function playCurrent() {
   };
   await currentAudio.play().catch(stop);
 
-  // Fill lookahead 2 paragraphs ahead
-  for (let i = currentIndex + 1; i <= Math.min(currentChunks.length - 1, currentIndex + 3); i++) {
-    if (!lookahead.has(i) && isPlaying) {
+  // Fill lookahead up to ~30s ahead concurrently
+  for (let i = currentIndex + 1; i <= Math.min(currentChunks.length - 1, currentIndex + 8); i++) {
+    if (!isPlaying) break;
+    if (!lookahead.has(i)) {
       const buf = await synthChunk(i);
-      if (buf) lookahead.set(i, buf);
-      updateReadyPill();
+      if (buf && isPlaying) {
+        lookahead.set(i, buf);
+        updateReadyPill();
+      }
     }
   }
 }
@@ -183,11 +177,17 @@ function stop() {
   updateReadyPill();
 }
 
-playBtn.onclick = () => (isPlaying ? stop() : void playCurrent());
-document.getElementById('ext-prev-btn').onclick = () => { if (currentIndex > 0) { currentIndex--; void playCurrent(); } };
-document.getElementById('ext-next-btn').onclick = () => { if (currentIndex < currentChunks.length - 1) { currentIndex++; void playCurrent(); } };
+function jumpAndPlay(idx) {
+  const clamped = Math.max(0, Math.min(currentChunks.length - 1, idx));
+  if (!lookahead.has(clamped)) cancelWorkerQueue();
+  currentIndex = clamped;
+  void playCurrent();
+}
 
-// Local PDF extraction via PDF.js + shared 2-Pass XY-Cut
+playBtn.onclick = () => (isPlaying ? stop() : void playCurrent());
+document.getElementById('ext-prev-btn').onclick = () => { if (currentIndex > 0) jumpAndPlay(currentIndex - 1); };
+document.getElementById('ext-next-btn').onclick = () => { if (currentIndex < currentChunks.length - 1) jumpAndPlay(currentIndex + 1); };
+
 async function loadPdfArrayBuffer(buf, fallbackTitle = 'PDF Document') {
   statusEl.textContent = 'Parsing PDF (2-Pass XY-Cut)...';
   const doc = await pdfjsLib.getDocument({ data: buf }).promise;
@@ -219,7 +219,10 @@ async function loadPdfArrayBuffer(buf, fallbackTitle = 'PDF Document') {
     }
     pages.push({ pageNumber: p, lines });
   }
-  const parsed = buildSanitizedChunksFromPages(pages, { fallbackTitle, ...rulesToParserOptions(activeRules) });
+  const parsed = buildSanitizedChunksFromPages(pages, {
+    fallbackTitle,
+    footnotes: !(skipFootnotesEl?.checked !== false),
+  });
   setLoaded(parsed);
   statusEl.textContent = `Loaded PDF · ${doc.numPages} page(s)`;
 }
@@ -237,10 +240,7 @@ document.getElementById('ext-read-page').onclick = async () => {
     }
     const [res] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: () => {
-        const html = document.documentElement.outerHTML;
-        return { html, title: document.title, url: location.href };
-      },
+      func: () => ({ html: document.documentElement.outerHTML, title: document.title, url: location.href }),
     });
     if (res?.result?.html) {
       const parsedDom = new DOMParser().parseFromString(res.result.html, 'text/html');
@@ -276,67 +276,20 @@ document.getElementById('ext-read-selection').onclick = async () => {
 document.getElementById('ext-pdf-input').onchange = async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+  const lower = (file.name || '').toLowerCase();
+  if (lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.markdown')) {
+    const text = await file.text();
+    const parsed = buildChunksFromPlainText(text, {
+      title: file.name.replace(/\.(txt|md|markdown)$/i, ''),
+      isMarkdown: lower.endsWith('.md') || lower.endsWith('.markdown'),
+    });
+    setLoaded(parsed);
+    statusEl.textContent = `Loaded ${lower.endsWith('.txt') ? 'text' : 'Markdown'} · ${parsed.chunks.length} chunks`;
+    return;
+  }
   await loadPdfArrayBuffer(await file.arrayBuffer(), file.name.replace(/\.pdf$/i, ''));
 };
 
-// Mode selector
-document.querySelectorAll('.ext-mode-btn').forEach((btn) => {
-  btn.onclick = () => {
-    const mode = btn.dataset.mode;
-    document.querySelectorAll('.ext-mode-btn').forEach((b) => b.classList.toggle('active', b === btn));
-    if (mode === 'qa') {
-      qaPanel.classList.remove('hidden');
-      return;
-    }
-    qaPanel.classList.add('hidden');
-    activeMode = mode;
-    if (mode === 'summary') activeRules = createReadingRulesPreset('quickBrief');
-    else if (mode === 'podcast') activeRules = createReadingRulesPreset('podcast');
-    else activeRules = createReadingRulesPreset('fullPaper');
-    rebuildModeChunks();
-  };
-});
-
-async function refreshAiProvider() {
-  aiProvider = await detectBrowserLocalAi({
-    enableOllama: ollamaCheck.checked,
-    ollamaUrl: ollamaUrlInput.value.trim(),
-  });
-  statusEl.textContent = `AI: ${aiProvider.label}`;
-}
-ollamaCheck.onchange = refreshAiProvider;
-ollamaUrlInput.onchange = refreshAiProvider;
-void refreshAiProvider();
-
-// Grounded Q&A
-qaForm.onsubmit = async (ev) => {
-  ev.preventDefault();
-  const q = qaInput.value.trim();
-  if (!q) return;
-  qaInput.value = '';
-  const ans = await askGroundedQuestion({
-    question: q,
-    index: bm25,
-    strictFactCheck: true,
-    providerName: aiProvider.label,
-    generate: aiProvider.available
-      ? ({ prompt, temperature }) => runBrowserLocalAiPrompt({ provider: aiProvider, prompt, temperature })
-      : null,
-  });
-  const card = document.createElement('div');
-  card.className = 'qa-card';
-  card.innerHTML = '';
-  const h = document.createElement('strong');
-  h.textContent = ans.question;
-  const p = document.createElement('p');
-  p.textContent = ans.answer;
-  const meta = document.createElement('small');
-  meta.textContent = ans.isVerified ? `Verified · ${ans.providerUsed}` : 'Unverified numbers stripped';
-  card.append(h, p, meta);
-  qaLog.prepend(card);
-};
-
-// Handle context-menu launches
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg?.type === 'rr-context-read') {

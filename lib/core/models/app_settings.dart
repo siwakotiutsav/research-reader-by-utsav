@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../design_system/color_palettes.dart';
-import '../constants/app_constants.dart';
 import 'reading_rules.dart';
 
 enum EquationReadingMode { skip, announce, readSimple, explain }
@@ -26,11 +25,8 @@ class NarrationSettings {
     this.skipHeadersFooters = true,
     this.summarizeFiguresAndTables = true,
     this.enableAiSmartReading = false,
-    this.ollamaBaseUrl = AppConstants.defaultOllamaBaseUrl,
-    this.ollamaModel = AppConstants.recommendedQwenModel,
-    this.androidLanOllamaUrl = '',
     this.androidExperimentalNnapi = false,
-    this.smartPreparation = true,
+    this.smartPreparation = false,
     this.downloadFullAudioForOffline = false,
     this.parallelSynthesisWorkers = 0,
     this.useAdvancedDesktopLayout = false,
@@ -42,7 +38,6 @@ class NarrationSettings {
     this.playbackSpeed = 1.0,
     this.volume = 1.0,
     this.customPronunciations = const {},
-    this.listeningMode = ListeningMode.full,
     this.readingRules = const ReadingRules(),
   });
 
@@ -64,18 +59,8 @@ class NarrationSettings {
   /// cells, and speaks a concise AI or caption summary.
   final bool summarizeFiguresAndTables;
 
-  /// Enables platform-aware Smart Narration AI (Desktop: Ollama Qwen3;
-  /// Android: ML Kit GenAI AICore / Gemini Nano -> Optional LAN Ollama).
+  /// Enables optional future hooks; v4.0.0 uses deterministic reading + vision layout.
   final bool enableAiSmartReading;
-  final String ollamaBaseUrl;
-  final String ollamaModel;
-
-  /// Optional LAN Ollama URL (e.g. `http://192.168.1.50:11434`) for Android
-  /// devices to connect to a desktop running Ollama over Wi-Fi.
-  final String androidLanOllamaUrl;
-
-  /// Opt-in experimental NNAPI/GPU execution provider on Android (default OFF;
-  /// Android defaults to INT8 Kokoro + XNNPACK tuned to performance cores).
   final bool androidExperimentalNnapi;
 
   /// Build a bounded opening reserve while the user reads.
@@ -97,7 +82,6 @@ class NarrationSettings {
   final double playbackSpeed;
   final double volume;
   final Map<String, String> customPronunciations;
-  final ListeningMode listeningMode;
   final ReadingRules readingRules;
 
   NarrationSettings copyWith({
@@ -111,9 +95,6 @@ class NarrationSettings {
     bool? skipHeadersFooters,
     bool? summarizeFiguresAndTables,
     bool? enableAiSmartReading,
-    String? ollamaBaseUrl,
-    String? ollamaModel,
-    String? androidLanOllamaUrl,
     bool? androidExperimentalNnapi,
     bool? smartPreparation,
     bool? downloadFullAudioForOffline,
@@ -127,7 +108,6 @@ class NarrationSettings {
     double? playbackSpeed,
     double? volume,
     Map<String, String>? customPronunciations,
-    ListeningMode? listeningMode,
     ReadingRules? readingRules,
   }) {
     return NarrationSettings(
@@ -145,9 +125,6 @@ class NarrationSettings {
       summarizeFiguresAndTables:
           summarizeFiguresAndTables ?? this.summarizeFiguresAndTables,
       enableAiSmartReading: enableAiSmartReading ?? this.enableAiSmartReading,
-      ollamaBaseUrl: ollamaBaseUrl ?? this.ollamaBaseUrl,
-      ollamaModel: ollamaModel ?? this.ollamaModel,
-      androidLanOllamaUrl: androidLanOllamaUrl ?? this.androidLanOllamaUrl,
       androidExperimentalNnapi:
           androidExperimentalNnapi ?? this.androidExperimentalNnapi,
       smartPreparation: smartPreparation ?? this.smartPreparation,
@@ -165,7 +142,6 @@ class NarrationSettings {
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
       volume: volume ?? this.volume,
       customPronunciations: customPronunciations ?? this.customPronunciations,
-      listeningMode: listeningMode ?? this.listeningMode,
       readingRules: readingRules ?? this.readingRules,
     );
   }
@@ -182,9 +158,6 @@ class NarrationSettings {
     'skipHeadersFooters': skipHeadersFooters,
     'summarizeFiguresAndTables': summarizeFiguresAndTables,
     'enableAiSmartReading': enableAiSmartReading,
-    'ollamaBaseUrl': ollamaBaseUrl,
-    'ollamaModel': ollamaModel,
-    'androidLanOllamaUrl': androidLanOllamaUrl,
     'androidExperimentalNnapi': androidExperimentalNnapi,
     'smartPreparation': smartPreparation,
     'downloadFullAudioForOffline': downloadFullAudioForOffline,
@@ -198,7 +171,6 @@ class NarrationSettings {
     'playbackSpeed': playbackSpeed,
     'volume': volume,
     'customPronunciations': customPronunciations,
-    'listeningMode': listeningMode.name,
     'readingRules': readingRules.toJson(),
   };
 
@@ -233,15 +205,10 @@ class NarrationSettings {
       skipHeadersFooters: json['skipHeadersFooters'] as bool? ?? true,
       summarizeFiguresAndTables:
           json['summarizeFiguresAndTables'] as bool? ?? true,
-      enableAiSmartReading: json['enableAiSmartReading'] as bool? ?? false,
-      ollamaBaseUrl:
-          json['ollamaBaseUrl'] as String? ?? AppConstants.defaultOllamaBaseUrl,
-      ollamaModel:
-          json['ollamaModel'] as String? ?? AppConstants.recommendedQwenModel,
-      androidLanOllamaUrl: json['androidLanOllamaUrl'] as String? ?? '',
+      enableAiSmartReading: false,
       androidExperimentalNnapi:
           json['androidExperimentalNnapi'] as bool? ?? false,
-      smartPreparation: json['smartPreparation'] as bool? ?? true,
+      smartPreparation: json['smartPreparation'] as bool? ?? false,
       downloadFullAudioForOffline:
           json['downloadFullAudioForOffline'] as bool? ?? false,
       parallelSynthesisWorkers: json['parallelSynthesisWorkers'] as int? ?? 0,
@@ -258,10 +225,6 @@ class NarrationSettings {
       playbackSpeed: (json['playbackSpeed'] as num? ?? 1.0).toDouble(),
       volume: (json['volume'] as num? ?? 1.0).toDouble(),
       customPronunciations: prons,
-      listeningMode: ListeningMode.values.firstWhere(
-        (m) => m.name == (json['listeningMode'] as String? ?? 'full'),
-        orElse: () => ListeningMode.full,
-      ),
       readingRules: json['readingRules'] is Map<String, dynamic>
           ? ReadingRules.fromJson(json['readingRules'] as Map<String, dynamic>)
           : const ReadingRules(),

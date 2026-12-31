@@ -32,15 +32,11 @@ import {
   triggerWavDownload,
 } from './wav-export.js';
 import {
-  createReadingRulesPreset,
   DEFAULT_READING_RULES,
   rulesToParserOptions,
-  SECTION_KEYS,
-  SECTION_LABELS,
 } from './reading-rules.js';
-import { askGroundedQuestion, LocalBm25Index } from './bm25.js';
-import { buildPodcastModeChunks, buildSummaryModeChunks } from './modes.js';
-import { detectBrowserLocalAi, runBrowserLocalAiPrompt } from './local-ai.js';
+import { buildChunksFromPlainText } from './text-importer.js';
+import { LayoutBoxCache } from './layout-mapper.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -74,16 +70,29 @@ let nextReqId = 1;
 const pendingWorkerReqs = new Map();
 
 const LOOKAHEAD_WINDOW = 3;
-let ratio = null, missed = false, opening = null, requestedPlay = false, openingDeadline = 0;
-const smart = document.querySelector('#smart-buffer');
-try { smart.checked = localStorage.getItem('rr-smart-buffer') !== 'off'; } catch {}
-function smartEnabled() { return smart.checked && !offlineBakeCheckbox.checked; }
-smart.onchange = () => {
-  try { localStorage.setItem('rr-smart-buffer', smart.checked ? 'on' : 'off'); } catch {}
-  finishOpening();
-  if (isPlaying) fillLookaheadBuffer(currentIndex);
-  else if (!currentAudio && smartEnabled()) prepareOpening();
-};
+let ratio = null, missed = false;
+const visionLayoutCheckbox = document.getElementById('vision-layout-checkbox');
+const layoutBadge = document.getElementById('layout-badge');
+const textReaderEl = document.getElementById('text-reader');
+const layoutBoxCache = new LayoutBoxCache();
+let layoutWorker = null;
+function ensureLayoutWorker() {
+  if (layoutWorker) return layoutWorker;
+  layoutWorker = new Worker(new URL('./layout.worker.js', import.meta.url), { type: 'module' });
+  layoutWorker.onmessage = (ev) => {
+    const msg = ev.data || {};
+    if (msg.type === 'page-boxes' && msg.pdfSha256 && Array.isArray(msg.boxes)) {
+      layoutBoxCache.set(msg.pdfSha256, msg.pageNumber, msg.boxes);
+      if (layoutBadge) {
+        layoutBadge.classList.remove('hidden');
+        layoutBadge.textContent = msg.cached
+          ? `Layout cached · Page ${msg.pageNumber}`
+          : `Layout scanned · Page ${msg.pageNumber}`;
+      }
+    }
+  };
+  return layoutWorker;
+}
 let currentPdfDoc = null;
 let currentPdfHash = '';
 let currentChunks = [];
@@ -129,15 +138,11 @@ let activePaletteId = localStorage.getItem('rr-palette') || DEFAULT_PALETTE_ID;
 let activeThemeMode = localStorage.getItem('rr-theme-mode') || DEFAULT_THEME_MODE;
 
 let extracted = [], fallbackTitle = '';
-let activeListeningMode = 'full'; // full | summary | podcast
 let activeReadingRules = DEFAULT_READING_RULES;
 try {
-  const savedRules = localStorage.getItem('rr-reading-rules-v32');
+  const savedRules = localStorage.getItem('rr-reading-rules-v40');
   if (savedRules) activeReadingRules = { ...DEFAULT_READING_RULES, ...JSON.parse(savedRules) };
 } catch {}
-const bm25Index = new LocalBm25Index();
-let browserAiProvider = { kind: 'deterministic', label: 'Deterministic Sanitizer', available: false };
-void detectBrowserLocalAi().then((p) => { browserAiProvider = p; });
 const filters = document.querySelector('.filters');
 // Persist only source positions and exclusions. Never store PDF text in localStorage.
 let order = {};
@@ -239,16 +244,7 @@ function parsePages(pages,raw=false) {
   });
   const ordered = raw ? parsed : applyOrder(parsed);
   if (raw) return ordered;
-  bm25Index.indexChunks(ordered.chunks);
-  const qaMeta = document.getElementById('qa-meta');
-  if (qaMeta) qaMeta.textContent = `${bm25Index.chunkCount} chunks indexed locally · ${browserAiProvider.available ? `AI: ${browserAiProvider.label}` : 'Mode: Extractive'} · temp 0.0`;
-  if (activeListeningMode === 'summary') {
-    return { ...ordered, chunks: buildSummaryModeChunks(ordered.chunks) };
-  }
-  if (activeListeningMode === 'podcast') {
-    return { ...ordered, chunks: buildPodcastModeChunks(ordered.chunks, activeReadingRules) };
-  }
-  return { ...ordered, chunks: applyMicroChunkStart(ordered.chunks) };
+  return { ...ordered, chunks: applyMicroChunkStart(ordered.chunks, { maxChars: 140, microCount: 3 }) };
 }
 for(const el of filters.querySelectorAll('input')){
   const saved=localStorage.getItem('rr-filter-'+el.name);
@@ -407,8 +403,6 @@ clearCacheBtn.addEventListener('click', async () => {
 if (offlineBakeCheckbox) {
   offlineBakeCheckbox.checked = false;
   offlineBakeCheckbox.addEventListener('change', () => {
-    smart.disabled = offlineBakeCheckbox.checked;
-    finishOpening();
     if (offlineBakeCheckbox.checked && currentChunks.length > 0) {
       startOptInOfflineDownload(currentIndex);
     } else {
@@ -617,10 +611,10 @@ function updatePrebakeBadge() {
     prebakeBadge.classList.add('hidden');
     return;
   }
-  if (smartEnabled() && (opening || isPlaying || lookaheadBuffer.size)) {
-    const seconds = Math.floor(readyMs(lookaheadBuffer, currentIndex + (currentAudio ? 1 : 0))/1000);
+  if (isPlaying || lookaheadBuffer.size > 0) {
+    const seconds = Math.floor(readyMs(lookaheadBuffer, currentIndex + (currentAudio ? 1 : 0), getActiveRemainingMs()) / 1000);
     prebakeBadge.classList.remove('hidden');
-    prebakeBadge.textContent = (opening ? 'Preparing · ' : '') + seconds + (currentAudio ? ' s ahead' : ' s ready');
+    prebakeBadge.textContent = `${seconds}s ${currentAudio ? 'ready ahead' : 'ready'}`;
     return;
   }
   const done = prebakedIndices.size;
@@ -660,49 +654,12 @@ function updatePrebakeBadge() {
 let lookaheadRunId = 0;
 let offlineRunId = 0;
 
-function finishOpening(cancel = false) {
-  if (!opening) return;
-  clearTimeout(opening.timer);
-  opening = null;
-  const start = requestedPlay && !cancel;
-  requestedPlay = false;
-  updatePrebakeBadge();
-  if (start) void playCurrentChunk();
-}
-
-async function prepareOpening() {
-  if (!smartEnabled() || isPlaying || opening || !currentChunks.length || currentAudio) return;
-  if (!openingDeadline) openingDeadline = performance.now() + 20000;
-  const remaining = openingDeadline - performance.now();
-  if (remaining <= 0 || readyMs(lookaheadBuffer,currentIndex) >= 15000) return;
-  const run = {timer: setTimeout(() => finishOpening(), remaining)};
-  opening = run;
-  updatePrebakeBadge();
-  try {
-    for (let i=currentIndex; i<currentChunks.length && i<currentIndex+32; i++) {
-      if (run !== opening || readyMs(lookaheadBuffer,currentIndex) >= 15000) break;
-      if (lookaheadBuffer.has(i)) continue;
-      const text = currentChunks[i].spokenText;
-      const wav = await synthesizeChunkCached(i);
-      if (!wav || run !== opening) break;
-      if (text !== currentChunks[i]?.spokenText) break;
-      lookaheadBuffer.set(i,wav);
-      updatePrebakeBadge();
-    }
-  } catch {
-    record('preparationFailure');
-  } finally {
-    if (run === opening) finishOpening();
-  }
-}
-
 async function fillLookaheadBuffer(fromIndex) {
   lookaheadCancelled = false;
   const myRunId = ++lookaheadRunId;
 
-  // Bound memory even for unusually short sentences.
   const minKeep = fromIndex + 1;
-  const maxKeep = Math.min(currentChunks.length - 1, fromIndex + (smartEnabled() ? 32 : LOOKAHEAD_WINDOW));
+  const maxKeep = Math.min(currentChunks.length - 1, fromIndex + 32);
   for (const k of Array.from(lookaheadBuffer.keys())) {
     if (k < minKeep || k > maxKeep) lookaheadBuffer.delete(k);
   }
@@ -846,8 +803,10 @@ async function renderVisualPdfPage(pdfPage, pageNumber) {
 const observers = [];
 function renderActiveHighlight(force = false) {
   updateDock();
-  if (typeof renderMorphPanel === 'function' && (activeListeningMode === 'summary' || activeListeningMode === 'podcast')) {
-    renderMorphPanel();
+  if (textReaderEl && !textReaderEl.classList.contains('hidden')) {
+    textReaderEl.querySelectorAll('.text-chunk').forEach((el, idx) => {
+      el.classList.toggle('active', idx === currentIndex);
+    });
   }
   position.max = Math.max(0, currentChunks.length - 1);
   position.value = currentIndex;
@@ -916,7 +875,51 @@ function handlePdfTap(pageNumber, nx, ny) {
   if (bestIdx >= 0) jumpAndPlay(bestIdx);
 }
 
+async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown = false } = {}) {
+  documentId++;
+  observers.splice(0).forEach((o) => o.disconnect());
+  stopPlayback();
+  cancelWorkerQueue();
+  lookaheadBuffer.clear();
+  prebakedIndices.clear();
+  extracted = [];
+  currentPdfDoc?.destroy();
+  currentPdfDoc = null;
+  currentPdfHash = await sha256Hex(new TextEncoder().encode(rawText).buffer);
+  const parsed = buildChunksFromPlainText(rawText, { title, isMarkdown });
+  currentChunks = applyMicroChunkStart(parsed.chunks, { maxChars: 140, microCount: 3 });
+  currentIndex = 0;
+  emptyState.classList.add('hidden');
+  pdfPagesEl.classList.add('hidden');
+  textReaderEl?.classList.remove('hidden');
+  playerBar.classList.remove('hidden');
+  if (textReaderEl) {
+    textReaderEl.replaceChildren();
+    currentChunks.forEach((c, idx) => {
+      const p = document.createElement('p');
+      p.className = `text-chunk${idx === 0 ? ' active' : ''}`;
+      p.textContent = c.displayText;
+      p.onclick = () => jumpAndPlay(idx);
+      textReaderEl.appendChild(p);
+    });
+  }
+  nowTitleEl.textContent = parsed.title;
+  nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
+  engineBadge.textContent = `${isMarkdown ? 'Markdown' : 'Text'} · ${currentChunks.length} chunks`;
+  updatePrebakeBadge();
+}
+
 async function handlePdfFile(file) {
+  const lower = (file.name || '').toLowerCase();
+  if (lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.markdown')) {
+    const text = await file.text();
+    await openPlainTextDocument(text, {
+      title: file.name.replace(/\.(txt|md|markdown)$/i, ''),
+      isMarkdown: lower.endsWith('.md') || lower.endsWith('.markdown'),
+    });
+    return;
+  }
+  textReaderEl?.classList.add('hidden');
   const id = ++documentId;
   try {
     await openPdf(file, id);
@@ -985,13 +988,20 @@ async function openPdf(file, id) {
   void hydrateCachedPaperFromManifest();
   updatePrebakeBadge();
 
-  // 2. Extract remaining pages' text + bounding boxes in background (text only — NO upfront TTS!)
+  // 2. Dispatch lazy Page-1-first DocLayout-YOLO worker (2 CPU threads max)
+  if (visionLayoutCheckbox?.checked) {
+    ensureLayoutWorker().postMessage({
+      type: 'detect-pages',
+      pdfSha256: digest,
+      pageNumbers: Array.from({ length: doc.numPages }, (_, i) => i + 1),
+      cachedPages: layoutBoxCache.serialize(digest),
+    });
+  }
+
+  // Extract remaining pages' text + bounding boxes in background (text only — NO upfront TTS!)
   const allPages = extracted = [page1Extracted];
   ratio = null;
   missed = false;
-  openingDeadline = 0;
-  const initialPlayId = playId;
-  void prepareOpening();
   for (let p = 2; p <= currentPdfDoc.numPages; p++) {
     const pg = await currentPdfDoc.getPage(p);
     if (id !== documentId) return;
@@ -1023,8 +1033,6 @@ async function openPdf(file, id) {
     fillLookaheadBuffer(currentIndex);
   } else if (offlineBakeCheckbox?.checked) {
     startOptInOfflineDownload(currentIndex);
-  } else if (playId === initialPlayId) {
-    void prepareOpening();
   }
 }
 
@@ -1118,15 +1126,14 @@ async function playCurrentChunk() {
 }
 
 function jumpAndPlay(targetIndex) {
-  finishOpening(true);
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
   lookaheadCancelled = true;
+  // Always cancel stale in-flight lookahead immediately on jump for instant Priority 0 start
   if (!lookaheadBuffer.has(clamped) && !prebakedIndices.has(clamped)) {
     cancelWorkerQueue();
   }
-  // Flush stale lookahead entries outside the new target window
   for (const k of Array.from(lookaheadBuffer.keys())) {
-    if (k < clamped || k > clamped + (smartEnabled() ? 32 : LOOKAHEAD_WINDOW)) {
+    if (k < clamped || k > clamped + 32) {
       lookaheadBuffer.delete(k);
     }
   }
@@ -1136,7 +1143,6 @@ function jumpAndPlay(targetIndex) {
 }
 
 function stopPlayback() {
-  finishOpening(true);
   playId++;
   endedAt = 0;
   isPlaying = false;
@@ -1147,11 +1153,6 @@ function stopPlayback() {
 }
 
 playBtn.addEventListener('click', () => {
-  if (opening) {
-    if (requestedPlay) finishOpening();
-    else { requestedPlay = true; playBtn.textContent = 'Play now'; }
-    return;
-  }
   if (isPlaying) {
     if (currentAudio && !audio.ended) {
       isPlaying = false;
@@ -1180,8 +1181,8 @@ nextBtn.addEventListener('click', () => {
 stopBtn.addEventListener('click', stopPlayback);
 
 voiceSelect.addEventListener('change', () => {
-  const wasPlaying = isPlaying || requestedPlay;
-  ratio = null; missed = false; openingDeadline = 0;
+  const wasPlaying = isPlaying;
+  ratio = null; missed = false;
   stopPlayback();
   lookaheadCancelled = true;
   offlineBakeCancelled = true;
@@ -1191,15 +1192,14 @@ voiceSelect.addEventListener('change', () => {
   lookaheadBuffer.clear();
   updatePrebakeBadge();
   if (wasPlaying) playCurrentChunk();
-  else if (smartEnabled()) void prepareOpening();
   else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
     startOptInOfflineDownload(currentIndex);
   }
 });
 
 speedSelect.addEventListener('change', () => {
-  const wasPlaying = isPlaying || requestedPlay;
-  ratio = null; missed = false; openingDeadline = 0;
+  const wasPlaying = isPlaying;
+  ratio = null; missed = false;
   stopPlayback();
   lookaheadCancelled = true;
   offlineBakeCancelled = true;
@@ -1209,7 +1209,6 @@ speedSelect.addEventListener('change', () => {
   lookaheadBuffer.clear();
   updatePrebakeBadge();
   if (wasPlaying) playCurrentChunk();
-  else if (smartEnabled()) void prepareOpening();
   else if (offlineBakeCheckbox?.checked && currentChunks.length > 0) {
     startOptInOfflineDownload(currentIndex);
   }
@@ -1230,9 +1229,21 @@ dropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   dropZone.classList.remove('drag-over');
   const file = e.dataTransfer?.files?.[0];
-  if (file && file.name.toLowerCase().endsWith('.pdf')) {
+  if (file && /\.(pdf|txt|md|markdown)$/i.test(file.name || '')) {
     handlePdfFile(file);
   }
+});
+
+const pasteDialog = document.getElementById('paste-dialog');
+const openPaste = () => pasteDialog?.showModal();
+document.getElementById('paste-text-btn')?.addEventListener('click', openPaste);
+document.getElementById('empty-paste-btn')?.addEventListener('click', openPaste);
+document.getElementById('paste-load-btn')?.addEventListener('click', () => {
+  const txt = document.getElementById('paste-text-area')?.value?.trim() || '';
+  const title = document.getElementById('paste-title-input')?.value?.trim() || 'Pasted Text';
+  if (!txt) return;
+  pasteDialog?.close();
+  void openPlainTextDocument(txt, { title, isMarkdown: /^#+\s/m.test(txt) });
 });
 
 // ---------------------------------------------------------------------------
@@ -1307,67 +1318,8 @@ dropZone.addEventListener('drop', (e) => {
 })();
 
 // ---------------------------------------------------------------------------
-// 7. Morphing Bottom Panel (Full | Summary | Podcast | Q&A) & WAV Export
+// 7. Full Reading WAV Export & Clean Reading Rules Dialog (v4.0.0)
 // ---------------------------------------------------------------------------
-const morphNotesPanel = document.getElementById('morph-notes-panel');
-const morphNotesTitle = document.getElementById('morph-notes-title');
-const morphNotesList = document.getElementById('morph-notes-list');
-const morphQaPanel = document.getElementById('morph-qa-panel');
-
-function renderMorphPanel() {
-  if (!morphNotesPanel || !morphQaPanel) return;
-  if (activeListeningMode === 'qa') {
-    morphNotesPanel.classList.add('hidden');
-    morphQaPanel.classList.remove('hidden');
-    return;
-  }
-  morphQaPanel.classList.add('hidden');
-  if (activeListeningMode === 'summary' || activeListeningMode === 'podcast') {
-    morphNotesPanel.classList.remove('hidden');
-    morphNotesTitle.textContent =
-      activeListeningMode === 'summary'
-        ? `Summary Notes (4-Part Briefing) · ${currentChunks.length} items`
-        : `Podcast Episode (6 Segments) · ${currentChunks.length} segments`;
-    morphNotesList.replaceChildren();
-    currentChunks.forEach((c, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `morph-note-item${idx === currentIndex ? ' active' : ''}`;
-      btn.textContent = c.displayText;
-      btn.onclick = () => jumpAndPlay(idx);
-      morphNotesList.appendChild(btn);
-    });
-  } else {
-    morphNotesPanel.classList.add('hidden');
-  }
-}
-
-document.querySelectorAll('.mode-tab[data-mode]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const mode = btn.dataset.mode;
-    if (!mode) return;
-    activeListeningMode = mode;
-    document.querySelectorAll('.mode-tab[data-mode]').forEach((b) => {
-      const active = b.dataset.mode === mode;
-      b.classList.toggle('active', active);
-      b.setAttribute('aria-selected', String(active));
-    });
-    if (mode !== 'qa' && extracted.length) {
-      stopPlayback();
-      cancelWorkerQueue();
-      lookaheadBuffer.clear();
-      prebakedIndices.clear();
-      currentChunks = parsePages(extracted).chunks;
-      currentIndex = 0;
-      nowSubEl.textContent = currentChunks[0]?.displayText || 'Ready to listen';
-      renderActiveHighlight(true);
-    }
-    renderMorphPanel();
-    if (mode === 'qa') qaInput?.focus();
-  });
-});
-
-// One-click full mode WAV export (16-bit mono PCM, client-side Blob download)
 const exportWavBtn = document.getElementById('export-wav-btn');
 const exportCancelBtn = document.getElementById('export-cancel-btn');
 const exportProgressWrap = document.getElementById('export-progress-wrap');
@@ -1383,7 +1335,6 @@ exportWavBtn?.addEventListener('click', async () => {
   exportCancelBtn?.classList.remove('hidden');
   exportProgressWrap?.classList.remove('hidden');
   try {
-    const modeName = activeListeningMode === 'qa' ? 'full' : activeListeningMode;
     const total = currentChunks.length;
     const items = [];
     for (let i = 0; i < total; i++) {
@@ -1397,11 +1348,11 @@ exportWavBtn?.addEventListener('click', async () => {
       }
       const pct = Math.round(((i + 1) / total) * 100);
       if (exportProgressBar) exportProgressBar.value = pct;
-      if (exportProgressLabel) exportProgressLabel.textContent = `Generating ${modeName} WAV: ${i + 1}/${total} (${pct}%)`;
+      if (exportProgressLabel) exportProgressLabel.textContent = `Generating Full WAV: ${i + 1}/${total} (${pct}%)`;
     }
     if (!exportCancelled && items.length > 0) {
       const merged = stitchWavBuffers(items);
-      const fileName = buildExportFileName(nowTitleEl.textContent, modeName);
+      const fileName = buildExportFileName(nowTitleEl.textContent, 'full');
       triggerWavDownload(merged, fileName);
       if (exportProgressLabel) exportProgressLabel.textContent = `Saved ${fileName}`;
     }
@@ -1409,105 +1360,6 @@ exportWavBtn?.addEventListener('click', async () => {
     exportWavBtn.disabled = false;
     exportCancelBtn?.classList.add('hidden');
     setTimeout(() => exportProgressWrap?.classList.add('hidden'), 1800);
-  }
-});
-
-const qaHistoryEl = document.getElementById('qa-history');
-const qaForm = document.getElementById('qa-form');
-const qaInput = document.getElementById('qa-input');
-const qaMicBtn = document.getElementById('qa-mic-btn');
-
-qaMicBtn?.addEventListener('click', () => {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    qaInput.placeholder = 'Voice input unavailable in this browser';
-    return;
-  }
-  const rec = new SR();
-  rec.lang = 'en-US';
-  rec.onresult = (ev) => {
-    const transcript = ev.results?.[0]?.[0]?.transcript || '';
-    if (transcript) qaInput.value = transcript;
-  };
-  rec.start();
-});
-
-qaForm?.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const q = qaInput.value.trim();
-  if (!q) return;
-  qaInput.value = '';
-  const askBtn = document.getElementById('qa-ask-btn');
-  if (askBtn) askBtn.disabled = true;
-  try {
-    const ans = await askGroundedQuestion({
-      question: q,
-      index: bm25Index,
-      strictFactCheck: activeReadingRules.strictFactCheckNumbers !== false,
-      providerName: browserAiProvider.label,
-      generate: browserAiProvider.available
-        ? ({ prompt, temperature }) => runBrowserLocalAiPrompt({ provider: browserAiProvider, prompt, temperature })
-        : null,
-      onSentence: async (sent) => {
-        // Strict Kokoro-only policy: auto-speak grounded Q&A sentence through dedicated Kokoro worker
-        try {
-          const worker = ensureWorker();
-          const reqId = nextReqId++;
-          const res = await new Promise((resolve) => {
-            pendingWorkerReqs.set(reqId, resolve);
-            worker.postMessage({
-              type: 'synthesize',
-              requestId: reqId,
-              epoch: workerEpoch,
-              text: sent,
-              voice: 'af_heart',
-              speed: parseFloat(speedSelect.value) || 1.0,
-            });
-          });
-          if (res?.ok && res.wavBuffer) {
-            const url = URL.createObjectURL(new Blob([res.wavBuffer], { type: 'audio/wav' }));
-            const qaAudio = new Audio(url);
-            qaAudio.onended = () => URL.revokeObjectURL(url);
-            await qaAudio.play().catch(() => {});
-          } else {
-            showKokoroError('Kokoro-82M could not synthesize the Q&A reply. Click Retry Kokoro to reinitialize.');
-          }
-        } catch {
-          showKokoroError('Kokoro-82M voice worker unavailable.');
-        }
-      },
-    });
-    if (qaHistoryEl.querySelector('.qa-empty')) qaHistoryEl.replaceChildren();
-    const card = document.createElement('div');
-    card.className = 'qa-card';
-    const h = document.createElement('h4');
-    h.textContent = ans.question;
-    const p = document.createElement('p');
-    p.textContent = ans.answer;
-    const chips = document.createElement('div');
-    chips.className = 'qa-chips';
-    const badge = document.createElement('span');
-    badge.className = `qa-badge${ans.isVerified ? '' : ' warn'}`;
-    badge.textContent = ans.isVerified ? `Verified · ${ans.providerUsed}` : 'Unverified numbers stripped';
-    chips.appendChild(badge);
-    for (const cit of ans.citations) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'qa-chip';
-      chip.textContent = cit.label;
-      chip.onclick = () => {
-        const hitIdx = currentChunks.findIndex((c) => c.pageNumber === cit.pageIndex);
-        if (hitIdx >= 0) {
-          currentIndex = hitIdx;
-          renderActiveHighlight(true);
-        }
-      };
-      chips.appendChild(chip);
-    }
-    card.append(h, p, chips);
-    qaHistoryEl.prepend(card);
-  } finally {
-    if (askBtn) askBtn.disabled = false;
   }
 });
 
@@ -1545,40 +1397,29 @@ function renderRulesDialog() {
     row.append(span, sel);
     rulesBody.appendChild(row);
   };
+  makeCheck('Vision Layout (DocLayout-YOLO, 2 CPU threads)', visionLayoutCheckbox?.checked !== false, (v) => {
+    if (visionLayoutCheckbox) visionLayoutCheckbox.checked = v;
+  });
   makeCheck('Front Matter: Title', activeReadingRules.readTitle, (v) => { activeReadingRules.readTitle = v; });
   makeCheck('Front Matter: First Author et al.', activeReadingRules.readFirstAuthorEtAl, (v) => { activeReadingRules.readFirstAuthorEtAl = v; });
   makeCheck('Front Matter: Full Author List', activeReadingRules.readFullAuthorList, (v) => { activeReadingRules.readFullAuthorList = v; });
   makeCheck('Front Matter: Affiliations / Emails / DOIs', activeReadingRules.readAffiliationsEmailsDois, (v) => { activeReadingRules.readAffiliationsEmailsDois = v; });
-  for (const key of SECTION_KEYS) {
-    makeSelect(
-      `Section: ${SECTION_LABELS[key]}`,
-      activeReadingRules.sectionRules[key] || 'readVerbatim',
-      [['readVerbatim', 'Read Verbatim'], ['summarize', 'Summarize'], ['skip', 'Skip']],
-      (v) => { activeReadingRules.sectionRules[key] = v; }
-    );
-  }
-  makeSelect('Figures', activeReadingRules.figureRule, [['captionOnly', 'Caption Only'], ['aiSummary', 'AI Summary'], ['skip', 'Skip']], (v) => { activeReadingRules.figureRule = v; });
+  makeSelect('Figures', activeReadingRules.figureRule, [['captionOnly', 'Caption Only'], ['skip', 'Skip']], (v) => { activeReadingRules.figureRule = v; });
   makeSelect('Tables', activeReadingRules.tableRule, [['rangeSummary', 'Range Summary'], ['captionOnly', 'Caption Only'], ['skip', 'Skip']], (v) => { activeReadingRules.tableRule = v; });
-  makeCheck('Equations (Spoken Rule)', activeReadingRules.explainEquations, (v) => { activeReadingRules.explainEquations = v; });
-  makeCheck('Footnotes', activeReadingRules.readFootnotes, (v) => { activeReadingRules.readFootnotes = v; });
+  makeCheck('Formula Guidance ("See equation N in the paper.")', activeReadingRules.explainEquations, (v) => { activeReadingRules.explainEquations = v; });
+  makeCheck('Read Footnotes (OFF by default)', activeReadingRules.readFootnotes, (v) => {
+    activeReadingRules.readFootnotes = v;
+    skipNotes.checked = !v;
+  });
   makeCheck('Inline & Superscript Citations', activeReadingRules.readInlineAndSuperscriptCitations, (v) => { activeReadingRules.readInlineAndSuperscriptCitations = v; });
-  makeCheck('Strict Fact-Check Numbers', activeReadingRules.strictFactCheckNumbers, (v) => { activeReadingRules.strictFactCheckNumbers = v; });
-  makeSelect('Podcast Host Mode', activeReadingRules.podcastHostMode, [['singleHost', 'Single Host'], ['twoHost', 'Two-Host']], (v) => { activeReadingRules.podcastHostMode = v; });
-  makeSelect('Podcast Tone', activeReadingRules.podcastTone, [['concise', 'Concise'], ['conversational', 'Conversational'], ['deepDive', 'Deep Dive']], (v) => { activeReadingRules.podcastTone = v; });
 }
 
 document.getElementById('open-rules-btn')?.addEventListener('click', () => {
   renderRulesDialog();
   rulesDialog?.showModal();
 });
-document.querySelectorAll('[data-preset]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    activeReadingRules = createReadingRulesPreset(btn.dataset.preset);
-    renderRulesDialog();
-  });
-});
 document.getElementById('rules-save-btn')?.addEventListener('click', () => {
-  try { localStorage.setItem('rr-reading-rules-v32', JSON.stringify(activeReadingRules)); } catch {}
+  try { localStorage.setItem('rr-reading-rules-v40', JSON.stringify(activeReadingRules)); } catch {}
   rulesDialog?.close();
   if (extracted.length) filters.onchange();
 });

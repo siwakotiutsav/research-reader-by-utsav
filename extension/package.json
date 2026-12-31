@@ -1,9 +1,9 @@
 {
   "name": "research-reader-extension",
-  "version": "3.5.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
-  "description": "Manifest V3 Browser Side Panel Extension (Chrome / Edge / Brave) for Research Reader by Utsav.",
+  "description": "Manifest V3 Browser Side Panel Extension (Chrome / Edge / Brave / Firefox) for Research Reader by Utsav.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Research Reader by Utsav",
-  "version": "3.5.0",
-  "description": "Sidebar that reads any webpage, arXiv paper, selection, or PDF with local Kokoro (af_heart) voice, Summary, Podcast, and Grounded Q&A.",
+  "version": "4.0.0",
+  "description": "Fast, clean sidebar that reads any webpage, arXiv paper, selection, plain text, Markdown, or PDF locally with Kokoro (af_heart).",
   "browser_specific_settings": {
     "gecko": {
       "id": "research-reader@siwakotiutsav.com.np",
@@ -14,10 +14,6 @@
     "activeTab",
     "scripting",
     "storage"
-  ],
-  "host_permissions": [
-    "http://localhost:11434/*",
-    "http://127.0.0.1:11434/*"
   ],
   "background": {
     "scripts": ["background.js"],

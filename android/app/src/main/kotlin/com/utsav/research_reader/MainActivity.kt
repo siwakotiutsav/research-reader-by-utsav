@@ -8,10 +8,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
-    private var mlKitGenAiBridge: MlKitGenAiBridge? = null
-    private var liteRtLmBridge: LiteRtLmBridge? = null
     private var apkInstallerBridge: ApkInstallerBridge? = null
-    private var secureTokenBridge: SecureTokenBridge? = null
 
     private var treeResult: MethodChannel.Result? = null
     private val watchExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -98,31 +95,14 @@ class MainActivity : AudioServiceActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
         MethodChannel(messenger,"com.utsav.research_reader/watch").setMethodCallHandler(::watch)
-        mlKitGenAiBridge = MlKitGenAiBridge(applicationContext).also { bridge ->
-            MethodChannel(messenger, "com.utsav.research_reader/mlkit_genai")
-                .setMethodCallHandler(bridge)
-        }
-        liteRtLmBridge = LiteRtLmBridge(applicationContext).also { bridge ->
-            MethodChannel(messenger, "com.utsav.research_reader/litert_lm")
-                .setMethodCallHandler(bridge)
-        }
         apkInstallerBridge = ApkInstallerBridge(applicationContext).also { bridge ->
             MethodChannel(messenger, "com.utsav.research_reader/apk_installer")
-                .setMethodCallHandler(bridge)
-        }
-        secureTokenBridge = SecureTokenBridge(applicationContext).also { bridge ->
-            MethodChannel(messenger, "com.utsav.research_reader/secure_storage")
                 .setMethodCallHandler(bridge)
         }
     }
 
     override fun onDestroy() {
-        mlKitGenAiBridge?.dispose()
-        mlKitGenAiBridge = null
-        liteRtLmBridge?.dispose()
-        liteRtLmBridge = null
         apkInstallerBridge = null
-        secureTokenBridge = null
         watchExecutor.shutdown()
         super.onDestroy()
     }

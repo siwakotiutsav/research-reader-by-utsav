@@ -2,6 +2,14 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.0.0] - 2026-12-30
+
+### Changed & Removed (Lean, Speed-First, Layout-First Release)
+- **Removed AI / Podcast / Summary / Q&A Bloat:** Stripped Podcast Mode, Summary Mode, Q&A, `llamadart` / `llama.cpp`, `mlkit_genai`, `litertlm-android`, `Ollama` bridges, `Transformers.js` LLM hooks, and all Hugging Face token prompts across Flutter, Android, `/web`, and `/extension`.
+- **Visual Page-by-Page Layout Detection (DocLayout-YOLO ONNX pipeline):** Added `VisionLayoutEngine` (Dart) and `layout-mapper.js` + dedicated `layout.worker.js` (`/web`), capped at **2 CPU threads**, running **Page 1 immediately** and Pages 2+ lazily ahead in background with per-PDF SHA-256 caching. Strictly maps `Formula` → `"See equation N in the paper."` (or `"See the equation in the paper."` if unnumbered), skips `Footnote` / `Page-header` / `Page-footer` / raw `Table` / `Picture` boxes, and reads matching `Caption`.
+- **Instant Priority 0 First-Chunk Start + ~30s Lookahead:** Set `SpeechBuffer.openingMs = 0` (`smartPreparation = false` default) and removed `/web`'s `prepareOpening()` 15s wait gate so Play and click-to-read cancel stale lookahead immediately and start speaking Chunk 0 as soon as it finishes, while the concurrent producer keeps ~30s / 4 chunks buffered ahead.
+- **Multi-Format Input (`/web` & `/extension`):** Added `.txt`, `.md` / `.markdown`, and **Paste Text** support alongside PDFs (`PDF.js`) and webpages (`@mozilla/readability`), preserving strict Kokoro-only quality (`WebGPU` → `WASM q8`), Pure White (`#FFFFFF`) default, True Black AMOLED (`#000000`) + `Invert PDF Page`, and all 10 `siwakotiutsav.com.np` palettes.
+
 ## [3.5.0] - 2026-12-30
 
 ### Fixed & Rebuilt

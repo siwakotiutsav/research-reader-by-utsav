@@ -6,42 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_constants.dart';
-import '../../core/models/reading_rules.dart';
 import '../../library/library_controller.dart';
 import '../../speech_engine/voice_catalog.dart';
 import '../narration_controller.dart';
 import '../wav_exporter.dart';
 import 'full_audio_player_sheet.dart';
 
-/// Morphing docked bottom reading panel:
-/// - **Full Mode:** Compact NaturalReader-style bar with live active sentence,
-///   `● XXs ready` buffer pill, dual-track progress bar, Play/Pause/Skip, Export WAV.
-/// - **Summary Mode:** Scrollable 5-part **Summary Notes** synced with Kokoro.
-/// - **Podcast Mode:** Scrollable **Podcast Script Notes** synced with Kokoro.
-/// - **Q&A Mode:** Sleek **Ask & Answer** card with BM25 citation chips and
-///   automatic spoken Kokoro (`af_heart`) playback.
-class MiniAudioPlayer extends StatefulWidget {
+/// Lean, distraction-free NaturalReader-style frosted-glass bottom player dock:
+/// live 1–2 line spoken sentence, `● XXs ready` pill, slim dual-track progress
+/// bar (`play-track` + `ready-track`), Play/Pause/Skip, Voice, Speed,
+/// `Skip Footnotes`, `Invert PDF`, and one-click `Export WAV`.
+class MiniAudioPlayer extends StatelessWidget {
   const MiniAudioPlayer({super.key});
-
-  @override
-  State<MiniAudioPlayer> createState() => _MiniAudioPlayerState();
-}
-
-class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
-  final _qaCtrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _qaCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submitQa(NarrationController narration) async {
-    final q = _qaCtrl.text.trim();
-    if (q.isEmpty) return;
-    _qaCtrl.clear();
-    await narration.askQuestion(q, speakReply: true);
-  }
 
   Future<void> _exportWav(
     BuildContext context,
@@ -51,10 +27,10 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
     if (wavBytes == null || !context.mounted) return;
     final fileName = WavExporter.buildFileName(
       narration.activePaper?.title ?? 'research-paper',
-      narration.listeningMode.label,
+      'full',
     );
     final savePath = await FilePicker.platform.saveFile(
-      dialogTitle: 'Save ${narration.listeningMode.label} Audio (.wav)',
+      dialogTitle: 'Save Full Reading Audio (.wav)',
       fileName: fileName,
       type: FileType.custom,
       allowedExtensions: const ['wav'],
@@ -90,10 +66,6 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
         final seg = narration.currentSegment;
         final library = context.watch<LibraryController?>();
         final dark = theme.brightness == Brightness.dark;
-        final showQa = narration.panelQaMode;
-        final activeTab = showQa
-            ? 'qa'
-            : narration.listeningMode.name; // full | summary | podcast | qa
 
         return Semantics(
           label:
@@ -127,135 +99,32 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
                             played: narration.playedFraction,
                             ready: narration.readyFraction,
                           ),
-                          // Compact sliding mode pill + AI status chip + Export WAV
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  _SlidingModePill(
-                                    activeTab: activeTab,
-                                    onSelect: (id) {
-                                      if (id == 'qa') {
-                                        narration.setPanelQaMode(true);
-                                      } else {
-                                        narration.setPanelQaMode(false);
-                                        narration.setListeningMode(
-                                          ListeningMode.values.firstWhere(
-                                            (m) => m.name == id,
-                                          ),
-                                        );
-                                      }
-                                    },
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          (narration.isAiReady
-                                                  ? theme.colorScheme.secondary
-                                                  : theme.colorScheme.primary)
-                                              .withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color:
-                                            (narration.isAiReady
-                                                    ? theme
-                                                          .colorScheme
-                                                          .secondary
-                                                    : theme.colorScheme.primary)
-                                                .withValues(alpha: 0.35),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      narration.compactAiChipLabel,
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                            color: narration.isAiReady
-                                                ? theme.colorScheme.secondary
-                                                : theme.colorScheme.primary,
-                                          ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  if (narration.isExportingWav)
-                                    TextButton.icon(
-                                      onPressed: narration.cancelWavExport,
-                                      icon: const Icon(
-                                        Icons.close_rounded,
-                                        size: 15,
-                                      ),
-                                      label: Text(
-                                        '${(narration.exportProgress * 100).round()}% Cancel',
-                                      ),
-                                    )
-                                  else
-                                    OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        visualDensity: VisualDensity.compact,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 4,
-                                        ),
-                                      ),
-                                      onPressed: narration.queue.isEmpty
-                                          ? null
-                                          : () =>
-                                                _exportWav(context, narration),
-                                      icon: const Icon(
-                                        Icons.download_rounded,
-                                        size: 15,
-                                      ),
-                                      label: const Text('Export WAV'),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
                           if (narration.isExportingWav)
                             Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+                              child: Row(
                                 children: [
-                                  LinearProgressIndicator(
-                                    value: narration.exportProgress,
+                                  Expanded(
+                                    child: LinearProgressIndicator(
+                                      value: narration.exportProgress,
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Text(
                                     narration.exportStatus,
                                     style: theme.textTheme.labelSmall,
                                   ),
+                                  IconButton(
+                                    tooltip: 'Cancel WAV export',
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 16,
+                                    ),
+                                    onPressed: narration.cancelWavExport,
+                                  ),
                                 ],
                               ),
                             ),
-                          // Morphed body section (Summary Notes / Podcast Script / Q&A)
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 180),
-                            curve: Curves.easeOutCubic,
-                            child: switch (activeTab) {
-                              'qa' => _buildQaPanel(theme, narration),
-                              'summary' => _buildNotesPanel(
-                                theme,
-                                narration,
-                                heading: 'Summary Notes (4-Part Briefing)',
-                              ),
-                              'podcast' => _buildNotesPanel(
-                                theme,
-                                narration,
-                                heading: 'Podcast Episode (6 Segments)',
-                              ),
-                              _ => const SizedBox.shrink(),
-                            },
-                          ),
-                          // Persistent transport & live sentence caption
                           InkWell(
                             onTap: () => showModalBottomSheet<void>(
                               context: context,
@@ -282,18 +151,15 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
                                           : null,
                                     ),
                                     IconButton.filled(
-                                      tooltip: narration.waitingForReserve
-                                          ? 'Play now'
-                                          : narration.isPlaying ||
-                                                narration.isSynthesizing
+                                      tooltip:
+                                          narration.isPlaying ||
+                                              narration.isSynthesizing
                                           ? 'Pause'
                                           : 'Play',
                                       onPressed: narration.togglePlayPause,
                                       icon: Icon(
-                                        narration.waitingForReserve
-                                            ? Icons.fast_forward_rounded
-                                            : narration.isPlaying ||
-                                                  narration.isSynthesizing
+                                        narration.isPlaying ||
+                                                narration.isSynthesizing
                                             ? Icons.pause_rounded
                                             : Icons.play_arrow_rounded,
                                       ),
@@ -370,6 +236,16 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
                                             ),
                                       ),
                                     IconButton(
+                                      tooltip: 'Export Full WAV',
+                                      icon: const Icon(Icons.download_rounded),
+                                      onPressed:
+                                          narration.isExportingWav ||
+                                              narration.queue.isEmpty
+                                          ? null
+                                          : () =>
+                                                _exportWav(context, narration),
+                                    ),
+                                    IconButton(
                                       tooltip: 'Follow reading',
                                       isSelected: narration.followReading,
                                       onPressed: narration.toggleFollow,
@@ -400,7 +276,7 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
                                 final preview = Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 14,
-                                    vertical: 4,
+                                    vertical: 6,
                                   ),
                                   child: Column(
                                     crossAxisAlignment:
@@ -430,7 +306,7 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    if (activeTab == 'full') preview,
+                                    preview,
                                     if (constraints.maxWidth >= 640)
                                       controls
                                     else
@@ -470,224 +346,6 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
           ),
         );
       },
-    );
-  }
-
-  Widget _buildNotesPanel(
-    ThemeData theme,
-    NarrationController narration, {
-    required String heading,
-  }) {
-    final queue = narration.queue;
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 190),
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.45,
-        ),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '$heading · ${queue.length} items',
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.primary,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: ListView.builder(
-              itemCount: queue.length,
-              itemBuilder: (context, i) {
-                final item = queue[i];
-                final active = i == narration.currentIndex;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => narration.playFromSegmentIndex(i),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? theme.colorScheme.primary.withValues(alpha: 0.14)
-                          : null,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      item.displayText,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-                        color: active
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurface,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildQaPanel(ThemeData theme, NarrationController narration) {
-    final latest = narration.qaHistory.firstOrNull;
-    return Container(
-      constraints: const BoxConstraints(maxHeight: 205),
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.45,
-        ),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _qaCtrl,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _submitQa(narration),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText:
-                        'Ask & auto-speak answer (${narration.indexedRagChunkCount} chunks indexed)...',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              FilledButton(
-                onPressed: narration.qaBusy ? null : () => _submitQa(narration),
-                child: const Text('Ask'),
-              ),
-            ],
-          ),
-          if (narration.qaBusy) const LinearProgressIndicator(),
-          if (latest != null) ...[
-            const SizedBox(height: 6),
-            Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(latest.answer, style: theme.textTheme.bodySmall),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        for (final cit in latest.citations)
-                          ActionChip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(cit.chipLabel),
-                            onPressed: () => narration.jumpToCitation(cit),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _SlidingModePill extends StatelessWidget {
-  const _SlidingModePill({required this.activeTab, required this.onSelect});
-
-  final String activeTab;
-  final ValueChanged<String> onSelect;
-
-  static const _tabs = [
-    ('full', 'Full'),
-    ('summary', 'Summary'),
-    ('podcast', 'Podcast'),
-    ('qa', 'Q&A'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final idx = _tabs.indexWhere((t) => t.$1 == activeTab).clamp(0, 3);
-    const tabWidth = 74.0;
-    const height = 34.0;
-
-    return Container(
-      width: tabWidth * _tabs.length,
-      height: height,
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
-        ),
-      ),
-      child: Stack(
-        children: [
-          AnimatedAlign(
-            alignment: Alignment(-1.0 + (idx * (2.0 / (_tabs.length - 1))), 0),
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: Container(
-              width: tabWidth - 1,
-              height: height - 6,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              for (final (id, label) in _tabs)
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onSelect(id),
-                    child: Center(
-                      child: AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 180),
-                        style: theme.textTheme.labelMedium!.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: activeTab == id
-                              ? theme.colorScheme.onPrimary
-                              : theme.colorScheme.onSurfaceVariant,
-                        ),
-                        child: Text(label),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }

@@ -4,9 +4,16 @@
 
 **Research Reader by Utsav** is an offline-first, cross-platform academic paper reader and research library featuring native Desktop & Android apps (Flutter + PDFium + SQLite FTS5 + Sherpa-ONNX **Kokoro v1.0 `af_heart`** + **LiteRT-LM** & **`llama.cpp`** on-device AI) AND a **100% client-side PWA Web Companion** (`/web`, deployed via GitHub Pages).
 
-> **Current Version:** `3.5.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Current Version:** `4.0.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
 ---
+
+## New in 4.0.0 (Lean, Speed-First, Layout-First)
+
+- **Zero AI / LLM Bloat:** Removed Podcast Mode, Summary Mode, Q&A, `llama.cpp`, `LiteRT-LM`, `ML Kit GenAI`, `Ollama` hooks, and Hugging Face token prompts — keeping the app ultra-fast, lightweight, and distraction-free.
+- **Visual Page-by-Page Layout Detection (DocLayout-YOLO ONNX pipeline):** Dedicated background worker/isolate capped at **2 CPU threads**, processing **Page 1 first** and caching detected boxes per PDF SHA-256 hash. Maps `Formula` → `"See equation N in the paper."` (zero raw math glyphs read aloud), skips `Footnote` / `Page-header` / `Page-footer` / raw `Table` / `Picture` dumps, and reads matching `Caption`.
+- **Instant Priority 0 First-Chunk Start + ~30s Lookahead:** Zero 13–15s upfront wait on Play or clicking any sentence; cancels stale lookahead immediately and plays Chunk 0 as soon as it finishes while the concurrent producer fills ~30s ahead.
+- **Multi-Format Reading (`/web` & `/extension`):** Open `.pdf`, `.txt`, `.md`, webpages (`@mozilla/readability`), text selections, or pasted text with strict Kokoro-only (`af_heart`) narration.
 
 ## New in 3.5.0
 
@@ -105,22 +112,22 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 For a single installer, use GitHub Releases. To download all nine 3.2.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
 
 ```sh
-oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:3.5.0
+oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:4.0.0
 sha256sum -c SHA256SUMS.txt
 ```
 
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-3.5.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-4.0.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-3.5.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-4.0.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-3.5.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-4.0.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-3.5.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-3.5.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
-- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-3.5.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-4.0.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-4.0.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-4.0.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
 
 ### 3. Voice & On-Device AI Setup
 - **Kokoro (`af_heart`) Voice (All Native Platforms):** Click **Install Kokoro (`af_heart`)** in the Setup Wizard (~114 MB, Apache 2.0). Android uses INT8 + **XNNPACK CPU** tuned to performance cores by default (opt-in experimental NNAPI toggle in Settings, default OFF).

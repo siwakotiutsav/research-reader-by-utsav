@@ -5,8 +5,8 @@ class AppConstants {
   static const String shortAppName = 'Research Reader';
   static const String publisher = 'Utsav';
   static const String tagline = 'Read research. Naturally.';
-  static const String version = '3.5.0';
-  static const String buildNumber = '16';
+  static const String version = '4.0.0';
+  static const String buildNumber = '17';
   static const String githubOwner = 'siwakotiutsav';
   static const String githubRepo = 'research-reader-by-utsav';
   static const String repoUrl = 'https://github.com/$githubOwner/$githubRepo';
@@ -16,18 +16,6 @@ class AppConstants {
       'https://api.github.com/repos/$githubOwner/$githubRepo/releases';
   static const String databaseName = 'research_reader_utsav.db';
   static const int databaseVersion = 2;
-
-  static const String defaultOllamaBaseUrl = 'http://localhost:11434';
-  static const String recommendedQwenModel = 'qwen3:8b';
-  static const String lightweightQwenModel = 'qwen3:4b';
-  static const List<String> recommendedOllamaModels = [
-    recommendedQwenModel,
-    lightweightQwenModel,
-    'phi4-mini',
-    'qwen2.5:14b',
-    'llama3.1:8b',
-    'phi-4',
-  ];
 
   static const double minPlaybackSpeed = 0.5;
   static const double maxPlaybackSpeed = 2.5;

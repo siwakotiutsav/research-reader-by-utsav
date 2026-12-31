@@ -6,9 +6,7 @@ import '../core/models/app_settings.dart';
 import '../core/models/reading_rules.dart';
 import '../library/library_controller.dart';
 
-/// Granular **Reading Rules** settings screen letting users control exactly
-/// what is read verbatim, summarized, or skipped, with quick presets
-/// (`Full Paper`, `Quick Brief`, `Podcast`).
+/// Lean **Reading Rules** & **Vision Layout** settings screen for Full Reading.
 class ReadingRulesScreen extends StatelessWidget {
   const ReadingRulesScreen({super.key});
 
@@ -19,13 +17,12 @@ class ReadingRulesScreen extends StatelessWidget {
       readingRules: next,
       skipFootnotes: !next.readFootnotes,
       skipCitations: !next.readInlineAndSuperscriptCitations,
-      skipReferencesSection: next.ruleForKey('references') == SectionRule.skip,
+      skipReferencesSection: next.skipReferences,
       skipTrailingBoilerplateSections:
-          next.ruleForKey('acknowledgments') == SectionRule.skip &&
-          next.ruleForKey('appendix') == SectionRule.skip,
-      skipFigureCaptions: next.figureRule == FigureRule.skip,
-      skipTables: next.tableRule == TableRule.skip,
-      equationMode: next.explainEquations
+          next.skipAcknowledgments && next.skipAppendices,
+      skipFigureCaptions: !next.readFigureCaptions,
+      skipTables: !next.readTableCaptions,
+      equationMode: next.replaceFormulasWithPointer
           ? EquationReadingMode.explain
           : EquationReadingMode.skip,
     );
@@ -42,36 +39,26 @@ class ReadingRulesScreen extends StatelessWidget {
     final rules = library.settings.narration.readingRules;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Reading Rules')),
+      appBar: AppBar(title: const Text('Reading Rules & Vision Layout')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          Text('Quick Presets', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ActionChip(
-                avatar: const Icon(Icons.menu_book_rounded, size: 18),
-                label: const Text('Full Paper'),
-                onPressed: () => _applyRules(context, ReadingRules.fullPaper()),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.summarize_rounded, size: 18),
-                label: const Text('Quick Brief'),
-                onPressed: () =>
-                    _applyRules(context, ReadingRules.quickBrief()),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.podcasts_rounded, size: 18),
-                label: const Text('Podcast'),
-                onPressed: () => _applyRules(context, ReadingRules.podcast()),
-              ),
-            ],
+          Text(
+            'Vision Layout (DocLayout-YOLO)',
+            style: theme.textTheme.titleMedium,
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 4),
+          SwitchListTile(
+            title: const Text('Enable Visual Layout Detection'),
+            subtitle: const Text(
+              'Uses DocLayNet-class bounding boxes (capped at 2 CPU threads, Page 1 first, cached per PDF). Falls back to 2-Pass XY-Cut automatically.',
+            ),
+            value: rules.enableVisionLayout,
+            onChanged: (v) =>
+                _applyRules(context, rules.copyWith(enableVisionLayout: v)),
+          ),
 
+          const Divider(height: 28),
           Text('Front Matter', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           SwitchListTile(
@@ -102,90 +89,49 @@ class ReadingRulesScreen extends StatelessWidget {
           ),
 
           const Divider(height: 28),
-          Text('Body Sections', style: theme.textTheme.titleMedium),
+          Text('Document Elements', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
-          for (final key in kReadingRuleSectionKeys)
-            ListTile(
-              title: Text(kReadingRuleSectionLabels[key] ?? key),
-              trailing: DropdownButton<SectionRule>(
-                value: rules.ruleForKey(key),
-                underline: const SizedBox.shrink(),
-                onChanged: (value) {
-                  if (value != null) {
-                    _applyRules(context, rules.withSectionRule(key, value));
-                  }
-                },
-                items: SectionRule.values
-                    .map(
-                      (r) => DropdownMenuItem<SectionRule>(
-                        value: r,
-                        child: Text(r.label),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
-
-          const Divider(height: 28),
-          Text('Elements', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 4),
-          ListTile(
-            title: const Text('Figures'),
-            trailing: DropdownButton<FigureRule>(
-              value: rules.figureRule,
-              underline: const SizedBox.shrink(),
-              onChanged: (v) {
-                if (v != null) {
-                  _applyRules(context, rules.copyWith(figureRule: v));
-                }
-              },
-              items: FigureRule.values
-                  .map(
-                    (r) => DropdownMenuItem<FigureRule>(
-                      value: r,
-                      child: Text(r.label),
-                    ),
-                  )
-                  .toList(),
-            ),
-          ),
-          ListTile(
-            title: const Text('Tables'),
-            trailing: DropdownButton<TableRule>(
-              value: rules.tableRule,
-              underline: const SizedBox.shrink(),
-              onChanged: (v) {
-                if (v != null) {
-                  _applyRules(context, rules.copyWith(tableRule: v));
-                }
-              },
-              items: TableRule.values
-                  .map(
-                    (r) => DropdownMenuItem<TableRule>(
-                      value: r,
-                      child: Text(r.label),
-                    ),
-                  )
-                  .toList(),
-            ),
-          ),
           SwitchListTile(
-            title: const Text('Equations (Spoken Rule)'),
-            subtitle: const Text('Turn off to skip displayed equations'),
-            value: rules.explainEquations,
+            title: const Text('Figure Captions'),
+            subtitle: const Text(
+              'Skip image internals; read matching Caption only',
+            ),
+            value: rules.readFigureCaptions,
             onChanged: (v) =>
-                _applyRules(context, rules.copyWith(explainEquations: v)),
+                _applyRules(context, rules.copyWith(readFigureCaptions: v)),
           ),
           SwitchListTile(
-            title: const Text('Footnotes'),
+            title: const Text('Table Captions'),
+            subtitle: const Text(
+              'Skip raw table cell dumps; read Caption / range only',
+            ),
+            value: rules.readTableCaptions,
+            onChanged: (v) =>
+                _applyRules(context, rules.copyWith(readTableCaptions: v)),
+          ),
+          SwitchListTile(
+            title: const Text('Replace Formulas with Pointer'),
+            subtitle: const Text(
+              'Discard raw math glyphs and speak "See equation N in the paper."',
+            ),
+            value: rules.replaceFormulasWithPointer,
+            onChanged: (v) => _applyRules(
+              context,
+              rules.copyWith(replaceFormulasWithPointer: v),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('Read Footnotes'),
             subtitle: const Text('OFF by default'),
             value: rules.readFootnotes,
             onChanged: (v) =>
                 _applyRules(context, rules.copyWith(readFootnotes: v)),
           ),
           SwitchListTile(
-            title: const Text('Inline & Superscript Citations'),
-            subtitle: const Text('OFF by default'),
+            title: const Text('Read Inline & Superscript Citations'),
+            subtitle: const Text(
+              'OFF by default (math exponents stay preserved)',
+            ),
             value: rules.readInlineAndSuperscriptCitations,
             onChanged: (v) => _applyRules(
               context,
@@ -194,56 +140,25 @@ class ReadingRulesScreen extends StatelessWidget {
           ),
 
           const Divider(height: 28),
-          Text('AI Safety & Podcast', style: theme.textTheme.titleMedium),
+          Text('Trailing Sections', style: theme.textTheme.titleMedium),
           const SizedBox(height: 4),
           SwitchListTile(
-            title: const Text('Strict Fact-Check Numbers'),
-            subtitle: const Text(
-              'Reject or fall back whenever AI outputs a number missing from the source',
-            ),
-            value: rules.strictFactCheckNumbers,
+            title: const Text('Skip References / Bibliography'),
+            value: rules.skipReferences,
             onChanged: (v) =>
-                _applyRules(context, rules.copyWith(strictFactCheckNumbers: v)),
+                _applyRules(context, rules.copyWith(skipReferences: v)),
           ),
-          ListTile(
-            title: const Text('Podcast Host Mode'),
-            trailing: DropdownButton<PodcastHostMode>(
-              value: rules.podcastHostMode,
-              underline: const SizedBox.shrink(),
-              onChanged: (v) {
-                if (v != null) {
-                  _applyRules(context, rules.copyWith(podcastHostMode: v));
-                }
-              },
-              items: PodcastHostMode.values
-                  .map(
-                    (m) => DropdownMenuItem<PodcastHostMode>(
-                      value: m,
-                      child: Text(m.label),
-                    ),
-                  )
-                  .toList(),
-            ),
+          SwitchListTile(
+            title: const Text('Skip Acknowledgments & Funding'),
+            value: rules.skipAcknowledgments,
+            onChanged: (v) =>
+                _applyRules(context, rules.copyWith(skipAcknowledgments: v)),
           ),
-          ListTile(
-            title: const Text('Podcast Tone'),
-            trailing: DropdownButton<PodcastTone>(
-              value: rules.podcastTone,
-              underline: const SizedBox.shrink(),
-              onChanged: (v) {
-                if (v != null) {
-                  _applyRules(context, rules.copyWith(podcastTone: v));
-                }
-              },
-              items: PodcastTone.values
-                  .map(
-                    (t) => DropdownMenuItem<PodcastTone>(
-                      value: t,
-                      child: Text(t.label),
-                    ),
-                  )
-                  .toList(),
-            ),
+          SwitchListTile(
+            title: const Text('Skip Appendices'),
+            value: rules.skipAppendices,
+            onChanged: (v) =>
+                _applyRules(context, rules.copyWith(skipAppendices: v)),
           ),
         ],
       ),

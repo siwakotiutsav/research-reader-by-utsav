@@ -68,7 +68,7 @@ class _LibraryShellState extends State<LibraryShell> {
     }
     if (!mounted) return;
 
-    // 1. Platform-aware first-run setup wizard (Kokoro af_heart + Desktop Ollama / Android AICore)
+    // 1. First-run setup wizard (Kokoro af_heart offline voice engine)
     if (!library.settings.kokoroSetupDismissed) {
       try {
         final hasKokoro = await voiceManager.isDefaultKokoroInstalled();

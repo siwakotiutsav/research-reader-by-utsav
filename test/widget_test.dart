@@ -161,9 +161,8 @@ void main() {
   );
 
   testWidgets(
-    'renders platform-aware first-run setup wizard cleanly for Desktop and Android',
+    'renders lean Kokoro-only first-run setup wizard cleanly without AI prompts',
     (tester) async {
-      // Desktop mode: Kokoro (af_heart) + Local Ollama (qwen3:8b / qwen3:4b)
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -173,27 +172,11 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Welcome to Research Reader'), findsOneWidget);
+      expect(find.text('Install Offline Voice'), findsOneWidget);
       expect(find.text('Install Kokoro (af_heart)'), findsOneWidget);
       expect(find.text('Skip for now'), findsOneWidget);
-      expect(find.textContaining('Ollama'), findsWidgets);
-
-      // Android mode: INT8 Kokoro + XNNPACK + Google ML Kit GenAI (AICore),
-      // NEVER prompting to install Ollama/Qwen locally
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: FirstRunSetupWizardDialog(isAndroidOverride: true),
-          ),
-        ),
-      );
-      await tester.pump();
-
-      expect(find.text('Welcome to Research Reader'), findsOneWidget);
-      expect(find.text('Install Kokoro (af_heart)'), findsOneWidget);
-      expect(find.textContaining('XNNPACK'), findsOneWidget);
-      expect(find.textContaining('ML Kit GenAI (AICore)'), findsOneWidget);
-      expect(find.text('Install Ollama'), findsNothing);
+      expect(find.textContaining('Ollama'), findsNothing);
+      expect(find.textContaining('Qwen'), findsNothing);
     },
   );
 }

@@ -1,5 +1,5 @@
 /// Lightweight cooperative cancellation token (similar to JS AbortController)
-/// used across background PDF parsing, Ollama AI summarization, voice model
+/// used across background PDF parsing, voice model
 /// downloads, and TTS synthesis queues.
 class CancellationToken {
   bool _isCancelled = false;

@@ -2,12 +2,8 @@ import 'table_summary.dart';
 
 import 'dart:math' as math;
 
-import '../ai_engine/numeric_verifier.dart';
-import '../ai_engine/smart_narration_provider.dart';
 import '../core/models/app_settings.dart';
 import '../core/models/parsed_document.dart';
-import '../core/models/reading_rules.dart';
-import '../core/utils/cancellation_token.dart';
 import 'citation_filter.dart';
 import 'equation_detector.dart';
 import 'pronunciation_dictionary.dart';
@@ -219,15 +215,9 @@ class NarrationPipeline {
     var inSkippedBoilerplateSection = false;
 
     final firstBodyStartIndex = _findResearchBodyStartIndex(document);
-    final rules = settings.readingRules;
-    String? activeSectionKey;
 
     for (var i = 0; i < document.blocks.length; i++) {
       final block = document.blocks[i];
-
-      if (block.isHeading) {
-        activeSectionKey = ReadingRules.classifySectionKey(block.effectiveText);
-      }
 
       if (firstBodyStartIndex != null &&
           block.index < firstBodyStartIndex &&
@@ -245,16 +235,7 @@ class NarrationPipeline {
         continue;
       }
 
-      // Per-section Skip rule from ReadingRules (takes effect when explicitly set)
-      if (activeSectionKey != null &&
-          mode != ReadingMode.readFromHere &&
-          block.type != DocumentBlockType.title &&
-          rules.ruleForKey(activeSectionKey) == SectionRule.skip &&
-          activeSectionKey != 'references' &&
-          activeSectionKey != 'appendix' &&
-          activeSectionKey != 'acknowledgments') {
-        continue;
-      }
+      // Per-section Skip rule handled via settings flags.
 
       // Trailing boilerplate sections (Acknowledgments, Funding, Conflict of Interest, Appendix)
       if (block.isHeading && block.type != DocumentBlockType.abstractHeading) {
@@ -516,180 +497,7 @@ class NarrationPipeline {
     return segments;
   }
 
-  /// Processes ONE logical segment through the platform-aware
-  /// [SmartNarrationProvider] with deterministic [NumericVerifier] guardrails
-  /// across Summary, Podcast, Figure/Table, and Prose enhancement.
-  Future<NarrationSegment> enrichSegmentWithProvider({
-    required NarrationSegment segment,
-    required NarrationSettings settings,
-    required SmartNarrationProvider provider,
-    CancellationToken? cancelToken,
-  }) async {
-    final isModeTask =
-        segment.modeRole == 'summary_intro' ||
-        segment.modeRole == 'summary_results' ||
-        segment.modeRole == 'summary_discussion' ||
-        segment.modeRole == 'podcast_paragraph';
-    if ((!settings.enableAiSmartReading && !isModeTask) ||
-        cancelToken?.isCancelled == true) {
-      return segment;
-    }
-    if (segment.isAiSummarized ||
-        segment.blockType == DocumentBlockType.table) {
-      return segment;
-    }
-
-    const verifier = NumericVerifier();
-    final strict = settings.readingRules.strictFactCheckNumbers;
-
-    if (segment.modeRole == 'summary_intro' ||
-        segment.modeRole == 'summary_results' ||
-        segment.modeRole == 'summary_discussion') {
-      final source = segment.sourceTextForFactCheck ?? segment.displayText;
-      final hintParts = (segment.summaryBudgetHint ?? '2-3|key points').split(
-        '|',
-      );
-      final prompt = NumericVerifier.buildSectionSummaryPrompt(
-        sectionName: segment.sectionTitle ?? 'section',
-        source: source,
-        sentenceBudget: hintParts.first,
-        focusHint: hintParts.length > 1 ? hintParts[1] : 'key points',
-      );
-      final raw = await provider.generateGrounded(
-        prompt: prompt,
-        temperature: 0.0,
-        cancelToken: cancelToken,
-      );
-      if (raw != null &&
-          raw.trim().isNotEmpty &&
-          cancelToken?.isCancelled != true) {
-        final checked = verifier.verify(
-          candidate: raw,
-          source: source,
-          fallbackText: segment.displayText,
-          strict: strict,
-        );
-        return segment.copyWith(
-          displayText: checked.verifiedText,
-          spokenText: prepareSpokenText(
-            checked.verifiedText,
-            blockType: DocumentBlockType.bodyParagraph,
-            settings: settings,
-          ),
-          isAiSummarized: true,
-          isFactCheckVerified: checked.isValid,
-          factCheckNote: checked.unverifiedNumbers.isNotEmpty
-              ? 'Unverified numbers stripped: ${checked.unverifiedNumbers.join(', ')}'
-              : null,
-        );
-      }
-      return segment;
-    }
-
-    if (segment.modeRole == 'podcast_paragraph') {
-      final source = segment.sourceTextForFactCheck ?? segment.displayText;
-      final prompt = NumericVerifier.buildPodcastParagraphPrompt(
-        source: source,
-        hostMode: settings.readingRules.podcastHostMode,
-        tone: settings.readingRules.podcastTone,
-      );
-      final raw = await provider.generateGrounded(
-        prompt: prompt,
-        temperature: 0.1,
-        cancelToken: cancelToken,
-      );
-      if (raw != null &&
-          raw.trim().isNotEmpty &&
-          cancelToken?.isCancelled != true) {
-        final checked = verifier.verify(
-          candidate: raw,
-          source: source,
-          fallbackText: segment.displayText,
-          strict: strict,
-        );
-        return segment.copyWith(
-          displayText: checked.verifiedText,
-          spokenText: prepareSpokenText(
-            checked.verifiedText,
-            blockType: DocumentBlockType.bodyParagraph,
-            settings: settings,
-          ),
-          isAiSummarized: true,
-          isFactCheckVerified: checked.isValid,
-          factCheckNote: checked.unverifiedNumbers.isNotEmpty
-              ? 'Unverified numbers stripped: ${checked.unverifiedNumbers.join(', ')}'
-              : null,
-        );
-      }
-      return segment;
-    }
-
-    if (segment.isFigureOrTableHighlight && segment.rawCaptionForAi != null) {
-      final out = await provider.summarizeFigureOrTable(
-        isTable: segment.blockType == DocumentBlockType.table,
-        sanitizedCaption: segment.rawCaptionForAi!,
-        surroundingContext: segment.surroundingContextForAi ?? '',
-        cancelToken: cancelToken,
-      );
-      if (out.wasAiEnhanced &&
-          out.text.isNotEmpty &&
-          cancelToken?.isCancelled != true) {
-        final src =
-            '${segment.rawCaptionForAi!} ${segment.surroundingContextForAi ?? ''}';
-        final checked = verifier.verify(
-          candidate: out.text,
-          source: src,
-          fallbackText: segment.displayText,
-          strict: strict,
-        );
-        final spoken = prepareSpokenText(
-          checked.verifiedText,
-          blockType: DocumentBlockType.bodyParagraph,
-          settings: settings,
-        );
-        return segment.copyWith(
-          displayText: checked.verifiedText,
-          spokenText: spoken,
-          isAiSummarized: true,
-          isFactCheckVerified: checked.isValid,
-          factCheckNote: checked.unverifiedNumbers.isNotEmpty
-              ? 'Unverified numbers stripped: ${checked.unverifiedNumbers.join(', ')}'
-              : null,
-        );
-      }
-    } else if (segment.blockType == DocumentBlockType.bodyParagraph &&
-        segment.displayText.length >= 120) {
-      final out = await provider.narrateProseChunk(
-        sanitizedChunk: segment.displayText,
-        cancelToken: cancelToken,
-      );
-      if (out.wasAiEnhanced &&
-          out.text.isNotEmpty &&
-          cancelToken?.isCancelled != true) {
-        final checked = verifier.verify(
-          candidate: out.text,
-          source: segment.displayText,
-          fallbackText: segment.displayText,
-          strict: strict,
-        );
-        final spoken = prepareSpokenText(
-          checked.verifiedText,
-          blockType: DocumentBlockType.bodyParagraph,
-          settings: settings,
-        );
-        return segment.copyWith(
-          displayText: checked.verifiedText,
-          spokenText: spoken,
-          isAiSummarized: true,
-          isFactCheckVerified: checked.isValid,
-          factCheckNote: checked.unverifiedNumbers.isNotEmpty
-              ? 'Unverified numbers stripped: ${checked.unverifiedNumbers.join(', ')}'
-              : null,
-        );
-      }
-    }
-    return segment;
-  }
+  // Pure deterministic pipeline: zero LLM/AI bloat in v4.0.0.
 
   /// Maps a cleaned sentence back to its original PDF line bounding box(es)
   /// stored in [block.lineRects], so live highlighting stays aligned even after

@@ -1,78 +1,12 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
-import 'package:research_reader/ai_engine/android_mlkit_genai_service.dart';
-import 'package:research_reader/ai_engine/ollama_service.dart';
-import 'package:research_reader/ai_engine/smart_narration_provider.dart';
 import 'package:research_reader/core/models/app_settings.dart';
 import 'package:research_reader/core/models/parsed_document.dart';
-import 'package:research_reader/core/utils/cancellation_token.dart';
 import 'package:research_reader/reading_engine/citation_filter.dart';
 import 'package:research_reader/reading_engine/equation_detector.dart';
 import 'package:research_reader/reading_engine/narration_pipeline.dart';
 import 'package:research_reader/reading_engine/pronunciation_dictionary.dart';
 import 'package:research_reader/reading_engine/scientific_number_normalizer.dart';
 import 'package:research_reader/reading_engine/sentence_splitter.dart';
-
-class _StubSmartProvider implements SmartNarrationProvider {
-  _StubSmartProvider({
-    required this.providerName,
-    this.summaryResult,
-    this.throwBusy = false,
-  });
-
-  @override
-  final String providerName;
-  final String? summaryResult;
-  final bool throwBusy;
-
-  @override
-  Future<bool> isReady() async => !throwBusy;
-
-  @override
-  Future<String?> generateGrounded({
-    required String prompt,
-    double temperature = 0.0,
-    CancellationToken? cancelToken,
-  }) async => null;
-
-  @override
-  Future<SmartNarrationOutput> narrateProseChunk({
-    required String sanitizedChunk,
-    CancellationToken? cancelToken,
-  }) async {
-    if (throwBusy) throw StateError('BUSY');
-    return SmartNarrationOutput(
-      text: sanitizedChunk,
-      providerUsed: 'Deterministic Sanitizer',
-      wasAiEnhanced: false,
-    );
-  }
-
-  @override
-  Future<SmartNarrationOutput> summarizeFigureOrTable({
-    required bool isTable,
-    required String sanitizedCaption,
-    required String surroundingContext,
-    CancellationToken? cancelToken,
-  }) async {
-    if (throwBusy) throw StateError('BUSY');
-    if (summaryResult != null) {
-      return SmartNarrationOutput(
-        text: summaryResult!,
-        providerUsed: providerName,
-        wasAiEnhanced: true,
-      );
-    }
-    return SmartNarrationOutput(
-      text: sanitizedCaption,
-      providerUsed: 'Deterministic Sanitizer',
-      wasAiEnhanced: false,
-    );
-  }
-}
 
 void main() {
   const citationFilter = CitationFilter();
@@ -601,120 +535,6 @@ void main() {
       expect(segs[0].displayText, 'On Polonium and Radium. By Marie Curie.');
       expect(segs[0].displayText, isNot(contains('et al.')));
       expect(segs[1].displayText, '1. Introduction');
-    });
-
-    test('Platform-aware SmartNarrationProvider (Desktop Ollama Qwen3 & Android AICore -> LAN Ollama -> Deterministic fallback)', () async {
-      final segments = pipeline.buildQueue(
-        document: sampleDoc,
-        settings: const NarrationSettings(enableAiSmartReading: true),
-      );
-      final figSeg = segments.firstWhere((s) => s.blockId == 'b7_fig');
-
-      // 1. Desktop Ollama (qwen3:8b) strips <think> blocks and summarizes figure
-      final okOllamaClient = MockClient((req) async {
-        if (req.url.path == '/api/generate') {
-          return http.Response(
-            jsonEncode({
-              'response': '<think>internal reasoning</think>Figure 1 shows consistent sleep staging accuracy across five clinical cohorts.',
-            }),
-            200,
-          );
-        }
-        if (req.url.path == '/api/tags') {
-          return http.Response(
-            jsonEncode({
-              'models': [
-                {'name': 'qwen3:8b'},
-              ],
-            }),
-            200,
-          );
-        }
-        return http.Response('Not found', 404);
-      });
-      final desktopProvider = CascadingSmartNarrationProvider.forPlatform(
-        settings: const NarrationSettings(
-          enableAiSmartReading: true,
-          ollamaModel: 'qwen3:8b',
-        ),
-        ollamaService: OllamaAiService(httpClient: okOllamaClient),
-        mlKitService: AndroidMlKitGenAiService(),
-        isAndroidOverride: false,
-      );
-      expect(await desktopProvider.isReady(), isTrue);
-      final enriched = await pipeline.enrichSegmentWithProvider(
-        segment: figSeg,
-        settings: const NarrationSettings(enableAiSmartReading: true),
-        provider: desktopProvider,
-      );
-      expect(enriched.isAiSummarized, isTrue);
-      expect(enriched.displayText, isNot(contains('<think>')));
-      expect(enriched.displayText, contains('consistent sleep staging'));
-
-      // 2. Desktop offline Ollama -> falls back cleanly to Deterministic Sanitizer
-      final offlineClient = MockClient(
-        (_) async => http.Response('error', 503),
-      );
-      final offlineDesktop = CascadingSmartNarrationProvider.forPlatform(
-        settings: const NarrationSettings(enableAiSmartReading: true),
-        ollamaService: OllamaAiService(httpClient: offlineClient),
-        mlKitService: AndroidMlKitGenAiService(),
-        isAndroidOverride: false,
-      );
-      final fallback = await pipeline.enrichSegmentWithProvider(
-        segment: figSeg,
-        settings: const NarrationSettings(enableAiSmartReading: true),
-        provider: offlineDesktop,
-      );
-      expect(fallback.isAiSummarized, isFalse);
-      expect(fallback.displayText, figSeg.displayText);
-
-      // 3. Android cascade: AICore throws BUSY -> LiteRT-LM (Gemma 3 1B) succeeds;
-      //    if LiteRT-LM also unavailable -> LAN Ollama -> Deterministic Sanitizer,
-      //    plus explicit AI diagnostic status reporting!
-      final busyAiCore = _StubSmartProvider(
-        providerName: 'Android AICore (Gemini Nano)',
-        throwBusy: true,
-      );
-      final liteRtGemma3 = _StubSmartProvider(
-        providerName: 'LiteRT-LM Gemma 3 1B (XNNPACK CPU)',
-        summaryResult:
-            'Figure 1 shows Gemma 3 LiteRT-LM summary for Tab S10 FE.',
-      );
-      final androidCascadeWithLiteRt = CascadingSmartNarrationProvider(
-        providers: [busyAiCore, liteRtGemma3],
-      );
-      final diagReady = await androidCascadeWithLiteRt.diagnose();
-      expect(diagReady.isAiActive, isTrue);
-      expect(diagReady.statusLabel, contains('LiteRT-LM Gemma 3 1B'));
-
-      final liteRtResult = await androidCascadeWithLiteRt
-          .summarizeFigureOrTable(
-            isTable: false,
-            sanitizedCaption: figSeg.rawCaptionForAi!,
-            surroundingContext: '',
-          );
-      expect(liteRtResult.wasAiEnhanced, isTrue);
-      expect(liteRtResult.providerUsed, contains('LiteRT-LM Gemma 3 1B'));
-
-      // Both AICore and LiteRT-LM unavailable -> deterministic sanitizer never blocks & diagnostic is explicit
-      final androidDeterministicFallback = CascadingSmartNarrationProvider(
-        providers: [busyAiCore],
-      );
-      final diagFallback = await androidDeterministicFallback.diagnose();
-      expect(diagFallback.isAiActive, isFalse);
-      expect(diagFallback.statusLabel, contains('Deterministic Sanitizer'));
-      expect(diagFallback.details, contains('Android AICore'));
-
-      final detResult = await androidDeterministicFallback
-          .summarizeFigureOrTable(
-            isTable: false,
-            sanitizedCaption: figSeg.rawCaptionForAi!,
-            surroundingContext: '',
-          );
-      expect(detResult.wasAiEnhanced, isFalse);
-      expect(detResult.providerUsed, 'Deterministic Sanitizer');
-      expect(detResult.text, figSeg.rawCaptionForAi);
     });
 
     test('preserves exact per-sentence PDF line bounding boxes after hyphen rejoining and citation stripping', () {

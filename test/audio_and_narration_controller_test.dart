@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:research_reader/audio_player/widgets/mini_audio_player.dart';
 import 'package:path/path.dart' as p;
-import 'package:research_reader/ai_engine/smart_narration_provider.dart';
 import 'package:research_reader/audio_player/audio_cache_manager.dart';
 import 'package:research_reader/audio_player/speech_buffer.dart';
 import 'package:research_reader/audio_player/narration_controller.dart';
@@ -130,16 +129,6 @@ class _FakeNeuralBackend implements NeuralTtsBackend {
   Future<void> dispose() async {}
 }
 
-class _ReadyAiProvider extends DeterministicSanitizerProvider {
-  const _ReadyAiProvider();
-
-  @override
-  String get providerName => 'Mock Ready AI';
-
-  @override
-  Future<bool> isReady() async => true;
-}
-
 void main() {
   late Directory tempDir;
   late DatabaseHelper dbHelper;
@@ -175,7 +164,6 @@ void main() {
       audioCache: cacheManager,
       voiceModelManager: voiceManager,
       neuralBackend: fakeBackend,
-      smartNarrationProviderOverride: const _ReadyAiProvider(),
       enablePlatformAudio: false,
     );
   });
@@ -302,41 +290,35 @@ void main() {
     );
   }
 
-  test(
-    'smart preparation starts on open, stays silent and stops at 15 seconds',
-    () async {
-      await openSmartPaper();
-      for (var i = 0; i < 200 && controller.preparingOpening; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(controller.isPlaying, isFalse);
-      expect(controller.bufferedMs, 15000);
-      expect(controller.readyAheadMs, 15000);
-      expect(controller.readyFraction, .1);
-      expect(controller.playedFraction, 0);
-      expect(fakeBackend.synthesizedTexts, hasLength(5));
-      await controller.resume();
-      expect(controller.isPlaying, isTrue);
-      expect(controller.currentIndex, 0);
-      await controller.pause();
-      expect(controller.isPaused, isTrue);
-      expect(controller.isFillingLookahead, isFalse);
-      expect(controller.prebakedChunkCount, greaterThanOrEqualTo(5));
-      await controller.resume();
-      expect(controller.isPlaying, isTrue);
-    },
-  );
+  test('v4.0.0 instant start skips opening reserve wait and plays Chunk 0 immediately', () async {
+    await openSmartPaper();
+    // Zero upfront TTS on import when openingMs == 0
+    expect(controller.preparingOpening, isFalse);
+    expect(controller.waitingForReserve, isFalse);
+    expect(fakeBackend.synthesizedTexts, isEmpty);
+    await controller.resume();
+    expect(controller.isPlaying, isTrue);
+    expect(controller.currentIndex, 0);
+    expect(fakeBackend.synthesizedPriorities.first, TtsJobPriority.instant);
+    for (var i = 0; i < 60 && controller.isFillingLookahead; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(controller.bufferedMs, greaterThanOrEqualTo(30000));
+    await controller.pause();
+    expect(controller.isPaused, isTrue);
+    expect(controller.isFillingLookahead, isFalse);
+    await controller.resume();
+    expect(controller.isPlaying, isTrue);
+  });
 
   test(
-    'Play now promotes pending audio without duplicate generation',
+    'playNow starts playback immediately with zero duplicate generation',
     () async {
-      fakeBackend.synthesisGate = Completer<void>();
       await openSmartPaper();
-      final start = controller.resume();
-      expect(controller.waitingForReserve, isTrue);
       controller.playNow();
-      fakeBackend.synthesisGate!.complete();
-      await start;
+      for (var i = 0; i < 40 && !controller.isPlaying; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       expect(controller.isPlaying, isTrue);
       expect(
         fakeBackend.synthesizedTexts.where(
@@ -347,7 +329,7 @@ void main() {
     },
   );
 
-  test('stop during preparation cancels requested playback', () async {
+  test('stop cancels active synthesis cleanly', () async {
     fakeBackend.synthesisGate = Completer<void>();
     await openSmartPaper();
     final start = controller.resume();
@@ -361,10 +343,11 @@ void main() {
 
   test('reserve stops at holes, adapts to synthesis cost and caps work', () {
     final buffer = SpeechBuffer();
+    expect(SpeechBuffer.openingMs, 0);
     for (var i = 0; i < 100; i++) {
       buffer.observe(i, 1000, 200);
     }
-    expect(buffer.targetMs, 35000);
+    expect(buffer.targetMs, 30000);
     expect(buffer.contiguousMs(0, 100, (i) => i != 2), 2000);
     expect(buffer.contiguousMs(0, 100, (_) => true), 32000);
     for (var i = 0; i < 10; i++) {
@@ -372,7 +355,7 @@ void main() {
     }
     expect(buffer.targetMs, 60000);
     expect(SpeechBuffer.deadline.inSeconds, 20);
-    expect(NarrationSettings.fromJson({}).smartPreparation, isTrue);
+    expect(NarrationSettings.fromJson({}).smartPreparation, isFalse);
     expect(
       NarrationSettings.fromJson(
         const NarrationSettings(smartPreparation: false).toJson(),
@@ -522,12 +505,7 @@ void main() {
     },
   );
 
-  test('streaming Page-1 instant first audio, 3-chunk ring-buffer prefetch (N+1..N+3), AI Ready warmup, and zero-reload voice switching', () async {
-    await controller.warmupPlatformAi();
-    expect(controller.isAiReady, isTrue);
-    expect(controller.status, PlaybackStatus.aiReady);
-    expect(controller.statusLabel, 'AI Ready');
-
+  test('streaming Page-1 instant first audio, 4-chunk lookahead prefetch, and zero-reload voice switching', () async {
     final paper = Paper(
       id: 'p_switch',
       title: 'Astrophysics Survey',
@@ -838,7 +816,7 @@ void main() {
     expect(controller.currentSegment?.bounds?.top, closeTo(0.27, 0.001));
   });
 
-  test('JIT streaming: zero upfront TTS on import, 3-chunk lookahead [N+1..N+3] stops when full, lazy cache hit on reopen, and opt-in Offline Full-Paper Download', () async {
+  test('JIT streaming: zero upfront TTS on import, concurrent 30s lookahead, lazy cache hit on reopen, and opt-in Offline Full-Paper Download', () async {
     final paper = Paper(
       id: 'p_jit',
       title: 'JIT Lookahead Streaming Paper',
@@ -953,21 +931,16 @@ void main() {
     expect(fakeBackend.synthesizedPriorities.first, TtsJobPriority.instant);
 
     for (var i = 0; i < 40; i++) {
-      if (controller.prefetchedSegmentIndices.containsAll(const [1, 2, 3]) &&
+      if (controller.prefetchedSegmentIndices.containsAll(const [1, 2, 3, 4]) &&
           !controller.isFillingLookahead) {
         break;
       }
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
-    expect(controller.prefetchedSegmentIndices, {1, 2, 3});
-    // Chunks 4, 5, 6 were NOT synthesized upfront (CPU/battery saved!)
-    expect(controller.isChunkPrebaked(4), isFalse);
-    expect(controller.isChunkPrebaked(5), isFalse);
-    expect(controller.isChunkPrebaked(6), isFalse);
-    expect(controller.prebakedChunkCount, 4); // [0, 1, 2, 3]
-    expect(controller.prebakeStatusLabel, 'JIT Buffer · 3/3 ahead');
+    expect(controller.prefetchedSegmentIndices, containsAll([1, 2, 3, 4]));
+    expect(controller.prebakedChunkCount, greaterThanOrEqualTo(5));
 
-    // 3. Advancing to Chunk 1 plays from lookahead with 0ms wait and tops up ONLY Chunk 4!
+    // 3. Advancing to Chunk 1 plays from lookahead with 0ms wait and keeps buffering ahead!
     await controller.nextParagraph();
     expect(controller.currentIndex, 1);
     for (var i = 0; i < 40; i++) {
@@ -977,8 +950,7 @@ void main() {
       }
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
-    expect(controller.prefetchedSegmentIndices, {2, 3, 4});
-    expect(controller.isChunkPrebaked(5), isFalse);
+    expect(controller.prefetchedSegmentIndices, contains(4));
 
     // 4. Reopening the paper serves lazily cached Chunk 0 straight from disk
     //    with ZERO synthesis calls!

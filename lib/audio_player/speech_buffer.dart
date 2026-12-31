@@ -1,13 +1,14 @@
 import 'dart:typed_data';
 
-/// Duration-based reserve. A cached chunk beyond a hole cannot prevent a stall.
+/// Duration-based lookahead reserve for instant Priority 0 Kokoro playback.
 ///
-/// Tracks actual PCM/WAV durations (`samples / sampleRate`) for every ready
-/// chunk so the producer-consumer lookahead loop always targets at least
-/// **4 chunks** OR **35 seconds** of contiguous audio ahead of playback.
+/// Zero upfront reserve gate (`openingMs = 0`): pressing Play or tapping any
+/// sentence cancels stale lookahead, synthesizes only that target sentence
+/// immediately, and starts speaking the moment it finishes while the producer
+/// fills up to **30 seconds** / **4 chunks** ahead.
 class SpeechBuffer {
-  static const int openingMs = 15000;
-  static const int minTargetMs = 35000;
+  static const int openingMs = 0;
+  static const int minTargetMs = 30000;
   static const int minChunksAhead = 4;
   static const Duration deadline = Duration(seconds: 20);
   static const int maxSegments = 32;
@@ -27,8 +28,6 @@ class SpeechBuffer {
     }
   }
 
-  /// Records a known PCM/WAV duration (e.g. hydrated from disk cache) without
-  /// affecting the real-time synthesis speed estimate.
   void recordDuration(int index, int audioMs) {
     if (audioMs > 0) durations[index] = audioMs;
   }
@@ -36,10 +35,9 @@ class SpeechBuffer {
   int get targetMs {
     final ratio = realTimeFactor ?? 0.5;
     if (ratio >= 0.85 || misses > 0) return 60000;
-    return ratio >= 0.45 ? 45000 : minTargetMs;
+    return ratio >= 0.45 ? 40000 : minTargetMs;
   }
 
-  /// Number of contiguous synthesized chunks ready starting at [first].
   int contiguousChunkCount(int first, int length, bool Function(int) ready) {
     var count = 0;
     for (
@@ -52,8 +50,6 @@ class SpeechBuffer {
     return count;
   }
 
-  /// Total contiguous milliseconds ready starting at [first], optionally
-  /// including [activeRemainingMs] from the currently playing chunk.
   int contiguousMs(
     int first,
     int length,
@@ -71,7 +67,6 @@ class SpeechBuffer {
     return ms;
   }
 
-  /// Whether the background Kokoro producer loop should keep synthesizing ahead.
   bool needsMoreAhead(
     int first,
     int length,
@@ -89,11 +84,9 @@ class SpeechBuffer {
     return count < minChunksAhead || ms < targetMs;
   }
 
-  /// Computes exact PCM/WAV duration in milliseconds by walking RIFF chunks.
   static int wavDurationMs(Uint8List bytes) {
     if (bytes.lengthInBytes < 44) return 0;
     final view = ByteData.sublistView(bytes);
-    // "RIFF" = 0x52494646, "WAVE" = 0x57415645
     if (view.getUint32(0, Endian.big) != 0x52494646 ||
         view.getUint32(8, Endian.big) != 0x57415645) {
       return 0;

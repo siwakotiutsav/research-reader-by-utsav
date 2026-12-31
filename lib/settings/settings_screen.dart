@@ -5,10 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../ai_engine/android_litert_lm_service.dart';
-import '../ai_engine/android_mlkit_genai_service.dart';
-import '../ai_engine/ollama_service.dart';
-import '../ai_engine/widgets/narration_ai_download_card.dart';
 import '../audio_player/audio_cache_manager.dart';
 import '../audio_player/narration_controller.dart';
 import '../backup/backup_service.dart';
@@ -39,43 +35,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final Map<String, ModelDownloadProgress> _downloads = {};
   int _cacheBytes = 0;
 
-  OllamaStatus? _ollamaStatus;
-  bool _checkingOllama = false;
-  bool _pullingOllamaModel = false;
-  double _ollamaPullFraction = 0.0;
-  String _ollamaPullStage = '';
-  AiCoreStatusResult? _aiCoreStatus;
-  LiteRtModelStatus? _liteRtStatus;
-  bool _checkingAiCore = false;
-  bool _downloadingLiteRt = false;
-  double _liteRtProgress = 0.0;
-  String _liteRtStage = '';
   bool _checkingUpdate = false;
   String? _updateStatusMessage;
-  late final TextEditingController _lanOllamaController;
 
   bool get _isAndroid => !kIsWeb && Platform.isAndroid;
 
   @override
   void initState() {
     super.initState();
-    _lanOllamaController = TextEditingController(
-      text: context
-          .read<LibraryController>()
-          .settings
-          .narration
-          .androidLanOllamaUrl,
-    );
     _refreshVoiceAndCacheState();
-    if (_isAndroid) {
-      _checkAiCore();
-    }
-  }
-
-  @override
-  void dispose() {
-    _lanOllamaController.dispose();
-    super.dispose();
   }
 
   Future<void> _refreshVoiceAndCacheState() async {
@@ -91,174 +59,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         });
       }
     } catch (_) {}
-  }
-
-  Future<void> _detectOllama() async {
-    final ollama = context.read<OllamaAiService>();
-    final library = context.read<LibraryController>();
-    final narration = context.read<NarrationController>();
-    setState(() => _checkingOllama = true);
-    final status = await ollama.detectLocalOllama(
-      baseUrl: library.settings.narration.ollamaBaseUrl,
-    );
-    if (!mounted) return;
-    setState(() {
-      _checkingOllama = false;
-      _ollamaStatus = status;
-    });
-    if (status.isAvailable && status.recommendedInstalledModel != null) {
-      final updatedNarration = library.settings.narration.copyWith(
-        ollamaModel: status.recommendedInstalledModel!,
-      );
-      await library.updateSettings(
-        library.settings.copyWith(narration: updatedNarration),
-      );
-      narration.updateSettings(updatedNarration);
-      await narration.warmupPlatformAi();
-    }
-  }
-
-  Future<void> _pullOllamaModel(String model) async {
-    final ollama = context.read<OllamaAiService>();
-    final library = context.read<LibraryController>();
-    final narration = context.read<NarrationController>();
-    setState(() {
-      _pullingOllamaModel = true;
-      _ollamaPullFraction = 0.02;
-      _ollamaPullStage = 'Pulling $model...';
-    });
-    try {
-      await ollama.pullModel(
-        model: model,
-        baseUrl: library.settings.narration.ollamaBaseUrl,
-        onProgress: (p) {
-          if (mounted) {
-            setState(() {
-              _ollamaPullFraction = p.fraction;
-              _ollamaPullStage = p.status;
-            });
-          }
-        },
-      );
-      final updatedNarration = library.settings.narration.copyWith(
-        enableAiSmartReading: true,
-        ollamaModel: model,
-      );
-      await library.updateSettings(
-        library.settings.copyWith(narration: updatedNarration),
-      );
-      narration.updateSettings(updatedNarration);
-      await _detectOllama();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$model pulled and ready for Smart Narration.'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not pull $model: $e')));
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _pullingOllamaModel = false);
-      }
-    }
-  }
-
-  Future<void> _checkAiCore({bool triggerDownload = false}) async {
-    final mlKit = context.read<AndroidMlKitGenAiService>();
-    final liteRt = context.read<AndroidLiteRtLmService>();
-    final narration = context.read<NarrationController>();
-    setState(() => _checkingAiCore = true);
-    try {
-      final result = triggerDownload
-          ? await mlKit.downloadFeature()
-          : await mlKit.checkStatus();
-      final rtStatus = await liteRt.getStatus();
-      if (result.isReady) {
-        await mlKit.warmup();
-      } else if (rtStatus.installed && !rtStatus.initialized) {
-        await liteRt.initialize();
-      }
-      await narration.warmupPlatformAi();
-      if (mounted) {
-        setState(() {
-          _aiCoreStatus = result;
-          _liteRtStatus = rtStatus;
-          _checkingAiCore = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _checkingAiCore = false);
-    }
-  }
-
-  Future<void> _downloadGemma3LiteRt() async {
-    final liteRt = context.read<AndroidLiteRtLmService>();
-    final narration = context.read<NarrationController>();
-    setState(() {
-      _downloadingLiteRt = true;
-      _liteRtProgress = 0.02;
-      _liteRtStage = 'Downloading Gemma 3 1B (LiteRT-LM)...';
-    });
-    try {
-      final st = await liteRt.downloadModel(
-        onProgress: (p) {
-          if (mounted) {
-            setState(() {
-              _liteRtProgress = p.fraction;
-              _liteRtStage = p.stage;
-            });
-          }
-        },
-      );
-      await narration.warmupPlatformAi();
-      if (mounted) {
-        setState(() {
-          _liteRtStatus = st;
-          _downloadingLiteRt = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _downloadingLiteRt = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('LiteRT-LM Gemma 3 1B download: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _importLocalLiteRtModel() async {
-    final liteRt = context.read<AndroidLiteRtLmService>();
-    final narration = context.read<NarrationController>();
-    final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-    final path = picked?.files.single.path;
-    if (path == null || path.isEmpty) return;
-    setState(() {
-      _downloadingLiteRt = true;
-      _liteRtProgress = 0.5;
-      _liteRtStage = 'Importing local .litertlm model...';
-    });
-    try {
-      final st = await liteRt.importLocalModelFile(path);
-      await narration.warmupPlatformAi();
-      if (mounted) {
-        setState(() {
-          _liteRtStatus = st;
-          _downloadingLiteRt = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _downloadingLiteRt = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Import failed: $e')));
-      }
-    }
   }
 
   Future<void> _checkForUpdates() async {
@@ -477,12 +277,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       library.updateSettings(newApp);
       narration.updateSettings(updated);
     }
-
-    final ollamaModels = <String>{
-      ...AppConstants.recommendedOllamaModels,
-      ...?_ollamaStatus?.installedModels,
-      nSet.ollamaModel,
-    }.toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -783,9 +577,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const Divider(),
                     ListTile(
                       leading: const Icon(Icons.tune_rounded),
-                      title: const Text('Granular Reading Rules'),
+                      title: const Text('Reading Rules & Vision Layout'),
                       subtitle: const Text(
-                        'Presets (Full Paper, Quick Brief, Podcast), per-section rules, safety & podcast tone',
+                        'Page-by-page DocLayout-YOLO class mapping, formulas, footnotes & front matter',
                       ),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => Navigator.of(context).push(
@@ -926,273 +720,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
 
               const SizedBox(height: 22),
-              // 3. PLATFORM-AWARE SMART NARRATION AI + EXPLICIT AI STATUS BADGE
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _isAndroid
-                          ? 'Smart Narration AI (Android · AICore & LiteRT-LM)'
-                          : 'Smart Narration AI (Desktop · Local Ollama Qwen3)',
-                      style: theme.textTheme.titleMedium,
-                    ),
-                  ),
-                  Chip(
-                    avatar: Icon(
-                      narration.aiDiagnostic.isAiActive
-                          ? Icons.check_circle_rounded
-                          : Icons.info_outline_rounded,
-                      size: 16,
-                      color: narration.aiDiagnostic.isAiActive
-                          ? theme.colorScheme.secondary
-                          : theme.colorScheme.primary,
-                    ),
-                    label: Text(narration.aiDiagnostic.statusLabel),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                narration.aiDiagnostic.details,
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 10),
-              Card(
-                child: Column(
-                  children: [
-                    SwitchListTile(
-                      title: const Text('Enable Per-Chunk Smart Narration AI'),
-                      subtitle: Text(
-                        _isAndroid
-                            ? 'Priority: AICore (Pixel 10 Pro) → LiteRT-LM Gemma 3 1B (Tab S10 FE) → Optional LAN Ollama → Deterministic Sanitizer'
-                            : (_ollamaStatus == null
-                                  ? 'Tap "Detect Ollama" to check local Qwen3 models'
-                                  : (_ollamaStatus!.isAvailable
-                                        ? 'Ollama connected · ${_ollamaStatus!.installedModels.length} local models found'
-                                        : (_ollamaStatus!.error ??
-                                              'Ollama offline — using Deterministic Sanitizer'))),
-                      ),
-                      value: nSet.enableAiSmartReading,
-                      onChanged: (v) async {
-                        saveNarration(nSet.copyWith(enableAiSmartReading: v));
-                        await narration.warmupPlatformAi();
-                      },
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(14, 4, 14, 12),
-                      child: NarrationAiDownloadCard(),
-                    ),
-                    if (_isAndroid) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'AICore: ${_aiCoreStatus?.status.name ?? 'checking...'} · LiteRT-LM Gemma 3 1B: ${_liteRtStatus?.installed == true ? 'Installed (${_liteRtStatus!.backend})' : 'Not downloaded'}',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                            const SizedBox(height: 8),
-                            if (_downloadingLiteRt) ...[
-                              LinearProgressIndicator(value: _liteRtProgress),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${(_liteRtProgress * 100).round()}% · $_liteRtStage',
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ] else
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  OutlinedButton.icon(
-                                    onPressed: _checkingAiCore
-                                        ? null
-                                        : () => _checkAiCore(
-                                            triggerDownload: false,
-                                          ),
-                                    icon: const Icon(
-                                      Icons.memory_rounded,
-                                      size: 17,
-                                    ),
-                                    label: const Text('Check AI Status'),
-                                  ),
-                                  if (_aiCoreStatus?.status ==
-                                      AiCoreFeatureStatus.downloadable)
-                                    FilledButton.tonalIcon(
-                                      onPressed: _checkingAiCore
-                                          ? null
-                                          : () => _checkAiCore(
-                                              triggerDownload: true,
-                                            ),
-                                      icon: const Icon(
-                                        Icons.download_for_offline_outlined,
-                                        size: 17,
-                                      ),
-                                      label: const Text(
-                                        'Download AICore Adapter',
-                                      ),
-                                    ),
-                                  if (_liteRtStatus?.installed != true) ...[
-                                    FilledButton.tonalIcon(
-                                      onPressed: _downloadGemma3LiteRt,
-                                      icon: const Icon(
-                                        Icons.download_rounded,
-                                        size: 17,
-                                      ),
-                                      label: const Text(
-                                        'Download Gemma 3 1B (~555 MB)',
-                                      ),
-                                    ),
-                                    OutlinedButton.icon(
-                                      onPressed: _importLocalLiteRtModel,
-                                      icon: const Icon(
-                                        Icons.folder_open_rounded,
-                                        size: 17,
-                                      ),
-                                      label: const Text('Import .litertlm'),
-                                    ),
-                                  ] else
-                                    OutlinedButton.icon(
-                                      onPressed: () async {
-                                        await context
-                                            .read<AndroidLiteRtLmService>()
-                                            .deleteModel();
-                                        await _checkAiCore();
-                                      },
-                                      icon: const Icon(
-                                        Icons.delete_outline_rounded,
-                                        size: 17,
-                                      ),
-                                      label: const Text('Remove Gemma 3 1B'),
-                                    ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                      const Divider(),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                        child: TextField(
-                          controller: _lanOllamaController,
-                          decoration: const InputDecoration(
-                            labelText: 'Optional LAN Ollama URL (Wi-Fi)',
-                            hintText: 'http://192.168.1.50:11434',
-                            helperText: 'Optional desktop Ollama fallback when AICore is unavailable',
-                          ),
-                          onSubmitted: (v) => saveNarration(
-                            nSet.copyWith(androidLanOllamaUrl: v.trim()),
-                          ),
-                          onChanged: (v) => saveNarration(
-                            nSet.copyWith(androidLanOllamaUrl: v.trim()),
-                          ),
-                        ),
-                      ),
-                    ] else ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: DropdownButtonFormField<String>(
-                                    initialValue: nSet.ollamaModel,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Local Ollama Model',
-                                    ),
-                                    items: ollamaModels
-                                        .map(
-                                          (m) => DropdownMenuItem(
-                                            value: m,
-                                            child: Text(m),
-                                          ),
-                                        )
-                                        .toList(),
-                                    onChanged: (m) {
-                                      if (m != null) {
-                                        saveNarration(
-                                          nSet.copyWith(ollamaModel: m),
-                                        );
-                                      }
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                OutlinedButton.icon(
-                                  onPressed: _checkingOllama
-                                      ? null
-                                      : _detectOllama,
-                                  icon: _checkingOllama
-                                      ? const SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(
-                                          Icons.radar_rounded,
-                                          size: 18,
-                                        ),
-                                  label: const Text('Detect Ollama'),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            if (_pullingOllamaModel) ...[
-                              LinearProgressIndicator(
-                                value: _ollamaPullFraction,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${(_ollamaPullFraction * 100).round()}% · $_ollamaPullStage',
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ] else
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  FilledButton.tonalIcon(
-                                    onPressed: () => _pullOllamaModel(
-                                      AppConstants.recommendedQwenModel,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.download_rounded,
-                                      size: 16,
-                                    ),
-                                    label: const Text(
-                                      'Pull qwen3:8b (~5.2 GB)',
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => _pullOllamaModel(
-                                      AppConstants.lightweightQwenModel,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.download_rounded,
-                                      size: 16,
-                                    ),
-                                    label: const Text(
-                                      'Pull qwen3:4b (~2.5 GB)',
-                                    ),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 22),
-              // 4. OFFLINE VOICE MODELS (KOKORO af_heart DEFAULT)
+              // 3. OFFLINE VOICE MODELS (KOKORO af_heart DEFAULT)
               Row(
                 children: [
                   Expanded(

@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.5.0)'
+        description: 'Release tag (e.g. v4.0.0)'
         required: true
-        default: 'v3.5.0'
+        default: 'v4.0.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.5.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.0.0' }}
 
 jobs:
   verify:
@@ -288,10 +288,11 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v3.5.0
-          - **Restored Instant Kokoro Reading Speed & Fixed `0s ready` Stall:** Fixed the Priority 0 inversion in `/web` where background lookahead (`N+1..N+4`) queued ahead of Chunk `N` in the single-threaded Kokoro worker. Added `[RR Timing]` (`t0 -> t3`) diagnostics and restored true concurrent producer-consumer playback.
-          - **Rebuilt Summary Mode (4-Part Briefing — Never Stops at Title):** Added deterministic `SectionSplitter` (with automatic fallback when a paper omits an explicit `Abstract` heading) producing `<Title>. By <First Author> et al.` → full cleaned `Abstract` → plain-English `Results Summary` → `Discussion & Conclusion Summary`.
-          - **Rebuilt Podcast Mode (6-Segment Paper-Aware Episode):** Replaced verbatim full-paper dumping with a concise, conversational 6-segment episode (`Opening Hook`, `The Context`, `The Approach`, `Key Findings`, `Big Picture & Caveats`, `Quick Wrap-Up`), protected by a strict anti-junk host prompt and deterministic post-filter (`scrubPodcastJunk`) stripping leftover citations, URLs, figure tags, table pipes, and raw stat clusters.
+          ### What's New in v4.0.0
+          - **Lean, Speed-First, Layout-First Reader:** Removed Podcast, Summary, Q&A, and all local LLM / Hugging Face token bloat for maximum speed, battery efficiency, and simplicity.
+          - **Visual Page-by-Page Layout Detection (DocLayout-YOLO ONNX pipeline):** Dedicated background worker/isolate (`CPU thread cap = 2`), lazy Page-1-first detection cached per PDF SHA-256 hash. Strictly maps `Formula` → `"See equation N in the paper."` (zero raw math read aloud), skips `Footnote` / `Page-header` / `Page-footer` / `Table` / `Picture` dumps, and reads matching `Caption`.
+          - **Instant Priority 0 First-Chunk Start + ~30s Lookahead:** Zero upfront 15s wait on Play or tapping any sentence; cancels stale lookahead immediately and plays Chunk 0 as soon as it synthesizes while the background producer fills ~30s ahead.
+          - **Multi-Format Input (`/web` & `/extension`):** Open `.pdf`, `.txt`, `.md`, webpages (`@mozilla/readability`), selections, or pasted text with pure Kokoro (`af_heart`) narration and zero robotic OS voice fallbacks.
 
           ### Android migration from 2.3.0 and earlier
 

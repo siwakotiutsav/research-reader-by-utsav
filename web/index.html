@@ -6,7 +6,7 @@
     <title>Research Reader by Utsav — Web Companion</title>
     <meta
       name="description"
-      content="100% client-side academic paper reader with visual PDF highlighting and offline Kokoro (af_heart) WebGPU/WASM narration."
+      content="Fast, clean 100% client-side academic paper & document reader with DocLayout-YOLO visual layout detection and offline Kokoro (af_heart) WebGPU/WASM narration."
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
@@ -20,13 +20,13 @@
         <span class="brand-badge">RR</span>
         <div>
           <h1>Research Reader</h1>
-          <p class="tagline">by Utsav · 100% Private Browser Companion</p>
+          <p class="tagline">by Utsav · Fast Visual Layout &amp; Kokoro Reader</p>
         </div>
       </div>
 
       <div class="topbar-controls">
         <label class="invert-control"><input type="checkbox" class="invert-page"> Invert PDF Page</label>
-        <span id="top-engine-pill" class="badge" data-ready="false" title="Offline TTS & PDF engine status">
+        <span id="top-engine-pill" class="badge" data-ready="false" title="Offline TTS & layout engine status">
           Warming Engine...
         </span>
         <label class="control-pill" title="Color Palette from siwakotiutsav.com.np">
@@ -43,9 +43,11 @@
           AMOLED Black
         </button>
 
+        <button type="button" id="paste-text-btn" class="btn-outline">Paste Text</button>
+
         <label class="btn-primary upload-btn">
-          <span>Open PDF</span>
-          <input type="file" id="pdf-input" accept="application/pdf" hidden />
+          <span>Open File</span>
+          <input type="file" id="pdf-input" accept="application/pdf,.pdf,.txt,.md,.markdown,text/plain,text/markdown" hidden />
         </label>
       </div>
     </header>
@@ -90,12 +92,13 @@
       <section class="status-bar">
         <div class="status-left">
           <span id="engine-badge" class="badge">Warming Engine...</span>
+          <span id="layout-badge" class="badge hidden"></span>
           <span id="prebake-badge" class="badge badge-secondary hidden"></span>
         </div>
         <div class="status-right">
-          <label class="ephemeral-toggle" title="Prepare 15 seconds while reading. Listen waits up to 20 seconds from opening. Press Play now to skip.">
-            <input type="checkbox" id="smart-buffer" checked />
-            <span>Smart preparation</span>
+          <label class="ephemeral-toggle" title="Use DocLayout-YOLO class rules (2 CPU threads max, cached per PDF)">
+            <input type="checkbox" id="vision-layout-checkbox" checked />
+            <span>Vision layout</span>
           </label>
           <label class="ephemeral-toggle" title="Prepare the entire document for offline playback">
             <input type="checkbox" id="offline-bake-checkbox" />
@@ -103,7 +106,7 @@
           </label>
           <label class="ephemeral-toggle" title="Clears uploaded PDF & synthesized audio from browser storage when tab closes">
             <input type="checkbox" id="ephemeral-checkbox" checked />
-            <span>Clear PDF &amp; audio on tab close</span>
+            <span>Clear files &amp; audio on tab close</span>
           </label>
           <button type="button" id="clear-cache-btn" class="btn-ghost">
             Clear Local Cache
@@ -114,16 +117,20 @@
       <section id="drop-zone" class="viewer-stage">
         <div id="empty-state" class="empty-state">
           <div class="empty-card">
-            <h2>Read research. Naturally.</h2>
+            <h2>Read research. Instantly.</h2>
             <p>
-              Drop any academic PDF here or click <strong>Open PDF</strong>. Parsing,
-              citation sanitization, bounding-box highlighting, and
+              Drop any academic <strong>PDF</strong>, <strong>Markdown (.md)</strong>, or
+              <strong>plain text (.txt)</strong> file here, or paste text directly.
+              Visual layout mapping, citation stripping, and
               <strong>Kokoro-82M (af_heart)</strong> voice synthesis run 100% locally in
-              your browser via WebGPU/WASM—your PDFs never leave your device.
+              your browser via WebGPU/WASM—zero AI bloat, zero upfront wait.
             </p>
             <div class="empty-actions">
               <button type="button" id="empty-upload-btn" class="btn-primary">
-                Choose Research PDF
+                Choose PDF / TXT / MD
+              </button>
+              <button type="button" id="empty-paste-btn" class="btn-outline">
+                Paste Text
               </button>
               <a
                 class="btn-outline"
@@ -131,23 +138,21 @@
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Download Desktop &amp; Android Apps
+                Download Native App
               </a>
             </div>
           </div>
         </div>
 
         <div id="pdf-pages" class="pdf-pages hidden"></div>
+        <article id="text-reader" class="text-reader hidden"></article>
       </section>
     </main>
 
     <footer id="player-bar" class="player-bar hidden">
       <div class="morph-bar-head">
-        <div class="mode-tabs" role="tablist" aria-label="Listening mode">
-          <button type="button" class="mode-tab active" data-mode="full" role="tab" aria-selected="true">Full</button>
-          <button type="button" class="mode-tab" data-mode="summary" role="tab" aria-selected="false">Summary</button>
-          <button type="button" class="mode-tab" data-mode="podcast" role="tab" aria-selected="false">Podcast</button>
-          <button type="button" class="mode-tab" data-mode="qa" id="open-qa-btn" role="tab" aria-selected="false">Q&amp;A</button>
+        <div class="mode-tabs">
+          <span class="badge">Full Reading · Kokoro af_heart</span>
         </div>
         <div class="morph-bar-actions">
           <button type="button" class="btn-outline" id="export-wav-btn">Export WAV</button>
@@ -161,30 +166,10 @@
         <span id="export-progress-label">Preparing WAV...</span>
       </div>
 
-      <section id="morph-notes-panel" class="morph-panel hidden" aria-live="polite">
-        <div id="morph-notes-title" class="morph-panel-title">Summary Notes</div>
-        <div id="morph-notes-list" class="morph-notes-list"></div>
-      </section>
-
-      <section id="morph-qa-panel" class="morph-panel hidden">
-        <div class="morph-panel-title">
-          Ask &amp; Answer (Auto-Speaks with Kokoro)
-          <span id="qa-meta" class="dialog-sub">BM25 local index · temp 0.0 · strict number check</span>
-        </div>
-        <form id="qa-form" class="qa-form">
-          <input id="qa-input" type="text" placeholder="Ask about methods, results, or exact numbers..." autocomplete="off" />
-          <button type="button" id="qa-mic-btn" class="icon-btn" title="Voice input (if supported by browser)">🎤</button>
-          <button type="submit" id="qa-ask-btn" class="btn-primary">Ask</button>
-        </form>
-        <div id="qa-history" class="qa-history morph-qa-history">
-          <p class="qa-empty">Type a question to retrieve grounded passages, show clickable page citations, and hear the answer spoken automatically.</p>
-        </div>
-      </section>
-
       <div class="player-info">
         <input id="position" type="range" min="0" value="0" aria-label="Sentence">
-        <div id="now-reading-title" class="now-title">No paper loaded</div>
-        <div id="now-reading-sub" class="now-sub">Click Listen or tap any sentence on the PDF</div>
+        <div id="now-reading-title" class="now-title">No document loaded</div>
+        <div id="now-reading-sub" class="now-sub">Click Listen or tap any sentence to start instantly</div>
       </div>
 
       <div class="player-transport">
@@ -221,10 +206,9 @@
         <strong>Narrate</strong>
         <label><input type="checkbox" name="figures" checked>Figure captions</label>
         <label><input type="checkbox" name="tables" checked>Table summaries</label>
-
         <label><input type="checkbox" name="references">References</label>
         <label><input type="checkbox" name="appendices">Appendices</label>
-        <label><input type="checkbox" name="equations" checked>Explain equations</label>
+        <label><input type="checkbox" name="equations" checked>Formula guidance</label>
       </div>
     </footer>
 
@@ -237,15 +221,24 @@
       <button class="btn-primary" id="save-order">Apply</button>
     </dialog>
 
-    <dialog id="rules-dialog" class="rr-dialog">
+    <dialog id="paste-dialog" class="rr-dialog">
       <div class="dialog-head">
-        <h2>Reading Rules</h2>
+        <h2>Paste Text or Markdown</h2>
         <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
       </div>
-      <div class="rules-presets">
-        <button type="button" class="btn-outline" data-preset="fullPaper">Full Paper</button>
-        <button type="button" class="btn-outline" data-preset="quickBrief">Quick Brief</button>
-        <button type="button" class="btn-outline" data-preset="podcast">Podcast</button>
+      <div class="rules-body">
+        <input id="paste-title-input" type="text" placeholder="Optional title (e.g., Reading Notes)" style="width:100%;margin-bottom:8px;padding:8px;border-radius:8px;border:1px solid var(--border);" />
+        <textarea id="paste-text-area" rows="10" placeholder="Paste article text, plain notes, or Markdown here..." style="width:100%;padding:10px;border-radius:8px;border:1px solid var(--border);font-family:inherit;"></textarea>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn-primary" id="paste-load-btn">Load &amp; Listen</button>
+      </div>
+    </dialog>
+
+    <dialog id="rules-dialog" class="rr-dialog">
+      <div class="dialog-head">
+        <h2>Reading Rules &amp; Vision Layout</h2>
+        <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
       </div>
       <div id="rules-body" class="rules-body"></div>
       <div class="dialog-actions">

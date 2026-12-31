@@ -3,10 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/models/app_settings.dart';
-import '../../core/models/reading_rules.dart';
 import '../../speech_engine/voice_catalog.dart';
 import '../narration_controller.dart';
-import 'qa_panel_sheet.dart';
 
 class FullAudioPlayerSheet extends StatelessWidget {
   const FullAudioPlayerSheet({super.key});
@@ -84,49 +82,6 @@ class FullAudioPlayerSheet extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
-
-                // Listening Mode selector (Full | Summary | Podcast) + Q&A tab
-                Row(
-                  children: [
-                    Expanded(
-                      child: SegmentedButton<ListeningMode>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(
-                            value: ListeningMode.full,
-                            label: Text('Full'),
-                          ),
-                          ButtonSegment(
-                            value: ListeningMode.summary,
-                            label: Text('Summary'),
-                          ),
-                          ButtonSegment(
-                            value: ListeningMode.podcast,
-                            label: Text('Podcast'),
-                          ),
-                        ],
-                        selected: {narration.listeningMode},
-                        onSelectionChanged: (sel) =>
-                            narration.setListeningMode(sel.first),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
-                      onPressed: () => showModalBottomSheet<void>(
-                        context: context,
-                        isScrollControlled: true,
-                        useSafeArea: true,
-                        builder: (_) => const QaPanelSheet(),
-                      ),
-                      icon: const Icon(
-                        Icons.question_answer_outlined,
-                        size: 18,
-                      ),
-                      label: const Text('Q&A'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
 
                 // Current spoken paragraph card
                 Container(
