@@ -26,6 +26,7 @@ class _TestGgufRunner implements LocalGgufInferenceRunner {
     double temperature = 0.0,
   }) async {
     expect(temperature, 0.0);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
     return 'The final accuracy was 92%.';
   }
 

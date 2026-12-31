@@ -224,7 +224,7 @@ class LocalGgufLlmService {
       final approxTokens = text.isEmpty
           ? 0
           : (text.split(RegExp(r'\s+')).length * 1.3).ceil();
-      final secs = sw.elapsedMilliseconds / 1000.0;
+      final secs = sw.elapsedMicroseconds / 1000000.0;
       final tps = secs > 0 ? approxTokens / secs : 0.0;
       return LocalGgufTestResult(
         ok: text.isNotEmpty,
