@@ -620,26 +620,24 @@ class PaperProgress extends StatelessWidget {
     final primary = Theme.of(context).colorScheme.primary;
     return SizedBox(
       height: 4,
-      child: LayoutBuilder(
-        builder: (_, box) => Stack(
-          children: [
-            ColoredBox(
-              color: primary.withValues(alpha: .10),
-              child: const SizedBox.expand(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          LinearProgressIndicator(
+            key: const ValueKey('ready-track'),
+            value: ready.clamp(0.0, 1.0),
+            backgroundColor: primary.withValues(alpha: 0.12),
+            valueColor: AlwaysStoppedAnimation<Color>(
+              primary.withValues(alpha: 0.35),
             ),
-            FractionallySizedBox(
-              widthFactor: ready.clamp(0, 1),
-              child: ColoredBox(
-                color: primary.withValues(alpha: .35),
-                child: const SizedBox.expand(),
-              ),
-            ),
-            FractionallySizedBox(
-              widthFactor: played.clamp(0, 1),
-              child: ColoredBox(color: primary, child: const SizedBox.expand()),
-            ),
-          ],
-        ),
+          ),
+          LinearProgressIndicator(
+            key: const ValueKey('play-track'),
+            value: played.clamp(0.0, 1.0),
+            backgroundColor: Colors.transparent,
+            valueColor: AlwaysStoppedAnimation<Color>(primary),
+          ),
+        ],
       ),
     );
   }
