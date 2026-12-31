@@ -67,6 +67,15 @@ class NarrationSegment {
   final bool isFactCheckVerified;
   final String? factCheckNote;
 
+  String get sourceId => [
+    pageNumber,
+    bounds?.left,
+    bounds?.top,
+    blockType.name,
+    sentenceIndexInBlock,
+    if (bounds == null) blockId,
+  ].join('/');
+
   /// Convenience getter returning [highlightRects] or falling back to [bounds].
   List<PageHighlightRect> get effectiveHighlightRects {
     if (highlightRects.isNotEmpty) return highlightRects;
@@ -291,15 +300,6 @@ class NarrationPipeline {
         continue;
       }
       if (settings.skipFootnotes && block.type == DocumentBlockType.footnote) {
-        continue;
-      }
-
-      // HARD DROP everything between author block and Abstract / first body section
-      if (settings.researchPaperMode &&
-          mode != ReadingMode.readFromHere &&
-          firstBodyStartIndex != null &&
-          block.type != DocumentBlockType.title &&
-          block.index < firstBodyStartIndex) {
         continue;
       }
 

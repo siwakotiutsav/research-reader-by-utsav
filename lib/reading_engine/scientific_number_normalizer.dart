@@ -140,6 +140,19 @@ class ScientificNumberNormalizer {
         )
         .replaceAllMapped(RegExp(r'(\d):(?=\d)'), (m) => '${m[1]} to ')
         .replaceAllMapped(RegExp(r'(\d)/(?=\d)'), (m) => '${m[1]} over ');
+    text = text
+        .replaceAllMapped(
+          RegExp(r'([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=(?:C|H|F|I|O|N|U|Co|Cs|Tc)\b)'),
+          (m) {
+            final mass = m[0]!
+                .split('')
+                .map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))
+                .join();
+            return '$mass ';
+          },
+        )
+        .replaceAll('per second²', 'per second squared')
+        .replaceAll('per meter²', 'per meter squared');
     // 1. Expand units containing micro symbol BEFORE Greek μ replacement
     text = text.replaceAllMapped(
       RegExp(r'\b(\d+(?:\.\d+)?)\s*(?:μV|µV|uV)\b'),

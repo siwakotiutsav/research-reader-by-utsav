@@ -177,6 +177,13 @@ class AudioCacheManager {
       }
     });
     _manifestWriteLocks[lockKey] = next;
+    unawaited(
+      next.whenComplete(() {
+        if (identical(_manifestWriteLocks[lockKey], next)) {
+          _manifestWriteLocks.remove(lockKey);
+        }
+      }),
+    );
     return completer.future;
   }
 
@@ -215,6 +222,31 @@ class AudioCacheManager {
       await dir.create(recursive: true);
     }
     return dir;
+  }
+
+  // Native WavEncoder always writes a canonical 44-byte PCM16 header.
+  Future<bool> validPcm(File file) async {
+    try {
+      final f = await file.open();
+      try {
+        final bytes = await f.read(44);
+        if (bytes.length < 44) return false;
+        final h = ByteData.sublistView(bytes);
+        return h.getUint32(0) == 0x52494646 &&
+            h.getUint32(8) == 0x57415645 &&
+            h.getUint32(12) == 0x666d7420 &&
+            h.getUint16(20, Endian.little) == 1 &&
+            h.getUint32(24, Endian.little) > 0 &&
+            h.getUint16(34, Endian.little) == 16 &&
+            h.getUint32(36) == 0x64617461 &&
+            h.getUint32(40, Endian.little) > 0 &&
+            h.getUint32(40, Endian.little) + 44 == await f.length();
+      } finally {
+        await f.close();
+      }
+    } on FileSystemException {
+      return false;
+    }
   }
 
   int _generation = 0;

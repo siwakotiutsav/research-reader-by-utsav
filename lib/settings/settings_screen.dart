@@ -1009,7 +1009,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       trailing: TextButton(
                         onPressed: () async {
-                          await context.read<AudioCacheManager>().clearAll();
+                          await context
+                              .read<NarrationController>()
+                              .clearAudio();
                           await _refreshVoiceAndCacheState();
                         },
                         child: const Text('Clear Cache'),

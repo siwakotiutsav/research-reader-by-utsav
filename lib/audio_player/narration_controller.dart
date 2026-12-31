@@ -784,7 +784,7 @@ class NarrationController extends ChangeNotifier {
               '${audioCache.computeKey(spokenText: segment.spokenText, voiceId: voice.id, speed: expectedSpeed, pauseAfterMs: segment.pauseAfterMs)}.wav') {
         continue;
       }
-      if (!await wavFile.exists() || await wavFile.length() <= 44) continue;
+      if (!await audioCache.validPcm(wavFile)) continue;
       if (_isDisposed ||
           _cacheVoiceEpoch != expectedEpoch ||
           _activePaper?.id != expectedPaperId ||
@@ -1103,6 +1103,9 @@ class NarrationController extends ChangeNotifier {
         newSettings.paragraphPauseMs != _settings.paragraphPauseMs ||
         newSettings.sectionPauseMs != _settings.sectionPauseMs;
     if (changedMode || changedSpeech || needsRebuild) {
+      _dropStandby();
+      _prebakeCancelToken?.cancel();
+      _isPrebaking = false;
       _cancelReserve();
       _prefetchCancelToken?.cancel();
       if (changedSpeech || needsRebuild) {
@@ -1131,7 +1134,13 @@ class NarrationController extends ChangeNotifier {
       );
       _currentIndex = _findClosestSegmentForBlock(prevBlockIdx);
     }
-    if (changedMode || changedSpeech || needsRebuild) _prepareIdle();
+    if (changedMode || changedSpeech || needsRebuild) {
+      if (_settings.downloadFullAudioForOffline && _queue.isNotEmpty) {
+        startBackgroundPrebake(startIndex: _currentIndex);
+      } else {
+        _prepareIdle();
+      }
+    }
     if ((changedMode || changedSpeech || needsRebuild) && isPlaying) {
       _fillReserve();
     }
@@ -1192,7 +1201,11 @@ class NarrationController extends ChangeNotifier {
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
     if (_settings.smartPreparation && !autoPlay) _prepareIdle();
-    await _hydrateFromPersistentPaperCache();
+    if (autoPlay) {
+      unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
+    } else {
+      await _hydrateFromPersistentPaperCache();
+    }
     if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
@@ -1237,7 +1250,11 @@ class NarrationController extends ChangeNotifier {
     _status = PlaybackStatus.idle;
     _statusMessage = null;
     if (_settings.smartPreparation && !autoPlay) _prepareIdle();
-    await _hydrateFromPersistentPaperCache();
+    if (autoPlay) {
+      unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
+    } else {
+      await _hydrateFromPersistentPaperCache();
+    }
     if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
@@ -1273,9 +1290,8 @@ class NarrationController extends ChangeNotifier {
     final anchor = currentSegment;
     final located = fullQueue.indexWhere(
       (s) =>
-          s.pageNumber == anchor?.pageNumber &&
-          s.displayText == anchor?.displayText &&
-          s.bounds?.top == anchor?.bounds?.top,
+          s.sourceId == anchor?.sourceId &&
+          s.displayText == anchor?.displayText,
     );
     final clampedIndex = located >= 0
         ? located
@@ -1719,6 +1735,13 @@ class NarrationController extends ChangeNotifier {
         _syntheses.remove(sharedKey);
       }
     }
+  }
+
+  Future<void> clearAudio() async {
+    await stop();
+    _cancelActiveWorkAndFlush(clearPrebake: true);
+    await audioCache.clearAll();
+    _notifySafe();
   }
 
   Future<void> pause() async {

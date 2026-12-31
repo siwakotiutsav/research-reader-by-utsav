@@ -391,7 +391,13 @@ class ScientificDocumentParser {
         // Copyright / Publisher / DOI / ORCID notices
         if (_copyrightPublisherRegex.hasMatch(trimmed) &&
             trimmed.length < 240 &&
-            (page.pageNumber == 1 ||
+            ((page.pageNumber == 1 &&
+                    currentSectionId == null &&
+                    !inAbstract) ||
+                RegExp(
+                  r'^(?:©|copyright|doi:|orcid:|preprint submitted|all rights reserved|published by|manuscript received)',
+                  caseSensitive: false,
+                ).hasMatch(trimmed) ||
                 line.topRatio < 0.12 ||
                 line.bottomRatio > 0.88)) {
           flushParagraph();
@@ -416,6 +422,10 @@ class ScientificDocumentParser {
         if (page.pageNumber == 1 &&
             !inAbstract &&
             currentSectionId == null &&
+            !RegExp(
+              r'\b(?:we|they|patients|participants|study|were|observed|measured|showed|received|included|found|collected|tested|reported)\b',
+              caseSensitive: false,
+            ).hasMatch(trimmed) &&
             (detectedAuthors.any((a) => trimmed.contains(a)) ||
                 _affiliationHintRegex.hasMatch(trimmed)) &&
             !_abstractHeadingRegex.hasMatch(trimmed) &&
@@ -1664,6 +1674,12 @@ class ScientificDocumentParser {
       if (l.topRatio > 0.45) break;
       if (_abstractHeadingRegex.hasMatch(l.text.trim()) ||
           _inlineAbstractRegex.hasMatch(l.text.trim())) {
+        break;
+      }
+      if (titleLines.isNotEmpty &&
+          (_knownSectionNameRegex.hasMatch(l.text.trim()) ||
+              RegExp(r'^[A-Z][a-z]+ [A-Z][a-z]+(?:,| & | and )')
+                  .hasMatch(l.text))) {
         break;
       }
       if (l.fontSize >= maxFont * 0.90 &&
