@@ -63,12 +63,12 @@ test('Summary Mode, Podcast Mode, BM25 Grounded Q&A, Numeric Verifier & Reading 
   const summary = buildSummaryModeChunks(chunks);
   assert.ok(summary.some((c) => c.modeRole === 'summary_title'));
   assert.ok(summary.some((c) => c.modeRole === 'summary_abstract'));
-  assert.ok(summary.some((c) => c.modeRole === 'summary_intro'));
   assert.ok(summary.some((c) => c.modeRole === 'summary_results'));
   assert.ok(summary.some((c) => c.modeRole === 'summary_discussion'));
 
   const podcastRules = { ...createReadingRulesPreset('podcast'), podcastHostMode: 'twoHost' };
   const podcast = buildPodcastModeChunks(chunks, podcastRules);
+  assert.equal(podcast.length, 6);
   const voices = new Set(podcast.map((c) => c.voiceIdOverride));
   assert.ok(voices.has('af_heart') && voices.has('am_michael'));
 

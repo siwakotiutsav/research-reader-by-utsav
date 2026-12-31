@@ -2,6 +2,13 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [3.5.0] - 2026-12-30
+
+### Fixed & Rebuilt
+- **Restored Instant Kokoro Reading Speed & Fixed `0s ready` Stall:** Fixed the Priority 0 ordering bug in `/web` where background lookahead (`N+1..N+4`) queued ahead of Chunk `N` in the single-threaded Kokoro worker. Added `[RR Timing]` (`t0 -> t3`) diagnostics and restored true concurrent producer-consumer playback.
+- **Rebuilt Summary Mode (4-Part Briefing — Never Stops at Title):** Added deterministic `SectionSplitter` (Dart + JS, with fallback when an explicit `Abstract` heading is omitted) guaranteeing `<Title>. By <First Author> et al.` → full cleaned `Abstract` → plain-English `Results Summary` → `Discussion & Conclusion Summary`.
+- **Rebuilt Podcast Mode (6-Segment Paper-Aware Episode):** Replaced verbatim full-paper dumping with a concise, conversational 6-segment episode (`Opening Hook`, `The Context`, `The Approach`, `Key Findings`, `Big Picture & Caveats`, `Quick Wrap-Up`), protected by a strict anti-junk host prompt and deterministic post-filter (`scrubPodcastJunk`) removing citations, URLs, figure tags, table pipes, and raw stat clusters.
+
 ## [3.4.0] - 2026-12-30
 
 ### Added & Fixed

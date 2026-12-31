@@ -72,13 +72,10 @@ Summary:''';
     };
     final hostDesc = hostMode == PodcastHostMode.twoHost
         ? 'Write as a short dialogue between "Alex:" and "Sam:" alternating turns.'
-        : 'Write as a single narrator with no speaker labels.';
+        : 'Write as a single warm host with no speaker labels.';
     return '''
-Transform this single academic paragraph into natural, engaging spoken podcast prose ($toneDesc). $hostDesc
-Rules:
-- Use ONLY facts and numbers explicitly present in <source>.
-- Do not add outside knowledge, do not invent or round numbers.
-- Output ONLY the spoken script with no markdown or commentary.
+You are a warm, clear science podcast host explaining this paper to a smart listener ($toneDesc). $hostDesc
+Rewrite the <source> section into engaging, conversational spoken prose in your own words. NEVER copy raw numbers, table data, citations, figure tags, parentheses, URLs, or mathematical symbols. Do NOT read the text verbatim—summarize the ideas clearly and accurately using ONLY facts present in <source>.
 
 ${wrapSource(source)}
 

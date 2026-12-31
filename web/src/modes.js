@@ -1,217 +1,245 @@
 /**
- * Summary Mode (5-Part Spoken Briefing) & Podcast Mode (Paragraph-by-Paragraph
- * Streaming) builders shared between `/web` and `/extension`.
+ * Rebuilt 4-Part Summary Mode & 6-Segment Paper-Aware Podcast Mode
+ * shared between `/web` and `/extension`.
+ *
+ * Uses `splitSanitizedSections` FIRST (before any AI call) so:
+ * - Summary Mode NEVER stops after reading just the title.
+ * - Podcast Mode produces a crisp, conversational 6-segment episode with zero
+ *   raw table dumps, zero citation numbers, and zero verbatim full-paper reading.
  */
 
-import { classifySectionKey, DEFAULT_READING_RULES } from './reading-rules.js';
-import { prepareSpokenText } from './sanitizer.js';
+import { DEFAULT_READING_RULES } from './reading-rules.js';
+import { prepareSpokenText, splitAcademicSentences } from './sanitizer.js';
+import { scrubPodcastJunk, splitSanitizedSections } from './section-splitter.js';
 
-function pickKeySentences(chunks, maxCount, preferNumbers = false) {
-  if (chunks.length <= maxCount) return chunks.map((c) => c.displayText).join(' ');
-  if (!preferNumbers) {
-    return [...chunks.slice(0, maxCount - 1), chunks[chunks.length - 1]]
-      .map((c) => c.displayText)
-      .join(' ');
-  }
-  const scored = chunks.map((c, idx) => {
-    const nums = (c.displayText.match(/\d+(?:\.\d+)?%?/g) || []).length;
-    const kw = /\b(?:significant|outperform|improv|achiev|result|found|increas|decreas|reduc)\w*\b/i.test(
-      c.displayText
-    )
-      ? 2
-      : 0;
-    return { idx, text: c.displayText, score: nums * 2 + kw };
+function distillSentences(text, maxCount = 2, fallback = '') {
+  const clean = scrubPodcastJunk(text);
+  if (!clean) return fallback;
+  const sents = splitAcademicSentences(clean).filter((s) => s.length >= 16);
+  if (sents.length === 0) return fallback || clean;
+  return sents.slice(0, maxCount).join(' ');
+}
+
+function pickKeyResults(text, maxCount = 4) {
+  const clean = scrubPodcastJunk(text);
+  if (!clean) return '';
+  const sents = splitAcademicSentences(clean).filter((s) => s.length >= 16);
+  if (sents.length <= maxCount) return sents.join(' ');
+  const scored = sents.map((s, idx) => {
+    const hasNum = /\d+(?:\.\d+)?%?/.test(s) ? 2 : 0;
+    const kw = /\b(?:significant|outperform|improv|achiev|result|found|increas|decreas|reduc)\w*\b/i.test(s) ? 2 : 0;
+    return { idx, s, score: hasNum + kw };
   });
-  scored.sort((a, b) => b.score - a.score);
   return scored
+    .sort((a, b) => b.score - a.score)
     .slice(0, maxCount)
     .sort((a, b) => a.idx - b.idx)
-    .map((x) => x.text)
+    .map((x) => x.s)
     .join(' ');
 }
 
+/**
+ * Strict 4-Part Summary Mode:
+ * 1. Header (`<Title>. By <First Author> et al.`) — verbatim, instant
+ * 2. Complete cleaned Abstract — verbatim, instant
+ * 3. Results Summary — 3–4 plain-English spoken sentences
+ * 4. Discussion & Conclusion Summary — 2–3 natural spoken sentences
+ */
 export function buildSummaryModeChunks(chunks = []) {
   if (!chunks.length) return [];
+  const sec = splitSanitizedSections(chunks);
   const out = [];
-  const titleChunk = chunks.find((c) => c.kind === 'title');
-  if (titleChunk) {
-    out.push({ ...titleChunk, id: out.length, modeRole: 'summary_title' });
-  }
 
-  const buckets = {
-    abstract: [],
-    introduction: [],
-    results: [],
-    discussion: [],
-    conclusion: [],
-  };
-  let activeKey = null;
-  for (const c of chunks) {
-    if (c.kind === 'title') continue;
-    if (c.kind === 'heading') {
-      const k = classifySectionKey(c.displayText);
-      if (k) activeKey = k;
-      continue;
-    }
-    if (c.kind === 'sentence' && activeKey && buckets[activeKey]) {
-      buckets[activeKey].push(c);
-    }
-  }
+  // Part 1: Header (Title + First Author et al., instant)
+  out.push({
+    id: out.length,
+    kind: 'title',
+    pageNumber: sec.titleChunk?.pageNumber || 1,
+    displayText: sec.title,
+    spokenText: prepareSpokenText(sec.title),
+    rects: sec.titleChunk?.rects || [],
+    sectionTitle: 'Title',
+    modeRole: 'summary_title',
+  });
 
-  // Part 2: Abstract (immediate)
-  if (buckets.abstract.length > 0) {
+  // Part 2: Complete cleaned Abstract (instant)
+  if (sec.abstractText) {
+    const absPage = sec.buckets.abstract[0]?.pageNumber || 1;
     out.push({
       id: out.length,
       kind: 'heading',
-      pageNumber: buckets.abstract[0].pageNumber,
+      pageNumber: absPage,
       displayText: 'Abstract',
       spokenText: 'Abstract',
-      rects: buckets.abstract[0].rects,
+      rects: sec.buckets.abstract[0]?.rects || [],
       modeRole: 'summary_heading',
     });
-    for (const c of buckets.abstract) {
-      out.push({ ...c, id: out.length, sectionTitle: 'Abstract', modeRole: 'summary_abstract' });
+    for (const sent of splitAcademicSentences(sec.abstractText)) {
+      const clean = scrubPodcastJunk(sent);
+      if (!clean) continue;
+      out.push({
+        id: out.length,
+        kind: 'sentence',
+        pageNumber: absPage,
+        displayText: clean,
+        spokenText: prepareSpokenText(clean),
+        rects: sec.buckets.abstract[0]?.rects || [],
+        sectionTitle: 'Abstract',
+        modeRole: 'summary_abstract',
+      });
     }
   }
 
-  const specs = [
-    {
-      role: 'summary_intro',
-      heading: 'Introduction Summary',
-      list: buckets.introduction,
-      maxCount: 3,
-      budget: '2-3',
-      focus: 'problem and goal',
-      preferNumbers: false,
-    },
-    {
-      role: 'summary_results',
-      heading: 'Results Summary',
-      list: buckets.results,
-      maxCount: 4,
-      budget: '3-4',
-      focus: 'key findings and exact numbers',
-      preferNumbers: true,
-    },
-    {
-      role: 'summary_discussion',
-      heading: 'Discussion and Conclusion Summary',
-      list: [...buckets.discussion, ...buckets.conclusion],
-      maxCount: 3,
-      budget: '2-3',
-      focus: 'main takeaway and limitations',
-      preferNumbers: false,
-    },
-  ];
-
-  for (const spec of specs) {
-    if (spec.list.length === 0) continue;
-    const sourceText = spec.list.map((c) => c.displayText).join(' ');
-    const lead = pickKeySentences(spec.list, spec.maxCount, spec.preferNumbers);
+  // Part 3: Results Summary (AI / extractive fallback)
+  const resultsSrc = sec.resultsText || sec.abstractText;
+  if (resultsSrc) {
+    const resPage = sec.buckets.results[0]?.pageNumber || sec.buckets.abstract[0]?.pageNumber || 1;
+    const body = pickKeyResults(resultsSrc, 4);
     out.push({
       id: out.length,
       kind: 'heading',
-      pageNumber: spec.list[0].pageNumber,
-      displayText: spec.heading,
-      spokenText: spec.heading,
-      rects: spec.list[0].rects,
+      pageNumber: resPage,
+      displayText: 'Results Summary',
+      spokenText: 'Results Summary',
+      rects: sec.buckets.results[0]?.rects || [],
       modeRole: 'summary_heading',
     });
     out.push({
       id: out.length,
       kind: 'sentence',
-      pageNumber: spec.list[0].pageNumber,
-      displayText: lead,
-      spokenText: prepareSpokenText(lead),
-      rects: spec.list[0].rects,
-      sectionTitle: spec.heading,
-      modeRole: spec.role,
-      sourceTextForFactCheck: sourceText.slice(0, 2600),
-      summaryBudgetHint: `${spec.budget}|${spec.focus}`,
+      pageNumber: resPage,
+      displayText: body,
+      spokenText: prepareSpokenText(body),
+      rects: sec.buckets.results[0]?.rects || [],
+      sectionTitle: 'Results Summary',
+      modeRole: 'summary_results',
+      sourceTextForFactCheck: resultsSrc.slice(0, 2600),
+      summaryBudgetHint: '3-4|key results in plain English, at most 1-2 headline numbers spoken naturally',
+    });
+  }
+
+  // Part 4: Discussion & Conclusion Summary (AI / extractive fallback)
+  const discSrc = sec.discussionText || sec.introductionText || sec.abstractText;
+  if (discSrc) {
+    const discPage = sec.buckets.discussion[0]?.pageNumber || sec.buckets.introduction[0]?.pageNumber || 1;
+    const body = distillSentences(discSrc, 3, discSrc);
+    out.push({
+      id: out.length,
+      kind: 'heading',
+      pageNumber: discPage,
+      displayText: 'Discussion & Conclusion',
+      spokenText: 'Discussion and Conclusion',
+      rects: sec.buckets.discussion[0]?.rects || [],
+      modeRole: 'summary_heading',
+    });
+    out.push({
+      id: out.length,
+      kind: 'sentence',
+      pageNumber: discPage,
+      displayText: body,
+      spokenText: prepareSpokenText(body),
+      rects: sec.buckets.discussion[0]?.rects || [],
+      sectionTitle: 'Discussion & Conclusion',
+      modeRole: 'summary_discussion',
+      sourceTextForFactCheck: discSrc.slice(0, 2600),
+      summaryBudgetHint: '2-3|what the findings mean and any stated limitations',
     });
   }
 
   return out;
 }
 
+/**
+ * Concise, Paper-Aware 6-Segment Summarized Podcast Episode:
+ * 1. Opening Hook
+ * 2. The Context (from introduction)
+ * 3. The Approach (from methods)
+ * 4. Key Findings (from results)
+ * 5. Big Picture & Caveats (from discussion)
+ * 6. Quick Wrap-Up
+ */
 export function buildPodcastModeChunks(chunks = [], rules = DEFAULT_READING_RULES) {
   if (!chunks.length) return [];
+  const sec = splitSanitizedSections(chunks);
   const twoHost = rules.podcastHostMode === 'twoHost';
-  const out = [];
-  let turn = 0;
+  const voiceFor = (i) => (twoHost ? (i % 2 === 0 ? 'af_heart' : 'am_michael') : 'af_heart');
 
-  const titleChunk = chunks.find((c) => c.kind === 'title');
-  if (titleChunk) {
-    const intro = `Welcome to your research podcast. Today we explore ${titleChunk.displayText}`;
-    out.push({
-      ...titleChunk,
-      id: out.length,
-      displayText: intro,
-      spokenText: prepareSpokenText(intro),
-      sectionTitle: 'Podcast Intro',
-      modeRole: 'podcast_intro',
-      voiceIdOverride: 'af_heart',
-    });
-    turn = 1;
-  }
+  const hookCore = distillSentences(
+    sec.abstractText,
+    1,
+    'Today we unpack an exciting piece of new research.'
+  );
 
-  // Group contiguous body sentences into logical paragraphs (2–3 sentences each)
-  let group = [];
-  let activeSection = '';
+  const specs = [
+    {
+      role: 'podcast_hook',
+      title: '1. Opening Hook',
+      page: sec.titleChunk?.pageNumber || 1,
+      src: sec.abstractText,
+      text: `Welcome to your research podcast. Today we explore ${sec.title} ${hookCore}`,
+    },
+    {
+      role: 'podcast_context',
+      title: '2. The Context',
+      page: sec.buckets.introduction[0]?.pageNumber || 1,
+      src: sec.introductionText || sec.abstractText,
+      text: distillSentences(
+        sec.introductionText || sec.abstractText,
+        2,
+        'Let us look at why this topic matters right now.'
+      ),
+    },
+    {
+      role: 'podcast_approach',
+      title: '3. The Approach',
+      page: sec.buckets.methods[0]?.pageNumber || 2,
+      src: sec.methodsText || sec.abstractText,
+      text: distillSentences(
+        sec.methodsText || sec.abstractText,
+        2,
+        'The authors designed a clear study to test their core idea.'
+      ),
+    },
+    {
+      role: 'podcast_findings',
+      title: '4. Key Findings',
+      page: sec.buckets.results[0]?.pageNumber || 2,
+      src: sec.resultsText || sec.abstractText,
+      text: pickKeyResults(sec.resultsText || sec.abstractText, 3),
+    },
+    {
+      role: 'podcast_takeaways',
+      title: '5. Big Picture & Caveats',
+      page: sec.buckets.discussion[0]?.pageNumber || 3,
+      src: sec.discussionText || sec.abstractText,
+      text: distillSentences(
+        sec.discussionText || sec.abstractText,
+        2,
+        'These results point to practical takeaways while noting important caveats.'
+      ),
+    },
+    {
+      role: 'podcast_wrap',
+      title: '6. Quick Wrap-Up',
+      page: sec.buckets.discussion[0]?.pageNumber || 1,
+      src: sec.discussionText || sec.abstractText,
+      text: `To wrap up ${sec.title} ${distillSentences(sec.discussionText || sec.abstractText, 1, 'Thanks for listening.')}`,
+    },
+  ];
 
-  const flush = () => {
-    if (group.length === 0) return;
-    const text = group.map((c) => c.displayText).join(' ');
-    const rects = group.flatMap((c) => c.rects || []);
-    const voice = twoHost ? (turn % 2 === 0 ? 'af_heart' : 'am_michael') : 'af_heart';
-    turn++;
-    out.push({
-      id: out.length,
+  return specs.map((spec, i) => {
+    const clean = scrubPodcastJunk(spec.text);
+    return {
+      id: i,
       kind: 'sentence',
-      pageNumber: group[0].pageNumber,
-      displayText: text,
-      spokenText: prepareSpokenText(text),
-      rects,
-      sectionTitle: activeSection,
-      modeRole: 'podcast_paragraph',
-      sourceTextForFactCheck: text,
-      voiceIdOverride: voice,
-    });
-    group = [];
-  };
-
-  for (const c of chunks) {
-    if (c.kind === 'title') continue;
-    if (c.kind === 'heading') {
-      flush();
-      const key = classifySectionKey(c.displayText);
-      if (key && rules.sectionRules?.[key] === 'skip') {
-        activeSection = '';
-        continue;
-      }
-      activeSection = c.displayText;
-      const voice = twoHost ? (turn % 2 === 0 ? 'af_heart' : 'am_michael') : 'af_heart';
-      turn++;
-      const spoken = twoHost
-        ? `Next up, ${c.spokenText}.`
-        : `Let us look at ${c.spokenText}.`;
-      out.push({
-        ...c,
-        id: out.length,
-        spokenText: prepareSpokenText(spoken),
-        sectionTitle: activeSection,
-        modeRole: 'podcast_heading',
-        voiceIdOverride: voice,
-      });
-      continue;
-    }
-    if (c.kind !== 'sentence') continue;
-    group.push(c);
-    if (group.length >= 3 || (group.length >= 2 && group[0].pageNumber !== c.pageNumber)) {
-      flush();
-    }
-  }
-  flush();
-
-  return out;
+      pageNumber: spec.page,
+      displayText: `${spec.title} — ${clean}`,
+      spokenText: prepareSpokenText(clean),
+      rects: [],
+      sectionTitle: spec.title,
+      modeRole: spec.role,
+      sourceTextForFactCheck: scrubPodcastJunk(spec.src),
+      voiceIdOverride: voiceFor(i),
+    };
+  });
 }

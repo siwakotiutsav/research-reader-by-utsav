@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.4.0)'
+        description: 'Release tag (e.g. v3.5.0)'
         required: true
-        default: 'v3.4.0'
+        default: 'v3.5.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.4.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v3.5.0' }}
 
 jobs:
   verify:
@@ -288,10 +288,10 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v3.4.0
-          - **Modern Fluent UI & Selective Glassmorphism (Native & `/web`):** Added subtle `BackdropFilter` / `backdrop-filter: blur(12px)` glass chrome strictly on the floating top bar, morphing bottom player dock, and dialogs (keeping PDF canvases and long-form notes completely solid & high-contrast), plus a smooth sliding active indicator on the `Full | Summary | Podcast | Q&A` segmented pill and centered max-width dock on desktop/tablets.
-          - **Android Offline GGUF Auto-Load, Live AI Chip & `Test AI` Diagnostics:** Automatically loads any downloaded `.gguf` model (`Qwen2.5-1.5B-Instruct-GGUF` or `Llama-3.2-1B-Instruct-GGUF`) via `llama.cpp` at launch, routes Summary/Podcast/Q&A directly through it, displays a compact live chip (`AI: Qwen2.5-1.5B` or `Mode: Extractive`) inside the morphing bottom panel, and adds a **Test AI** button in Settings showing exact load/inference errors and measured `tok/s`.
-          - **Strict Kokoro-Only Quality Policy & Micro-Chunk Start (`/web` & `/extension`):** Removed all robotic `window.speechSynthesis` fallbacks. Dedicated Kokoro worker logs `crossOriginIsolated` status and prioritizes `WebGPU` → `Multi-threaded WASM` → `Single-threaded WASM`, caps the first 3 body chunks at ~155 chars for instant first audio, and displays an explicit error banner with **Retry Kokoro** and **Download Native App** if initialization fails.
+          ### What's New in v3.5.0
+          - **Restored Instant Kokoro Reading Speed & Fixed `0s ready` Stall:** Fixed the Priority 0 inversion in `/web` where background lookahead (`N+1..N+4`) queued ahead of Chunk `N` in the single-threaded Kokoro worker. Added `[RR Timing]` (`t0 -> t3`) diagnostics and restored true concurrent producer-consumer playback.
+          - **Rebuilt Summary Mode (4-Part Briefing — Never Stops at Title):** Added deterministic `SectionSplitter` (with automatic fallback when a paper omits an explicit `Abstract` heading) producing `<Title>. By <First Author> et al.` → full cleaned `Abstract` → plain-English `Results Summary` → `Discussion & Conclusion Summary`.
+          - **Rebuilt Podcast Mode (6-Segment Paper-Aware Episode):** Replaced verbatim full-paper dumping with a concise, conversational 6-segment episode (`Opening Hook`, `The Context`, `The Approach`, `Key Findings`, `Big Picture & Caveats`, `Quick Wrap-Up`), protected by a strict anti-junk host prompt and deterministic post-filter (`scrubPodcastJunk`) stripping leftover citations, URLs, figure tags, table pipes, and raw stat clusters.
 
           ### Android migration from 2.3.0 and earlier
 

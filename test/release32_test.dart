@@ -80,7 +80,7 @@ ParsedDocument _samplePaper() {
 
 void main() {
   test(
-    'Summary Mode builds 5-part briefing starting with Title and Abstract',
+    'Summary Mode builds 4-part briefing starting with Title and Abstract',
     () {
       final doc = _samplePaper();
       final segments = const SummaryModeBuilder().build(
@@ -90,7 +90,6 @@ void main() {
       final roles = segments.map((s) => s.modeRole).toList();
       expect(roles, contains('summary_title'));
       expect(roles, contains('summary_abstract'));
-      expect(roles, contains('summary_intro'));
       expect(roles, contains('summary_results'));
       expect(roles, contains('summary_discussion'));
 

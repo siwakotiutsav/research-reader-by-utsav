@@ -245,12 +245,12 @@ class _MiniAudioPlayerState extends State<MiniAudioPlayer> {
                               'summary' => _buildNotesPanel(
                                 theme,
                                 narration,
-                                heading: 'Summary Notes (5-Part Briefing)',
+                                heading: 'Summary Notes (4-Part Briefing)',
                               ),
                               'podcast' => _buildNotesPanel(
                                 theme,
                                 narration,
-                                heading: 'Podcast Script Notes',
+                                heading: 'Podcast Episode (6 Segments)',
                               ),
                               _ => const SizedBox.shrink(),
                             },

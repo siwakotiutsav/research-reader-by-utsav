@@ -1046,7 +1046,8 @@ function stopAudioElement() {
 async function playCurrentChunk() {
   if (currentChunks.length === 0) return;
   const ticket = ++playId;
-  const requested = performance.now();
+  const t0 = performance.now();
+  const requested = t0;
   stopAudioElement();
   isPlaying = true;
   playBtn.textContent = 'Pause';
@@ -1054,16 +1055,9 @@ async function playCurrentChunk() {
   const chunk = currentChunks[currentIndex];
   nowSubEl.textContent = chunk.displayText;
   renderActiveHighlight();
+  const t1 = performance.now();
 
-  // Start concurrent producer lookahead right away so N+1..N+4 never wait behind N
-  if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
-    startOptInOfflineDownload(currentIndex + 1);
-  } else {
-    void fillLookaheadBuffer(currentIndex);
-  }
-
-  // Check the in-memory reserve first, then lazy IndexedDB cache,
-  // then JIT-synthesize ONLY this single chunk on Priority 0!
+  // Priority 0 FIRST: never queue N+1 ahead of N in the single-threaded Kokoro worker!
   let wavBuf = lookaheadBuffer.get(currentIndex) || null;
   if (wavBuf) {
     lookaheadBuffer.delete(currentIndex);
@@ -1071,6 +1065,7 @@ async function playCurrentChunk() {
     if (endedAt) { missed = true; record('bufferMiss'); }
     wavBuf = await synthesizeChunkCached(currentIndex);
   }
+  const t2 = performance.now();
   if (!isPlaying || ticket !== playId) return;
 
   if (!wavBuf) {
@@ -1083,11 +1078,15 @@ async function playCurrentChunk() {
   const blob = new Blob([wavBuf], { type: 'audio/wav' });
   currentAudioUrl = URL.createObjectURL(blob);
   currentAudio = audio;
-  audio.ontimeupdate=updateDock;
+  audio.ontimeupdate = updateDock;
   updateDock();
   audio.src = currentAudioUrl;
   audio.onplaying = () => {
-    record(endedAt ? 'transitionMs' : 'playToPlayingMs', performance.now() - (endedAt || requested));
+    const t3 = performance.now();
+    console.info(
+      `[RR Timing] chunk=${currentIndex} text=${(t1 - t0).toFixed(1)}ms synth=${(t2 - t1).toFixed(1)}ms play=${(t3 - t0).toFixed(1)}ms`
+    );
+    record(endedAt ? 'transitionMs' : 'playToPlayingMs', t3 - (endedAt || requested));
     endedAt = 0;
     audio.onplaying = null;
   };
@@ -1110,11 +1109,11 @@ async function playCurrentChunk() {
   }
   if (ticket !== playId || !isPlaying) return;
 
-  // Refill in playback order.
+  // NOW run the background Kokoro producer loop concurrently while chunk N plays!
   if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
     startOptInOfflineDownload(currentIndex + 1);
   } else {
-    fillLookaheadBuffer(currentIndex);
+    void fillLookaheadBuffer(currentIndex);
   }
 }
 
@@ -1327,8 +1326,8 @@ function renderMorphPanel() {
     morphNotesPanel.classList.remove('hidden');
     morphNotesTitle.textContent =
       activeListeningMode === 'summary'
-        ? `Summary Notes (5-Part Briefing) · ${currentChunks.length} items`
-        : `Podcast Script Notes · ${currentChunks.length} items`;
+        ? `Summary Notes (4-Part Briefing) · ${currentChunks.length} items`
+        : `Podcast Episode (6 Segments) · ${currentChunks.length} segments`;
     morphNotesList.replaceChildren();
     currentChunks.forEach((c, idx) => {
       const btn = document.createElement('button');
