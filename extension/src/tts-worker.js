@@ -23,7 +23,7 @@ async function loadKokoro() {
   let chosenDevice = 'wasm';
   if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
     try {
-      const adapter = await navigator.gpu.requestAdapter();
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (adapter) chosenDevice = 'webgpu';
     } catch {
       chosenDevice = 'wasm';
@@ -38,7 +38,7 @@ async function loadKokoro() {
 
   try {
     ttsInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-      dtype: chosenDevice === 'webgpu' ? 'fp32' : 'q8',
+      dtype: chosenDevice === 'webgpu' ? 'fp16' : 'q8',
       device: chosenDevice,
     });
     activeBackend = chosenDevice.toUpperCase();

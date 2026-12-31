@@ -43,6 +43,10 @@
           AMOLED Black
         </button>
 
+        <button type="button" id="open-settings-btn" class="btn-outline" title="Open Settings, Reading Rules, GPU Backend & Cache">
+          ⚙ Settings
+        </button>
+
         <button type="button" id="paste-text-btn" class="btn-outline">Paste Text</button>
 
         <label class="btn-primary upload-btn">
@@ -232,6 +236,108 @@
       </div>
       <div class="dialog-actions">
         <button type="button" class="btn-primary" id="paste-load-btn">Load &amp; Listen</button>
+      </div>
+    </dialog>
+
+    <dialog id="settings-dialog" class="rr-dialog" aria-labelledby="settings-title">
+      <div class="dialog-head">
+        <div>
+          <h2 id="settings-title">Settings</h2>
+          <p class="dialog-sub">Appearance, Reading Rules, Voice &amp; GPU Diagnostics</p>
+        </div>
+        <button type="button" class="btn-ghost" onclick="this.closest('dialog').close()">Close</button>
+      </div>
+      <div class="settings-sections">
+        <section class="settings-card">
+          <h3>Appearance &amp; Theme</h3>
+          <div class="rule-row">
+            <span>Theme Mode</span>
+            <select id="settings-theme-select">
+              <option value="light">Pure White (#FFFFFF)</option>
+              <option value="dark">True Black AMOLED (#000000)</option>
+            </select>
+          </div>
+          <label class="rule-row">
+            <span>Invert PDF Page</span>
+            <input type="checkbox" id="settings-invert-pdf" class="invert-page" />
+          </label>
+          <div class="rule-row">
+            <span>Color Palette (siwakotiutsav.com.np)</span>
+            <select id="settings-palette-select"></select>
+          </div>
+        </section>
+
+        <section class="settings-card">
+          <h3>Reading Rules</h3>
+          <label class="rule-row">
+            <span>Skip Footnotes</span>
+            <input type="checkbox" id="settings-skip-footnotes" checked />
+          </label>
+          <label class="rule-row">
+            <span>Skip References / Bibliography</span>
+            <input type="checkbox" id="settings-skip-references" checked />
+          </label>
+          <label class="rule-row">
+            <span>Skip Headers / Footers</span>
+            <input type="checkbox" id="settings-skip-headers" checked />
+          </label>
+          <label class="rule-row">
+            <span>Read Figure / Table Captions Only</span>
+            <input type="checkbox" id="settings-captions-only" checked />
+          </label>
+          <div class="rule-row">
+            <span>Equation Handling</span>
+            <select id="settings-equation-mode">
+              <option value="pointer">"See equation N in the paper."</option>
+              <option value="skip">Skip equations</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="settings-card">
+          <h3>Voice &amp; Playback</h3>
+          <div class="rule-row">
+            <span>Kokoro Voice</span>
+            <select id="settings-voice-select">
+              <option value="af_heart">af_heart (Default)</option>
+              <option value="af_bella">af_bella</option>
+              <option value="am_michael">am_michael</option>
+              <option value="bf_emma">bf_emma</option>
+              <option value="bm_george">bm_george</option>
+            </select>
+          </div>
+          <div class="rule-row">
+            <span>Playback Speed (<strong id="settings-speed-val">1.0x</strong>)</span>
+            <input type="range" id="settings-speed-slider" min="0.75" max="2.0" step="0.05" value="1.0" />
+          </div>
+          <div class="rule-row">
+            <span>Lookahead Buffer Target (<strong id="settings-buffer-val">35s</strong>)</span>
+            <input type="range" id="settings-buffer-slider" min="15" max="60" step="5" value="35" />
+          </div>
+        </section>
+
+        <section class="settings-card">
+          <h3>Vision Layout &amp; Engine Diagnostics</h3>
+          <div class="rule-row">
+            <span>Vision Layout (DocLayout-YOLO)</span>
+            <select id="settings-vision-mode">
+              <option value="auto">Auto (Recommended)</option>
+              <option value="on">ON (Force Vision Layout)</option>
+              <option value="off">OFF (2-Pass XY-Cut Only)</option>
+            </select>
+          </div>
+          <div class="rule-row">
+            <span>Active Kokoro Backend</span>
+            <span id="settings-backend-badge" class="badge">Kokoro: Initializing...</span>
+          </div>
+          <div class="rule-row">
+            <span>Model &amp; Layout Cache</span>
+            <span id="settings-cache-status" class="dialog-sub">Checking cache...</span>
+          </div>
+          <div class="dialog-actions" style="justify-content:flex-start;margin-top:8px;">
+            <button type="button" id="settings-clear-cache-btn" class="btn-outline">Clear Cache</button>
+          </div>
+        </section>
       </div>
     </dialog>
 

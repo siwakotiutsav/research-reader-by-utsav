@@ -16,6 +16,7 @@ import '../design_system/widgets/palette_switcher_button.dart';
 import '../library/library_controller.dart';
 import '../reading_engine/pronunciation_dictionary.dart';
 import '../speech_engine/model_download_manager.dart';
+import '../speech_engine/tts_worker_isolate.dart';
 import '../speech_engine/widgets/kokoro_setup_dialog.dart';
 import '../updater/github_updater.dart';
 import '../updater/update_dialog.dart';
@@ -729,6 +730,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: theme.textTheme.titleMedium,
                     ),
                   ),
+                  Chip(
+                    avatar: const Icon(Icons.bolt_rounded, size: 16),
+                    label: Text(
+                      TtsWorkerIsolate.formatBackendBadgeLabel(
+                        narration.activeExecutionProvider,
+                      ),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  const SizedBox(width: 8),
                   FilledButton.tonalIcon(
                     onPressed: () async {
                       await showDialog<bool>(

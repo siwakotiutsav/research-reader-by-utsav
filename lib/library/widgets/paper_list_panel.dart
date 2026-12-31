@@ -267,7 +267,9 @@ class _PaperListPanelState extends State<PaperListPanel> {
         .firstOrNull;
     if (firstImported != null) {
       final fullDoc = await library.loadParsedDocument(firstImported.id);
-      if (fullDoc != null && streamedPaper?.id == firstImported.id) {
+      if (fullDoc != null &&
+          (streamedPaper?.id == firstImported.id ||
+              narration.activePaper?.id == firstImported.id)) {
         narration.upgradeToFullDocumentSeamless(
           fullPaper: firstImported,
           fullDocument: fullDoc,

@@ -76,21 +76,35 @@ const layoutBadge = document.getElementById('layout-badge');
 const textReaderEl = document.getElementById('text-reader');
 const layoutBoxCache = new LayoutBoxCache();
 let layoutWorker = null;
+let layoutReqId = 1;
+let activeBackendLabel = 'Kokoro: Initializing...';
+let visionLayoutMode = 'auto';
+let lookaheadTargetSeconds = 35;
+let skipHeadersFootersSetting = true;
+let captionsOnlySetting = true;
+let equationModeSetting = 'pointer';
+try {
+  visionLayoutMode = localStorage.getItem('rr-vision-mode') || 'auto';
+  lookaheadTargetSeconds = Number(localStorage.getItem('rr-buffer-target') || '35') || 35;
+  skipHeadersFootersSetting = localStorage.getItem('rr-skip-headers') !== 'false';
+  captionsOnlySetting = localStorage.getItem('rr-captions-only') !== 'false';
+  equationModeSetting = localStorage.getItem('rr-equation-mode') || 'pointer';
+} catch {}
+
 function ensureLayoutWorker() {
   if (layoutWorker) return layoutWorker;
   layoutWorker = new Worker(new URL('./layout.worker.js', import.meta.url), { type: 'module' });
   layoutWorker.onmessage = (ev) => {
     const msg = ev.data || {};
-    if (msg.type === 'page-boxes' && msg.pdfSha256 && Array.isArray(msg.boxes)) {
-      layoutBoxCache.set(msg.pdfSha256, msg.pageNumber, msg.boxes);
+    if (msg.type === 'result' && currentPdfHash && Array.isArray(msg.boxes)) {
+      layoutBoxCache.set(currentPdfHash, msg.pageNumber, msg.boxes);
       if (layoutBadge) {
         layoutBadge.classList.remove('hidden');
-        layoutBadge.textContent = msg.cached
-          ? `Layout cached · Page ${msg.pageNumber}`
-          : `Layout scanned · Page ${msg.pageNumber}`;
+        layoutBadge.textContent = `Layout (${msg.backend === 'webgpu' ? 'WebGPU' : '2T CPU'}) · p${msg.pageNumber}`;
       }
     }
   };
+  layoutWorker.postMessage({ type: 'init' });
   return layoutWorker;
 }
 let currentPdfDoc = null;
@@ -235,9 +249,11 @@ function parsePages(pages,raw=false) {
   const parsed=buildSanitizedChunksFromPages(pages, {
     fallbackTitle,
     ...options,
-    figures: options.figures && ruleOpts.figures,
-    tables: options.tables && ruleOpts.tables,
-    equations: options.equations && ruleOpts.equations,
+    figures: captionsOnlySetting ? true : (options.figures && ruleOpts.figures),
+    tables: captionsOnlySetting ? true : (options.tables && ruleOpts.tables),
+    equations: equationModeSetting !== 'skip' && options.equations && ruleOpts.equations,
+    equationMode: equationModeSetting,
+    skipHeadersFooters: skipHeadersFootersSetting,
     footnotes: !skipNotes.checked || ruleOpts.footnotes,
     skipReferences: !options.references && ruleOpts.skipReferences,
     appendices: options.appendices || ruleOpts.appendices,
@@ -466,8 +482,18 @@ function ensureWorker() {
       setEnginePill(false, msg.stage);
     } else if (msg.type === 'ready') {
       hideKokoroError();
+      const b = String(msg.backend || 'WASM');
+      activeBackendLabel = b.includes('WebGPU')
+        ? 'Kokoro: WebGPU'
+        : b.includes('Multi-Threaded')
+          ? 'Kokoro: WASM CPU (MT)'
+          : 'Kokoro: WASM CPU';
+      const backendBadge = document.getElementById('settings-backend-badge');
+      if (backendBadge) backendBadge.textContent = activeBackendLabel;
+      const cacheStatus = document.getElementById('settings-cache-status');
+      if (cacheStatus) cacheStatus.textContent = `Kokoro ready (${activeBackendLabel}) · ${layoutBoxCache.pagesByHash?.size || 0} PDF(s) cached`;
       record('engineReadyFromNavigationMs', performance.now());
-      setEnginePill(true, `Engine Ready (Offline) · Kokoro (${voiceSelect.value}) ${msg.backend}`);
+      setEnginePill(true, `${activeBackendLabel} · af_heart ready`);
     } else if (msg.type === 'error') {
       setEnginePill(false, `Kokoro Error: ${msg.error}`);
       showKokoroError(`Kokoro-82M failed to initialize: ${msg.error}.`);
@@ -667,7 +693,8 @@ async function fillLookaheadBuffer(fromIndex) {
 
   for (let i = minKeep; i <= maxKeep; i++) {
     if (lookaheadCancelled || myRunId !== lookaheadRunId || !isPlaying) break;
-    if (!needsMoreBuffer(lookaheadBuffer, minKeep, currentChunks.length, ratio ?? 0.5, missed, getActiveRemainingMs())) break;
+    const msAhead = readyMs(lookaheadBuffer, minKeep, getActiveRemainingMs());
+    if (msAhead >= lookaheadTargetSeconds * 1000 && !needsMoreBuffer(lookaheadBuffer, minKeep, currentChunks.length, ratio ?? 0.5, missed, getActiveRemainingMs())) break;
     if (lookaheadBuffer.has(i)) continue;
     const wav = await synthesizeChunkCached(i);
     if (wav && !lookaheadCancelled && myRunId === lookaheadRunId) {
@@ -988,26 +1015,49 @@ async function openPdf(file, id) {
   void hydrateCachedPaperFromManifest();
   updatePrebakeBadge();
 
-  // 2. Dispatch lazy Page-1-first DocLayout-YOLO worker (2 CPU threads max)
-  if (visionLayoutCheckbox?.checked) {
+  // 2. Dispatch lazy Page-1 layout classification in dedicated worker (2 CPU threads max)
+  if (visionLayoutMode !== 'off' && visionLayoutCheckbox?.checked) {
     ensureLayoutWorker().postMessage({
-      type: 'detect-pages',
-      pdfSha256: digest,
-      pageNumbers: Array.from({ length: doc.numPages }, (_, i) => i + 1),
-      cachedPages: layoutBoxCache.serialize(digest),
+      type: 'detect',
+      requestId: layoutReqId++,
+      pageNumber: 1,
+      lines: page1Extracted.lines,
     });
   }
 
-  // Extract remaining pages' text + bounding boxes in background (text only — NO upfront TTS!)
+  // Extract ALL remaining pages (2..N) continuously in background with per-page error isolation
+  // and progressive queue updates so playback NEVER gets stuck on Page 1!
   const allPages = extracted = [page1Extracted];
   ratio = null;
   missed = false;
   for (let p = 2; p <= currentPdfDoc.numPages; p++) {
-    const pg = await currentPdfDoc.getPage(p);
-    if (id !== documentId) return;
-    await renderVisualPdfPage(pg, p);
-    allPages.push(await extractPageLines(pg, p));
-    if (id !== documentId) return;
+    try {
+      const pg = await currentPdfDoc.getPage(p);
+      if (id !== documentId) return;
+      await renderVisualPdfPage(pg, p);
+      const pgExtracted = await extractPageLines(pg, p);
+      if (id !== documentId) return;
+      allPages.push(pgExtracted);
+      if (visionLayoutMode !== 'off' && visionLayoutCheckbox?.checked) {
+        ensureLayoutWorker().postMessage({
+          type: 'detect',
+          requestId: layoutReqId++,
+          pageNumber: p,
+          lines: pgExtracted.lines,
+        });
+      }
+      // Progressive flush: append newly extracted pages immediately so audio flows seamlessly Page 1 -> 2 -> ... -> N!
+      const progParsed = parsePages(allPages);
+      if (progParsed.chunks.length > currentChunks.length) {
+        currentChunks = progParsed.chunks;
+        currentIndex = Math.min(currentIndex, Math.max(0, currentChunks.length - 1));
+        engineBadge.textContent = `${p}/${doc.numPages} pages · ${currentChunks.length} chunks`;
+        renderActiveHighlight();
+        if (isPlaying) void fillLookaheadBuffer(currentIndex);
+      }
+    } catch (pageErr) {
+      console.warn(`[Research Reader] Skipping unreadable page ${p}:`, pageErr);
+    }
   }
 
   const fullParsed = parsePages(allPages);
@@ -1423,3 +1473,136 @@ document.getElementById('rules-save-btn')?.addEventListener('click', () => {
   rulesDialog?.close();
   if (extracted.length) filters.onchange();
 });
+
+// ---------------------------------------------------------------------------
+// 8. Dedicated Settings Tab / Panel (v4.1.0 — persisted in localStorage)
+// ---------------------------------------------------------------------------
+(function initSettingsTab() {
+  const settingsDialog = document.getElementById('settings-dialog');
+  const openBtn = document.getElementById('open-settings-btn');
+  const themeSel = document.getElementById('settings-theme-select');
+  const paletteSel = document.getElementById('settings-palette-select');
+  const skipFnBox = document.getElementById('settings-skip-footnotes');
+  const skipRefBox = document.getElementById('settings-skip-references');
+  const skipHdrBox = document.getElementById('settings-skip-headers');
+  const capOnlyBox = document.getElementById('settings-captions-only');
+  const eqModeSel = document.getElementById('settings-equation-mode');
+  const voiceSel = document.getElementById('settings-voice-select');
+  const speedSlider = document.getElementById('settings-speed-slider');
+  const speedVal = document.getElementById('settings-speed-val');
+  const bufSlider = document.getElementById('settings-buffer-slider');
+  const bufVal = document.getElementById('settings-buffer-val');
+  const visionSel = document.getElementById('settings-vision-mode');
+  const backendBadge = document.getElementById('settings-backend-badge');
+  const cacheStatus = document.getElementById('settings-cache-status');
+  const clearBtn = document.getElementById('settings-clear-cache-btn');
+  if (!settingsDialog || !openBtn) return;
+
+  if (paletteSel) {
+    paletteSel.replaceChildren();
+    for (const p of SITE_PALETTES) {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.id === DEFAULT_PALETTE_ID ? `${p.label} (Default)` : p.label;
+      paletteSel.appendChild(o);
+    }
+  }
+
+  const syncUi = () => {
+    if (themeSel) themeSel.value = activeThemeMode;
+    if (paletteSel) paletteSel.value = getPaletteById(activePaletteId).id;
+    if (skipFnBox) skipFnBox.checked = skipNotes.checked;
+    const refInput = filters.querySelector('input[name="references"]');
+    if (skipRefBox && refInput) skipRefBox.checked = !refInput.checked;
+    if (skipHdrBox) skipHdrBox.checked = skipHeadersFootersSetting;
+    if (capOnlyBox) capOnlyBox.checked = captionsOnlySetting;
+    if (eqModeSel) eqModeSel.value = equationModeSetting;
+    if (voiceSel) voiceSel.value = voiceSelect.value;
+    if (speedSlider) speedSlider.value = speedSelect.value;
+    if (speedVal) speedVal.textContent = `${parseFloat(speedSelect.value).toFixed(2).replace(/\.00$/, '.0')}x`;
+    if (bufSlider) bufSlider.value = String(lookaheadTargetSeconds);
+    if (bufVal) bufVal.textContent = `${lookaheadTargetSeconds}s`;
+    if (visionSel) visionSel.value = visionLayoutMode;
+    if (backendBadge) backendBadge.textContent = activeBackendLabel;
+    if (cacheStatus) cacheStatus.textContent = `${prebakedIndices.size} chunk(s) cached · ${layoutBoxCache.pagesByHash?.size || 0} PDF layout(s)`;
+    applyInversion();
+  };
+
+  openBtn.addEventListener('click', () => {
+    syncUi();
+    settingsDialog.showModal();
+  });
+
+  themeSel?.addEventListener('change', () => {
+    activeThemeMode = themeSel.value;
+    localStorage.setItem('rr-theme-mode', activeThemeMode);
+    renderPaletteChrome();
+  });
+  paletteSel?.addEventListener('change', () => {
+    activePaletteId = paletteSel.value;
+    paletteSelect.value = activePaletteId;
+    localStorage.setItem('rr-palette', activePaletteId);
+    renderPaletteChrome();
+  });
+  skipFnBox?.addEventListener('change', () => {
+    skipNotes.checked = skipFnBox.checked;
+    localStorage.setItem('rr-filter-footnotes', String(!skipFnBox.checked));
+    filters.onchange();
+  });
+  skipRefBox?.addEventListener('change', () => {
+    const refInput = filters.querySelector('input[name="references"]');
+    if (refInput) {
+      refInput.checked = !skipRefBox.checked;
+      localStorage.setItem('rr-filter-references', String(refInput.checked));
+    }
+    filters.onchange();
+  });
+  skipHdrBox?.addEventListener('change', () => {
+    skipHeadersFootersSetting = skipHdrBox.checked;
+    localStorage.setItem('rr-skip-headers', String(skipHeadersFootersSetting));
+    filters.onchange();
+  });
+  capOnlyBox?.addEventListener('change', () => {
+    captionsOnlySetting = capOnlyBox.checked;
+    localStorage.setItem('rr-captions-only', String(captionsOnlySetting));
+    filters.onchange();
+  });
+  eqModeSel?.addEventListener('change', () => {
+    equationModeSetting = eqModeSel.value;
+    localStorage.setItem('rr-equation-mode', equationModeSetting);
+    filters.onchange();
+  });
+  voiceSel?.addEventListener('change', () => {
+    voiceSelect.value = voiceSel.value;
+    voiceSelect.dispatchEvent(new Event('change'));
+  });
+  speedSlider?.addEventListener('input', () => {
+    const v = String(parseFloat(speedSlider.value));
+    if (speedVal) speedVal.textContent = `${parseFloat(v).toFixed(2).replace(/\.00$/, '.0')}x`;
+    if ([...speedSelect.options].some((o) => o.value === v)) {
+      speedSelect.value = v;
+    } else {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = `${v}x`;
+      speedSelect.appendChild(opt);
+      speedSelect.value = v;
+    }
+    speedSelect.dispatchEvent(new Event('change'));
+  });
+  bufSlider?.addEventListener('input', () => {
+    lookaheadTargetSeconds = Number(bufSlider.value) || 35;
+    if (bufVal) bufVal.textContent = `${lookaheadTargetSeconds}s`;
+    localStorage.setItem('rr-buffer-target', String(lookaheadTargetSeconds));
+  });
+  visionSel?.addEventListener('change', () => {
+    visionLayoutMode = visionSel.value;
+    localStorage.setItem('rr-vision-mode', visionLayoutMode);
+    if (visionLayoutCheckbox) visionLayoutCheckbox.checked = visionLayoutMode !== 'off';
+  });
+  clearBtn?.addEventListener('click', () => {
+    clearCacheBtn.click();
+    layoutBoxCache.clear();
+    syncUi();
+  });
+})();

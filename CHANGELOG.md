@@ -2,6 +2,14 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.1.0] - 2026-12-30
+
+### Fixed & Added
+- **Full Multi-Page Loading (Fixed Page-1 Stuck Bug):** In `/web`, wrapped each page extraction `p = 2..N` in per-page error isolation and progressively flushed newly extracted pages into `currentChunks` without interrupting playback, plus fixed the `layout.worker.js` message protocol (`type: 'detect'`). In Flutter, prevented `ReaderScreen` from locking onto a Page-1-only preview doc and ensured `PaperListPanel` upgrades `narration` to the full multi-page parsed document.
+- **Strict Page-1 Front-Matter Rule & Equation Pointer Mode:** Expanded front-matter filtering (corresponding author, preprint, license, CC-BY, URLs, colleges/hospitals/schools/centers) and added `skipHeadersFooters` and `equationMode: 'pointer'` (`"See equation N in the paper."` vs `skip`) options.
+- **Polished `/web` Settings Tab (`⚙ Settings`):** Added a dedicated top-bar frosted-glass Settings panel with 4 organized sections — Appearance & Theme, Reading Rules, Voice & Playback (with speed & buffer target sliders), and Vision Layout & Engine Diagnostics (live active backend badge, cache status, and `Clear Cache`) — persisted in `localStorage`.
+- **GPU-First Execution Policy:** Requested WebGPU with `powerPreference: "high-performance"` (preferring dedicated NVIDIA GPUs on dual-GPU laptops, `fp16` with `q8` fallback) in `/web` and `/extension` (`tts-worker.js` + `layout.worker.js`), and enabled **DirectML GPU-first** provider resolution on Windows Desktop (automatic CPU fallback) with a live active backend badge in Settings.
+
 ## [4.0.0] - 2026-12-30
 
 ### Changed & Removed (Lean, Speed-First, Layout-First Release)

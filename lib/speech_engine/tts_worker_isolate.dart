@@ -50,12 +50,14 @@ class OrtXnnpackTuningConfig {
 
   factory OrtXnnpackTuningConfig.forHardware({
     required bool isAndroid,
+    bool isWindows = false,
     required int availableProcessors,
     bool useExperimentalNnapi = false,
     int? configuredWorkers,
   }) {
     final provider = TtsWorkerIsolate.resolveExecutionProvider(
       isAndroid: isAndroid,
+      isWindows: isWindows,
       useExperimentalNnapi: useExperimentalNnapi,
     );
     final perfCores = TtsWorkerIsolate.resolveIntraOpThreads(
@@ -166,7 +168,9 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
   int _modelLoadCount = 0;
   bool _isWarmedUp = false;
   int _warmupSynthesisCount = 0;
-  String _activeExecutionProvider = Platform.isAndroid ? 'xnnpack' : 'cpu';
+  String _activeExecutionProvider = Platform.isAndroid
+      ? 'xnnpack'
+      : (Platform.isWindows ? 'directml' : 'cpu');
   int _nextRequestId = 1;
   int _activeEpoch = 0;
   int? _configuredWorkers;
@@ -200,16 +204,30 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     _configuredWorkers = workers;
   }
 
-  /// Resolves the preferred ONNX execution provider for the current platform.
-  /// Android uses INT8 Kokoro + XNNPACK by default (opt-in NNAPI only when
-  /// explicitly enabled by the user in Settings); Desktop uses CPU.
+  /// Resolves the preferred ONNX execution provider for the current platform:
+  /// - Windows Desktop: DirectML GPU first (falls back cleanly to CPU if unavailable)
+  /// - Android: INT8 Kokoro + XNNPACK default (opt-in NNAPI only when enabled)
+  /// - Linux/macOS: CPU
   static String resolveExecutionProvider({
     required bool isAndroid,
+    bool isWindows = false,
     required bool useExperimentalNnapi,
   }) {
-    if (!isAndroid) return 'cpu';
-    return useExperimentalNnapi ? 'nnapi' : 'xnnpack';
+    if (isAndroid) return useExperimentalNnapi ? 'nnapi' : 'xnnpack';
+    if (isWindows) return 'directml';
+    return 'cpu';
   }
+
+  /// Human-readable active backend badge displayed in Settings.
+  static String formatBackendBadgeLabel(String provider) =>
+      switch (provider.toLowerCase()) {
+        'directml' => 'Kokoro: DirectML GPU',
+        'cuda' => 'Kokoro: CUDA GPU',
+        'webgpu' => 'Kokoro: WebGPU',
+        'xnnpack' => 'Kokoro: XNNPACK CPU',
+        'nnapi' => 'Kokoro: NNAPI GPU',
+        _ => 'Kokoro: CPU',
+      };
 
   /// Tunes XNNPACK / intra-op thread count to physical performance cores
   /// without oversubscribing efficiency cores (disabling ORT spinning).
@@ -411,6 +429,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
 
     final desiredProvider = resolveExecutionProvider(
       isAndroid: Platform.isAndroid,
+      isWindows: Platform.isWindows,
       useExperimentalNnapi: useExperimentalNnapi,
     );
     final modelKey = '${profile.engineType.name}:$modelDir:$desiredProvider';
@@ -422,6 +441,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
 
     final tuning = OrtXnnpackTuningConfig.forHardware(
       isAndroid: Platform.isAndroid,
+      isWindows: Platform.isWindows,
       availableProcessors: Platform.numberOfProcessors,
       useExperimentalNnapi: useExperimentalNnapi,
       configuredWorkers: _configuredWorkers,
@@ -688,6 +708,7 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
       final useExperimentalNnapi = msg['useExperimentalNnapi'] == true;
       final desiredProvider = resolveExecutionProvider(
         isAndroid: Platform.isAndroid,
+        isWindows: Platform.isWindows,
         useExperimentalNnapi: useExperimentalNnapi,
       );
       final key = '$engineType:$modelDir:$desiredProvider';

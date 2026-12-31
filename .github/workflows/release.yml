@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v4.0.0)'
+        description: 'Release tag (e.g. v4.1.0)'
         required: true
-        default: 'v4.0.0'
+        default: 'v4.1.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.0.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.1.0' }}
 
 jobs:
   verify:
@@ -288,11 +288,11 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v4.0.0
-          - **Lean, Speed-First, Layout-First Reader:** Removed Podcast, Summary, Q&A, and all local LLM / Hugging Face token bloat for maximum speed, battery efficiency, and simplicity.
-          - **Visual Page-by-Page Layout Detection (DocLayout-YOLO ONNX pipeline):** Dedicated background worker/isolate (`CPU thread cap = 2`), lazy Page-1-first detection cached per PDF SHA-256 hash. Strictly maps `Formula` → `"See equation N in the paper."` (zero raw math read aloud), skips `Footnote` / `Page-header` / `Page-footer` / `Table` / `Picture` dumps, and reads matching `Caption`.
-          - **Instant Priority 0 First-Chunk Start + ~30s Lookahead:** Zero upfront 15s wait on Play or tapping any sentence; cancels stale lookahead immediately and plays Chunk 0 as soon as it synthesizes while the background producer fills ~30s ahead.
-          - **Multi-Format Input (`/web` & `/extension`):** Open `.pdf`, `.txt`, `.md`, webpages (`@mozilla/readability`), selections, or pasted text with pure Kokoro (`af_heart`) narration and zero robotic OS voice fallbacks.
+          ### What's New in v4.1.0
+          - **Fixed Page-1 Stuck Bug (Full Multi-Page Loading):** Both `/web` and Native Flutter now guarantee Pages `1..N` are extracted, queued progressively (with per-page error isolation in `/web`), and upgraded seamlessly in `ReaderScreen` so narration flows continuously from Page 1 through the end of the paper.
+          - **Strict Page-1 Front-Matter Rule & Equation Pointer:** Speaks strictly `Title. By First Author et al.` → `Abstract`, hard-skipping corresponding-author notes, preprints, licenses, university addresses, DOIs, emails, headers/footers, and References by default. Formulas default to `"See equation N in the paper."` (zero raw math read aloud).
+          - **Dedicated `/web` Settings Tab:** Polished frosted-glass `⚙ Settings` panel in the top bar covering Appearance & Theme (`Pure White` / `AMOLED Black` / `Invert PDF Page` / 10 palettes), Reading Rules, Voice & Playback (speed & buffer target sliders), and Vision Layout & Engine Diagnostics (live backend badge + cache status + `Clear Cache`), persisted in `localStorage`.
+          - **GPU-First Execution Policy:** `/web` & `/extension` request WebGPU with `powerPreference: "high-performance"` (preferring dedicated NVIDIA GPUs on dual-GPU laptops), and Windows Desktop tries **DirectML GPU** first before CPU fallback with a visible active backend badge (`Kokoro: WebGPU`, `Kokoro: DirectML GPU`, `Kokoro: XNNPACK CPU`, or `Kokoro: WASM CPU`).
 
           ### Android migration from 2.3.0 and earlier
 

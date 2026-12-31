@@ -664,3 +664,37 @@ body > header, .palette-stripe { flex: none; }
   background: var(--highlight-fill);
   box-shadow: inset 3px 0 0 var(--primary);
 }
+
+/* v4.1.0 Settings Tab Cards & Selective Frosted Glass */
+.topbar, .player-bar, .rr-dialog {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.settings-sections {
+  display: grid;
+  gap: 12px;
+  max-height: 68dvh;
+  overflow: auto;
+  padding-right: 4px;
+}
+.settings-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+.settings-card h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+}
+.settings-card .rule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 13px;
+}

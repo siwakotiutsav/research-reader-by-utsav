@@ -140,9 +140,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
     // bind immediately to its parsed document without interrupting audio!
     var parsed =
         (narration.activePaper?.id == widget.paper.id &&
-            narration.activeDocument != null)
+            narration.activeDocument != null &&
+            (widget.paper.pageCount <= 1 ||
+                narration.activeDocument!.blocks.any((b) => b.pageNumber > 1)))
         ? narration.activeDocument
         : await library.loadParsedDocument(widget.paper.id);
+    if (parsed != null &&
+        widget.paper.pageCount > 1 &&
+        !parsed.blocks.any((b) => b.pageNumber > 1) &&
+        (_treeBytes != null || File(widget.paper.filePath).existsSync())) {
+      // Never get stuck on a Page-1-only preview doc from streaming import!
+      parsed = null;
+    }
     if (parsed == null &&
         (_treeBytes != null || File(widget.paper.filePath).existsSync())) {
       setState(() => _isParsing = true);

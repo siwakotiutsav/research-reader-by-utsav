@@ -1,4 +1,5 @@
 import {regions,gridRows,tableRange,explainEquation} from './paper.js';
+import { formatFormulaReplacement } from './layout-mapper.js';
 /**
  * Always-on deterministic Academic Paper Sanitizer & Column-Aware Extractor
  * for `/web` companion app — mirroring the exact native Dart rules:
@@ -32,7 +33,7 @@ const FIGURE_CAPTION_RE = /^(?:fig(?:ure)?\.?\s*\d+[a-z]?)\s*[:.\-—–]/i;
 const TABLE_CAPTION_RE = /^(?:table\s*\d+[a-z]?|tab\.?\s*\d+)\s*[:.\-—–]/i;
 const PAGE_NUM_ONLY_RE = /^(?:page\s*)?[-–—]?\s*\d{1,4}\s*[-–—]?$/i;
 const AFFILIATION_OR_NOISE_RE =
-  /(?:@|university|institute|department\s+of|faculty\s+of|laboratory|orcid|0000-\d{4}|doi:\s*10\.|arxiv:\d|©|copyright|keywords?\s*:|received\s+\d|accepted\s+\d)/i;
+  /(?:@|university|institute|department\s+of|dept\.?\s+of|faculty\s+of|school\s+of|college\s+of|hospital|laboratory|centre\s+for|center\s+for|orcid|0000-\d{4}|doi:\s*10\.|https?:\/\/|arxiv:\d|©|copyright|preprint|submitted\s+to|published\s+(?:by|in)|cc-by|license|corresponding\s+author|correspondence\s*:|equal\s+contribution|keywords?\s*:|received\s+\d|accepted\s+\d)/i;
 
 const ABBR_EXPANSIONS = [
   [/\bFig\./gi, 'Figure'],
@@ -388,7 +389,7 @@ export function sortLinesColumnAware(lines, { pageNumber = 2 } = {}) {
 export function buildSanitizedChunksFromPages(
   pages,
   { fallbackTitle = 'Research Paper', skipReferences = true, skipTrailing = true, figures = true, tables = true,
-    footnotes = false, appendices = false, equations = true } = {}
+    footnotes = false, appendices = false, equations = true, skipHeadersFooters = true, equationMode = 'explain' } = {}
 ) {
   const orderedLines = [];
   const margins = new Map();
@@ -404,10 +405,10 @@ export function buildSanitizedChunksFromPages(
     const typical = sizes[Math.floor(sizes.length/2)];
     const filtered = pg.lines.filter(l => {
       const t = l.text.trim();
-      if (marginKey(l) && (PAGE_NUM_ONLY_RE.test(t) ||
+      if (skipHeadersFooters && marginKey(l) && (PAGE_NUM_ONLY_RE.test(t) ||
           (margins.get(marginKey(l)) >= 2 && !(pg.pageNumber === 1 && l.fontSize > typical)))) return false;
       if (!footnotes && l.bottom > .82 && l.fontSize < typical*.88) return false;
-      return !/^(?:doi:\s*10\.|https?:\/\/doi\.org\/10\.|orcid:\s*\d|©\s*\d{4}|(?:received|accepted)\s+\d{1,2}\s+\w+\s+\d{4}|\S+@\S+\.\S+$)/i.test(t);
+      return !/^(?:doi:\s*10\.|https?:\/\/(?:doi\.org|arxiv\.org)\/|orcid:\s*\d|©\s*\d{4}|corresponding\s+author|correspondence\s*:|preprint\b|(?:received|accepted)\s+\d{1,2}\s+\w+\s+\d{4}|\S+@\S+\.\S+$)/i.test(t);
     });
     const sorted = sortLinesColumnAware(gridRows(sortLinesRowMajor(filtered)), { pageNumber: pg.pageNumber });
     for (const line of sorted) {
@@ -711,7 +712,10 @@ export function buildSanitizedChunksFromPages(
     const explanation=explainEquation(t);
     if(explanation){
       flushParagraph();
-      if(equations)chunks.push({id:chunks.length,kind:'equation',pageNumber:l.pageNumber,displayText:explanation,spokenText:prepareSpokenText(explanation),rects:[{...l}],isFigureOrTable:false});
+      if(equations && equationMode !== 'skip'){
+        const text = equationMode === 'pointer' ? formatFormulaReplacement(t) : explanation;
+        chunks.push({id:chunks.length,kind:'equation',pageNumber:l.pageNumber,displayText:text,spokenText:prepareSpokenText(text),rects:[{...l}],isFigureOrTable:false});
+      }
       continue;
     }
     if (SECTION_HEADING_RE.test(t) && t.length < 95) {
