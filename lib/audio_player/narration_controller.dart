@@ -489,11 +489,12 @@ class NarrationController extends ChangeNotifier {
           }
           _inFlight = null;
           _inFlightIndex = null;
-          if (index < _currentIndex || (index == _currentIndex && !opening)) {
+          if (index < _currentIndex) {
             continue;
           }
           if (_queue[index].spokenText != segment.spokenText) continue;
           _bakedChunkWavs[index] = file;
+          if (index == _currentIndex + 1) unawaited(_primeNext());
           _prefetchRingBuffer[index] = file;
           _prebakedIndices.add(index);
           if ((_reserve.durations[index] ?? 0) <= 0) {
@@ -714,6 +715,7 @@ class NarrationController extends ChangeNotifier {
     bool clearPrebake = false,
     bool cancelPrebake = true,
   }) {
+    _dropStandby();
     _cancelReserve();
     _playbackSessionToken++;
     _pauseDelayTimer?.cancel();
@@ -968,21 +970,63 @@ class NarrationController extends ChangeNotifier {
     }());
   }
 
+  // A single muted-by-inactivity standby source absorbs file open and decode
+  // costs without starting an additional speech model or playing out of order.
+  AudioPlayer? _standby;
+  String? _standbyPath;
+  bool _primed = false;
+  void _dropStandby() {
+    final old = _standby;
+    _standby = null;
+    _primed = false;
+    _standbyPath = null;
+    if (old != null) unawaited(old.dispose().catchError((Object _) {}));
+  }
+
+  Future<void> _primeNext() async {
+    if (!enablePlatformAudio ||
+        _isDisposed ||
+        _usingNativeEngine ||
+        !isPlaying ||
+        !(_settings.smartPreparation || _settings.downloadFullAudioForOffline))
+      return;
+    final next = _bakedChunkWavs[_currentIndex + 1];
+    if (next == null || next.path == _standbyPath) return;
+    _dropStandby();
+    final player = AudioPlayer();
+    _standby = player;
+    _standbyPath = next.path;
+    try {
+      await player.setSource(DeviceFileSource(next.path));
+      if (identical(_standby, player)) _primed = true;
+    } catch (_) {
+      if (identical(_standby, player)) _dropStandby();
+    }
+  }
+
+  void _attachPlayer(AudioPlayer player) {
+    _playerCompleteSub?.cancel();
+    _playerDurSub?.cancel();
+    _playerPosSub?.cancel();
+    _audioPlayer = player;
+    _playerCompleteSub = player.onPlayerComplete.listen((_) {
+      if (identical(_audioPlayer, player)) _handleSegmentFinished();
+    });
+    _playerPosSub = player.onPositionChanged.listen((pos) {
+      if (!identical(_audioPlayer, player)) return;
+      _segmentPosition = pos;
+      notifyListeners();
+    });
+    _playerDurSub = player.onDurationChanged.listen((dur) {
+      if (!identical(_audioPlayer, player)) return;
+      _segmentDuration = dur;
+      notifyListeners();
+    });
+  }
+
   Future<void> _initAudioSubsystem() async {
     try {
-      _audioPlayer = AudioPlayer();
-      _playerCompleteSub = _audioPlayer!.onPlayerComplete.listen((_) {
-        _handleSegmentFinished();
-      });
-      _playerPosSub = _audioPlayer!.onPositionChanged.listen((pos) {
-        _segmentPosition = pos;
-        notifyListeners();
-      });
-      _playerDurSub = _audioPlayer!.onDurationChanged.listen((dur) {
-        _segmentDuration = dur;
-        notifyListeners();
-      });
-
+      _attachPlayer(AudioPlayer());
       await _nativeEngine.initialize(
         onComplete: _handleSegmentFinished,
         onError: () {
@@ -1178,6 +1222,11 @@ class NarrationController extends ChangeNotifier {
       settings: _settings,
       mode: ReadingMode.fullPaper,
     );
+    if (_queue.length > 1 &&
+        _queue.last.blockType == DocumentBlockType.bodyParagraph &&
+        !RegExp(r'[.!?]$').hasMatch(_queue.last.displayText)) {
+      _queue = _queue.sublist(0, _queue.length - 1);
+    }
     _currentIndex = 0;
     _cacheVoiceEpoch++;
     _reserve = SpeechBuffer();
@@ -1247,6 +1296,11 @@ class NarrationController extends ChangeNotifier {
     _prefetchRingBuffer.removeWhere((i, _) => changed(i));
     _prebakedIndices.removeWhere(changed);
     _reserve.durations.removeWhere((i, _) => changed(i));
+    if (_queue.asMap().keys.any(changed)) {
+      _prebakeCancelToken?.cancel();
+      _isPrebaking = false;
+      _dropStandby();
+    }
     _queue = fullQueue;
     _currentIndex = clampedIndex;
     if (_atFrontier) {
@@ -1472,16 +1526,39 @@ class NarrationController extends ChangeNotifier {
             _bakedChunkWavs[_currentIndex] = wavFile;
             _usingNativeEngine = false;
             if (enablePlatformAudio && _audioPlayer != null) {
+              final primed =
+                  _primed && _standby != null && _standbyPath == wavFile.path;
+              if (primed) {
+                final previous = _audioPlayer!;
+                _attachPlayer(_standby!);
+                _standby = null;
+                _standbyPath = null;
+                _primed = false;
+                _segmentDuration = Duration(
+                  milliseconds: _reserve.durations[_currentIndex] ?? 0,
+                );
+                unawaited(previous.dispose().catchError((Object _) {}));
+              }
               await _audioPlayer!.setVolume(_settings.volume.clamp(0.0, 1.0));
               if (token != _playbackSessionToken || cancelToken.isCancelled) {
                 return;
               }
-              await _audioPlayer!.play(DeviceFileSource(wavFile.path));
+              if (primed) {
+                try {
+                  await _audioPlayer!.resume();
+                } catch (_) {
+                  if (token != _playbackSessionToken) return;
+                  await _audioPlayer!.play(DeviceFileSource(wavFile.path));
+                }
+              } else {
+                await _audioPlayer!.play(DeviceFileSource(wavFile.path));
+              }
               if (token != _playbackSessionToken || cancelToken.isCancelled) {
                 return;
               }
             }
             _status = PlaybackStatus.playing;
+            unawaited(_primeNext());
             _updateMediaSession();
             notifyListeners();
             if (_settings.downloadFullAudioForOffline) {
@@ -1533,6 +1610,7 @@ class NarrationController extends ChangeNotifier {
     }
   }
 
+  final _syntheses = <(int, String), Future<({File file, int durationMs})?>>{};
   Future<File?> _synthesizeOrGetCached({
     required int chunkIndex,
     required NarrationSegment segment,
@@ -1565,54 +1643,78 @@ class NarrationController extends ChangeNotifier {
     if (cancelToken?.isCancelled == true) return null;
 
     final elapsed = Stopwatch()..start();
-    final result = await _neuralBackend.synthesize(
-      profile: voice,
-      modelDir: modelDir,
-      text: segment.spokenText,
-      speed: _settings.playbackSpeed,
-      trailingSilenceMs: segment.pauseAfterMs,
-      useExperimentalNnapi: _settings.androidExperimentalNnapi,
-      priority: priority,
-      cancelToken: cancelToken,
-    );
-    if (result == null ||
-        epoch != _cacheVoiceEpoch ||
-        chunkIndex >= _queue.length ||
-        _queue[chunkIndex].spokenText != segment.spokenText ||
-        cancelToken?.isCancelled == true ||
-        _isDisposed ||
-        _activePaper == null) {
-      return null;
+    final sharedKey = (epoch, key);
+    final prior = _syntheses[sharedKey];
+    if (prior != null) {
+      final done = await prior;
+      if (done != null &&
+          epoch == _cacheVoiceEpoch &&
+          cancelToken?.isCancelled != true) {
+        _reserve.recordDuration(chunkIndex, done.durationMs);
+        return done.file;
+      }
+      if (cancelToken?.isCancelled == true || epoch != _cacheVoiceEpoch)
+        return null;
     }
+    final share = Completer<({File file, int durationMs})?>();
+    _syntheses[sharedKey] = share.future;
+    try {
+      final result = await _neuralBackend.synthesize(
+        profile: voice,
+        modelDir: modelDir,
+        text: segment.spokenText,
+        speed: _settings.playbackSpeed,
+        trailingSilenceMs: segment.pauseAfterMs,
+        useExperimentalNnapi: _settings.androidExperimentalNnapi,
+        priority: priority,
+        cancelToken: cancelToken,
+      );
+      if (result == null ||
+          epoch != _cacheVoiceEpoch ||
+          chunkIndex >= _queue.length ||
+          _queue[chunkIndex].spokenText != segment.spokenText ||
+          cancelToken?.isCancelled == true ||
+          _isDisposed ||
+          _activePaper == null) {
+        return null;
+      }
 
-    _reserve.observe(
-      chunkIndex,
-      result.durationMs,
-      elapsed.elapsedMilliseconds,
-    );
-    return audioCache.savePaperChunk(
-      pdfSha256: pdfSha256,
-      paperId: _activePaper!.id,
-      voiceId: voice.id,
-      speed: _settings.playbackSpeed,
-      totalChunks: _queue.length,
-      chunkId: chunkIndex,
-      blockId: segment.blockId,
-      blockIndex: segment.blockIndex,
-      sectionTitle: segment.sectionTitle,
-      phrasedText: segment.spokenText,
-      displayText: segment.displayText,
-      pageIndex: segment.pageNumber,
-      bboxes: segment.effectiveHighlightRects,
-      wavBytes: result.wavBytes,
-      deferMetadata:
-          priority == TtsJobPriority.instant &&
-          !_settings.downloadFullAudioForOffline,
-      cacheKey: key,
-      durationMs: result.durationMs,
-      isAiSummarized: segment.isAiSummarized,
-      isFigureOrTable: segment.isFigureOrTableHighlight,
-    );
+      _reserve.observe(
+        chunkIndex,
+        result.durationMs,
+        elapsed.elapsedMilliseconds,
+        silenceMs: segment.pauseAfterMs,
+      );
+      final saved = await audioCache.savePaperChunk(
+        pdfSha256: pdfSha256,
+        paperId: _activePaper!.id,
+        voiceId: voice.id,
+        speed: _settings.playbackSpeed,
+        totalChunks: _queue.length,
+        chunkId: chunkIndex,
+        blockId: segment.blockId,
+        blockIndex: segment.blockIndex,
+        sectionTitle: segment.sectionTitle,
+        phrasedText: segment.spokenText,
+        displayText: segment.displayText,
+        pageIndex: segment.pageNumber,
+        bboxes: segment.effectiveHighlightRects,
+        wavBytes: result.wavBytes,
+        deferMetadata:
+            priority == TtsJobPriority.instant &&
+            !_settings.downloadFullAudioForOffline,
+        cacheKey: key,
+        durationMs: result.durationMs,
+        isAiSummarized: segment.isAiSummarized,
+        isFigureOrTable: segment.isFigureOrTableHighlight,
+      );
+      share.complete((file: saved, durationMs: result.durationMs));
+      return saved;
+    } finally {
+      if (!share.isCompleted) share.complete(null);
+      if (identical(_syntheses[sharedKey], share.future))
+        _syntheses.remove(sharedKey);
+    }
   }
 
   Future<void> pause() async {

@@ -20,7 +20,13 @@ function ensureKokoroLoaded() {
 
 async function loadKokoro() {
   if (ttsInstance) return { tts: ttsInstance, backend: activeBackend };
-  const { KokoroTTS } = await import('kokoro-js');
+  const { KokoroTTS,env } = await import('kokoro-js');
+  // Resolve matching ONNX binaries from the precached production bundle.
+  env.wasmPaths={
+    mjs:new URL('../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',import.meta.url).href,
+    wasm:new URL('../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',import.meta.url).href,
+  };
+  const loadingStarted=performance.now();
 
   const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
   const isolated = typeof self !== 'undefined' && self.crossOriginIsolated === true;
@@ -89,6 +95,8 @@ async function loadKokoro() {
     }
   }
 
+  const warmupStarted=performance.now();
+  let warmedUp=false;
   // Run a tiny silent 1-word warmup synthesis right after load so WebGPU / WASM
   // kernels and shaders are compiled & allocated BEFORE the user imports any PDF!
   try {
@@ -98,6 +106,7 @@ async function loadKokoro() {
       progress: 0.99,
     });
     await ttsInstance.generate('Ready.', { voice: 'af_heart', speed: 1.0 });
+    warmedUp=true;
   } catch {
     // Non-fatal warmup fallback
   }
@@ -105,15 +114,15 @@ async function loadKokoro() {
   self.postMessage({
     type: 'ready',
     backend: activeBackend,
-    warmedUp: true,
+    warmedUp,loadMs:warmupStarted-loadingStarted,warmupMs:performance.now()-warmupStarted,
   });
   return { tts: ttsInstance, backend: activeBackend };
 }
 
-self.onmessage = async (event) => {
+async function handle(event){
   const msg = event.data || {};
   if (msg.type === 'cancel') {
-    activeEpoch++;
+    activeEpoch=msg.epoch??activeEpoch+1;
     return;
   }
 
@@ -158,4 +167,11 @@ self.onmessage = async (event) => {
       });
     }
   }
+};
+
+// Cancellation drops queued work. A running ONNX call must settle first.
+let inference=Promise.resolve();
+self.onmessage=event=>{
+  if(event.data?.type!=='synthesize')return void handle(event);
+  inference=inference.then(()=>handle(event),()=>handle(event));
 };

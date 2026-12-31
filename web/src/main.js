@@ -251,8 +251,8 @@ function parsePages(pages,raw=false) {
   const parsed=buildSanitizedChunksFromPages(pages, {
     fallbackTitle,
     ...options,
-    figures: captionsOnlySetting ? true : (options.figures && ruleOpts.figures),
-    tables: captionsOnlySetting ? true : (options.tables && ruleOpts.tables),
+    figures: (options.figures && ruleOpts.figures),
+    tables: (options.tables && ruleOpts.tables),
     equations: equationModeSetting !== 'skip' && options.equations && ruleOpts.equations,
     tableSummaries: !captionsOnlySetting && activeReadingRules.tableRule==='rangeSummary',
     equationMode: equationModeSetting,
@@ -490,6 +490,7 @@ function ensureWorker() {
       setEnginePill(false, msg.stage);
     } else if (msg.type === 'ready') {
       hideKokoroError();
+      if(msg.loadMs!=null){record('modelLoadMs',msg.loadMs);record('warmupMs',msg.warmupMs);}
       const b = String(msg.backend || 'WASM');
       activeBackendLabel = b.includes('WebGPU')
         ? 'Kokoro: WebGPU'
@@ -537,7 +538,7 @@ function ensureWorker() {
 
 function cancelWorkerQueue() {
   workerEpoch++; queue.cancel(); offlineRunId++; lookaheadRunId++; isDownloadingOffline=false;
-  ttsWorker?.postMessage({ type: 'cancel' });
+  ttsWorker?.postMessage({ type: 'cancel',epoch:workerEpoch });
   for (const [, resolve] of pendingWorkerReqs) {
     resolve({ cancelled: true });
   }
@@ -563,7 +564,7 @@ lex.onchange=()=>{
 prep.onchange=()=>{
   localStorage.setItem('rr-prep',prep.value);
   lookaheadRunId++;
-  if(!isPlaying)lookaheadBuffer.clear();
+  if(!isPlaying){lookaheadBuffer.clear();updatePrebakeBadge();}
   prepareAhead();
 };
 const rate=()=>Number(speedSelect.value)||1;
@@ -654,7 +655,7 @@ function updatePrebakeBadge() {
     prebakeBadge.classList.add('hidden');
     return;
   }
-  if (isPlaying || lookaheadBuffer.size > 0) {
+  if (isPlaying || (!isDownloadingOffline && lookaheadBuffer.size > 0 && (extracting||prebakedIndices.size!==currentChunks.length))) {
     const seconds = Math.floor(readyMs(lookaheadBuffer, currentIndex + (currentAudio ? 1 : 0), getActiveRemainingMs()) / rate() / 1000);
     prebakeBadge.classList.remove('hidden');
     prebakeBadge.textContent = `${seconds} s ${currentAudio ? 'ready ahead' : 'ready'}`;
@@ -702,11 +703,11 @@ async function fillLookaheadBuffer(fromIndex,opening=false) {
   const run=++lookaheadRunId;
   const min=fromIndex+1;
   const battery=prep.value==='battery';
-  const end=Math.min(currentChunks.length,min+(opening?8:battery?2:32));
+  const end=Math.min(currentChunks.length,min+(opening?16:battery?2:32));
   for(const k of lookaheadBuffer.keys())if(k<min||k>=end)lookaheadBuffer.delete(k);
   for(let i=min;i<end;i++){
     if(lookaheadCancelled||run!==lookaheadRunId||(!opening&&!isPlaying))break;
-    const target=opening?16000:battery?6000:Math.max(lookaheadTargetSeconds*1000,
+    const target=opening?15000:battery?6000:Math.max(lookaheadTargetSeconds*1000,
       targetMs((ratio??.5)*rate(),missed), (ratio||0)*rate()>1?90000:0);
     if(readyMs(lookaheadBuffer,min,getActiveRemainingMs())/rate()>=target)break;
     if(lookaheadBuffer.has(i))continue;
@@ -1033,7 +1034,7 @@ async function openPdf(file, id) {
   currentIndex=0;
   const partial=chunks=>chunks.at(-1)?.kind==='sentence'&&!/[.!?]$/.test(chunks.at(-1).displayText)?chunks.slice(0,-1):chunks;
   installQueue(doc.numPages>1?partial(quickParsed.chunks):quickParsed.chunks);
-  if(resumeSource&&geometry)installQueue(parsePages(geometry).chunks);
+  if(geometry)installQueue(parsePages(geometry).chunks);
   nowTitleEl.textContent = quickParsed.title;
   nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'Ready to listen';
   renderActiveHighlight();
@@ -1097,9 +1098,8 @@ async function openPdf(file, id) {
   updatePrebakeBadge();
 
   // A short first page may have ended before the rest was extracted.
-  if (isPlaying) {
-    fillLookaheadBuffer(currentIndex);
-  } else if (offlineBakeCheckbox?.checked) {
+  if (isPlaying)fillLookaheadBuffer(currentIndex);
+  if (offlineBakeCheckbox?.checked && !isDownloadingOffline) {
     startOptInOfflineDownload(currentIndex);
   }
 }
@@ -1142,6 +1142,7 @@ function advance(next){
   if(next!=null){
     currentIndex=next;
     rememberPosition();
+    clock.bytes=lookaheadBuffer.get(next);
     lookaheadBuffer.delete(next);
     nowSubEl.textContent=currentChunks[next].displayText;
     renderActiveHighlight();
@@ -1188,7 +1189,7 @@ function stopAudioElement() {
   if(clock){clock.stop();clock=null;currentAudio=null;}
   if (currentAudio) {
     currentAudio.pause();
-    currentAudio.onended = null;
+    currentAudio.onended = null; currentAudio.onplaying=null;
     currentAudio = null;
   }
   if (currentAudioUrl) {
@@ -1244,6 +1245,7 @@ async function playCurrentChunk() {
       if(ticket!==playId||!isPlaying)return;
       if(rate()===1){
         currentAudio=clock=new AudioClock(context,advance);
+        clock.bytes=wavBuf;
         clock.append(decoded,currentIndex);
         started();
         void scheduleMore();
@@ -1342,6 +1344,24 @@ voiceSelect.addEventListener('change', () => {
 });
 
 speedSelect.addEventListener('change',()=>{
+  if(clock && rate()!==1){
+    // HTMLMediaElement supplies pitch correction. Hand off at the same offset.
+    const offset=clock.currentTime;
+    const resume=isPlaying;
+    const wav=clock.bytes;
+    if(wav){
+      stopAudioElement();
+      const ticket=++playId;
+      currentAudio=audio;
+      currentAudioUrl=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+      audio.src=currentAudioUrl;
+      audio.preservesPitch=true;
+      audio.playbackRate=rate();
+      audio.currentTime=offset;
+      audio.onended=()=>{if(ticket===playId)advance();};
+      if(resume)audio.play().catch(stopPlayback);
+    }
+  }
   if(currentAudio===audio)audio.playbackRate=rate();
   if(isPlaying)prepareAhead();
   updatePrebakeBadge();
@@ -1529,7 +1549,7 @@ function renderRulesDialog() {
     row.append(span, sel);
     rulesBody.appendChild(row);
   };
-  makeCheck('Vision Layout (DocLayout-YOLO, 2 CPU threads)', visionLayoutCheckbox?.checked !== false, (v) => {
+  makeCheck('Background page geometry', visionLayoutCheckbox?.checked !== false, (v) => {
     if (visionLayoutCheckbox) visionLayoutCheckbox.checked = v;
   });
   makeCheck('Front Matter: Title', activeReadingRules.readTitle, (v) => { activeReadingRules.readTitle = v; });
@@ -1606,7 +1626,7 @@ document.getElementById('rules-save-btn')?.addEventListener('click', () => {
     if (bufVal) bufVal.textContent = `${lookaheadTargetSeconds}s`;
     if (visionSel) visionSel.value = visionLayoutMode;
     if (backendBadge) backendBadge.textContent = activeBackendLabel;
-    if (cacheStatus) cacheStatus.textContent = `${prebakedIndices.size} chunk(s) cached · ${layoutBoxCache.pagesByHash?.size || 0} PDF layout(s)`;
+    if (cacheStatus) cacheStatus.textContent = `${ratio?('RTF '+ratio.toFixed(2)+(ratio*rate()>1?' · Prepare offline for smoother playback':'')+' · '):''}${prebakedIndices.size} chunk(s) cached · ${layoutBoxCache.pagesByHash?.size || 0} PDF layout(s)`;
     applyInversion();
   };
 

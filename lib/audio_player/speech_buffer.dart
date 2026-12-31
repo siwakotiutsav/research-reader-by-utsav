@@ -17,11 +17,11 @@ class SpeechBuffer {
   double? realTimeFactor;
   int misses = 0;
 
-  void observe(int index, int audioMs, int elapsedMs) {
+  void observe(int index, int audioMs, int elapsedMs, {int silenceMs = 0}) {
     if (audioMs <= 0) return;
     durations[index] = audioMs;
-    if (elapsedMs > 0) {
-      final sample = elapsedMs / audioMs;
+    if (elapsedMs > 0 && audioMs > silenceMs) {
+      final sample = elapsedMs / (audioMs - silenceMs);
       realTimeFactor = realTimeFactor == null
           ? sample
           : 0.75 * realTimeFactor! + 0.25 * sample;

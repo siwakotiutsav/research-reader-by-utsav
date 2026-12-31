@@ -527,7 +527,8 @@ class TtsWorkerIsolate implements NeuralTtsBackend {
     _pendingRequests[reqId] = completer;
 
     cancelToken?.addListener(() {
-      if (priority == TtsJobPriority.instant) {
+      if (priority == TtsJobPriority.instant &&
+          _pendingRequests.containsKey(reqId)) {
         _activeEpoch++;
         for (final s in _slots) {
           s.sendPort?.send({'cmd': 'cancel', 'epoch': _activeEpoch});
