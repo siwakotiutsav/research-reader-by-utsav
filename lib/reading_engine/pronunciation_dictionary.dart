@@ -16,6 +16,7 @@ class PronunciationDictionary {
     'fMRI': 'functional M R I',
     'CT': 'C T',
     'PET': 'P E T',
+    'DFT': 'D F T',
     'FFT': 'F F T',
     'STFT': 'S T F T',
     'GPU': 'G P U',

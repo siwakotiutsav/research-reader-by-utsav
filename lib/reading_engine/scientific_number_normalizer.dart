@@ -118,6 +118,28 @@ class ScientificNumberNormalizer {
     if (input.isEmpty) return '';
     var text = input;
 
+    text = text
+        .replaceAllMapped(RegExp(r'(\d)\s*(m|cm|mm|mg|Gy)/(s|kg|mL|cm|m)\b'), (
+          m,
+        ) {
+          const units = {
+            'm': 'meter',
+            'cm': 'centimeter',
+            'mm': 'millimeter',
+            'mg': 'milligram',
+            'Gy': 'gray',
+            's': 'second',
+            'kg': 'kilogram',
+            'mL': 'milliliter',
+          };
+          return '${m[1]} ${units[m[2]]}${m[2] == 'Gy' ? '' : 's'} per ${units[m[3]]}';
+        })
+        .replaceAllMapped(
+          RegExp(r'([₀-₉]+)'),
+          (m) => ' subscript ${m[0]!.codeUnits.map((c) => c - 8320).join()} ',
+        )
+        .replaceAllMapped(RegExp(r'(\d):(?=\d)'), (m) => '${m[1]} to ')
+        .replaceAllMapped(RegExp(r'(\d)/(?=\d)'), (m) => '${m[1]} over ');
     // 1. Expand units containing micro symbol BEFORE Greek μ replacement
     text = text.replaceAllMapped(
       RegExp(r'\b(\d+(?:\.\d+)?)\s*(?:μV|µV|uV)\b'),
@@ -191,6 +213,27 @@ class ScientificNumberNormalizer {
       });
     });
 
+    text = text.replaceAllMapped(
+      RegExp(r'(\d)\s*(nm|m|s|eV|keV|MeV|GeV|Gy|mGy|Sv|mSv|T|mT)\b'),
+      (m) {
+        const units = {
+          'nm': 'nanometers',
+          'm': 'meters',
+          's': 'seconds',
+          'eV': 'electron volts',
+          'keV': 'kilo electron volts',
+          'MeV': 'mega electron volts',
+          'GeV': 'giga electron volts',
+          'Gy': 'gray',
+          'mGy': 'milligray',
+          'Sv': 'sieverts',
+          'mSv': 'millisieverts',
+          'T': 'tesla',
+          'mT': 'millitesla',
+        };
+        return '${m[1]} ${units[m[2]]}';
+      },
+    );
     // 5. Percentages: "94.5%" -> "ninety-four point five percent"
     text = text.replaceAllMapped(_percentRegex, (m) {
       final raw = m.group(1) ?? '';

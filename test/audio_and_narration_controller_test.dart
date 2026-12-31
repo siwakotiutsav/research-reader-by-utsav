@@ -253,8 +253,8 @@ void main() {
       .4,
     );
   });
-  Future<void> openSmartPaper() async {
-    controller.updateSettings(const NarrationSettings());
+  Future<void> openSmartPaper({bool smart = false}) async {
+    controller.updateSettings(NarrationSettings(smartPreparation: smart));
     fakeBackend.audioMs = 3000;
     final paper = Paper(
       id: 'reserve',
@@ -289,6 +289,27 @@ void main() {
       autoPlay: false,
     );
   }
+
+  test(
+    'Smart prepares bounded clips without autoplay and reuses the opening',
+    () async {
+      expect(const AppSettings().narration.smartPreparation, isTrue);
+      await openSmartPaper(smart: true);
+      for (var i = 0; i < 100 && controller.isFillingLookahead; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.isPlaying, isFalse);
+      expect(controller.prebakedChunkCount, inInclusiveRange(1, 8));
+      final opening = fakeBackend.synthesizedTexts.first;
+      await controller.resume();
+      expect(controller.isPlaying, isTrue);
+      expect(
+        fakeBackend.synthesizedTexts.where((text) => text == opening),
+        hasLength(1),
+      );
+      await controller.pause();
+    },
+  );
 
   test('v4.0.0 instant start skips opening reserve wait and plays Chunk 0 immediately', () async {
     await openSmartPaper();

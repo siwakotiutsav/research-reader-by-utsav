@@ -322,7 +322,17 @@ class NarrationController extends ChangeNotifier {
 
   bool get _useConcurrentReserve => !_settings.downloadFullAudioForOffline;
   bool get waitingForReserve => false;
-  bool get preparingOpening => false;
+  bool get preparingOpening => _fill != null && _status == PlaybackStatus.idle;
+  bool _streaming = false;
+  bool _atFrontier = false;
+  int _loadId = 0;
+  void _prepareIdle() {
+    if (_settings.smartPreparation &&
+        _status == PlaybackStatus.idle &&
+        !_isDisposed) {
+      _fillReserve(opening: true);
+    }
+  }
 
   int get _activeRemainingMs {
     if (!isPlaying && !isPaused) return 0;
@@ -399,7 +409,7 @@ class NarrationController extends ChangeNotifier {
 
   /// Concurrent producer loop: keeps ~30 seconds / 4 chunks synthesized ahead
   /// of playback without ever blocking the currently playing audio chunk.
-  void _fillReserve() {
+  void _fillReserve({bool opening = false}) {
     if (!_useConcurrentReserve ||
         _fill != null ||
         _isDisposed ||
@@ -418,12 +428,25 @@ class NarrationController extends ChangeNotifier {
       try {
         final dir = await voiceModelManager.getInstalledModelDirectory(voice);
         if (dir == null || token.isCancelled) return;
-        while (!token.isCancelled && !_isDisposed && isPlaying) {
+        while (!token.isCancelled &&
+            !_isDisposed &&
+            (isPlaying || (opening && _status == PlaybackStatus.idle))) {
           if (_cacheVoiceEpoch != epochSnapshot ||
               _activePaper?.id != paperId) {
             break;
           }
-          final first = _currentIndex + 1;
+          final initial = opening && !isPlaying;
+          final first = _currentIndex + (initial ? 0 : 1);
+          if (initial &&
+              (_reserve.contiguousMs(first, _queue.length, _isChunkReady) >=
+                      16000 ||
+                  _reserve.contiguousChunkCount(
+                        first,
+                        _queue.length,
+                        _isChunkReady,
+                      ) >=
+                      8))
+            break;
           final shouldKeepFilling = _reserve.needsMoreAhead(
             first,
             _queue.length,
@@ -465,7 +488,8 @@ class NarrationController extends ChangeNotifier {
           }
           _inFlight = null;
           _inFlightIndex = null;
-          if (index <= _currentIndex) continue;
+          if (index < _currentIndex || (index == _currentIndex && !opening))
+            continue;
           if (_queue[index].spokenText != segment.spokenText) continue;
           _bakedChunkWavs[index] = file;
           _prefetchRingBuffer[index] = file;
@@ -528,7 +552,9 @@ class NarrationController extends ChangeNotifier {
   bool isChunkPrebaked(int index) => _prebakedIndices.contains(index);
 
   bool get isFullPaperCached =>
-      _queue.isNotEmpty && _prebakedIndices.length >= _queue.length;
+      !_streaming &&
+      _queue.isNotEmpty &&
+      _prebakedIndices.length >= _queue.length;
   EngineWarmupState get engineWarmupState => _engineWarmupState;
   bool get isEngineReady => _engineWarmupState == EngineWarmupState.ready;
   int get peakParallelBakeWorkers => _peakParallelBakeWorkers;
@@ -749,6 +775,10 @@ class NarrationController extends ChangeNotifier {
         continue;
       }
       final wavFile = File(cached.audioPath);
+      if (!wavFile.uri.pathSegments.last.startsWith('chunk_') &&
+          wavFile.uri.pathSegments.last !=
+              '${audioCache.computeKey(spokenText: segment.spokenText, voiceId: voice.id, speed: expectedSpeed, pauseAfterMs: segment.pauseAfterMs)}.wav')
+        continue;
       if (!await wavFile.exists() || await wavFile.length() <= 44) continue;
       if (_isDisposed ||
           _cacheVoiceEpoch != expectedEpoch ||
@@ -1003,6 +1033,7 @@ class NarrationController extends ChangeNotifier {
         newSettings.skipTrailingBoilerplateSections !=
             _settings.skipTrailingBoilerplateSections ||
         newSettings.skipFigureCaptions != _settings.skipFigureCaptions ||
+        newSettings.includeTableRanges != _settings.includeTableRanges ||
         newSettings.skipTables != _settings.skipTables ||
         newSettings.skipFootnotes != _settings.skipFootnotes ||
         newSettings.summarizeFiguresAndTables !=
@@ -1013,8 +1044,9 @@ class NarrationController extends ChangeNotifier {
             _settings.readingRules.toJson().toString();
 
     final changedMode =
+        newSettings.smartPreparation != _settings.smartPreparation ||
         newSettings.downloadFullAudioForOffline !=
-        _settings.downloadFullAudioForOffline;
+            _settings.downloadFullAudioForOffline;
     final changedSpeech =
         newSettings.selectedVoiceId != _settings.selectedVoiceId ||
         newSettings.playbackSpeed != _settings.playbackSpeed ||
@@ -1050,6 +1082,7 @@ class NarrationController extends ChangeNotifier {
       );
       _currentIndex = _findClosestSegmentForBlock(prevBlockIdx);
     }
+    if (changedMode || changedSpeech || needsRebuild) _prepareIdle();
     if ((changedMode || changedSpeech || needsRebuild) && isPlaying) {
       _fillReserve();
     }
@@ -1064,8 +1097,11 @@ class NarrationController extends ChangeNotifier {
     int? startFromBlockIndex,
     bool autoPlay = false,
   }) async {
+    final load = ++_loadId;
     await stop(persist: false);
-
+    if (load != _loadId || _isDisposed) return;
+    _streaming = false;
+    _atFrontier = false;
     _activePaper = paper;
     _activeDocument = document;
     _readingMode = mode;
@@ -1084,6 +1120,7 @@ class NarrationController extends ChangeNotifier {
 
     if (mode == ReadingMode.continueReading) {
       final saved = await repository.getReadingProgress(paper.id);
+      if (load != _loadId || _isDisposed) return;
       if (saved != null && _queue.isNotEmpty) {
         _currentIndex = _findClosestSegmentForBlock(saved.currentBlockIndex);
         if (saved.voiceId.isNotEmpty) {
@@ -1105,7 +1142,9 @@ class NarrationController extends ChangeNotifier {
     _reserve = SpeechBuffer();
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
+    if (_settings.smartPreparation && !autoPlay) _prepareIdle();
     await _hydrateFromPersistentPaperCache();
+    if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
     if (autoPlay && _queue.isNotEmpty) {
@@ -1121,9 +1160,13 @@ class NarrationController extends ChangeNotifier {
   Future<void> startStreamingFromPageOne({
     required Paper quickPaper,
     required ParsedDocument pageOneDocument,
-    bool autoPlay = true,
+    bool autoPlay = false,
   }) async {
+    final load = ++_loadId;
     await stop(persist: false);
+    if (load != _loadId || _isDisposed) return;
+    _atFrontier = false;
+    _streaming = true;
     _activePaper = quickPaper;
     _activeDocument = pageOneDocument;
     _readingMode = ReadingMode.fullPaper;
@@ -1139,7 +1182,9 @@ class NarrationController extends ChangeNotifier {
     _bakedChunkWavs.clear();
     _status = PlaybackStatus.idle;
     _statusMessage = null;
+    if (_settings.smartPreparation && !autoPlay) _prepareIdle();
     await _hydrateFromPersistentPaperCache();
+    if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
     if (autoPlay && _queue.isNotEmpty) {
@@ -1158,6 +1203,7 @@ class NarrationController extends ChangeNotifier {
     required ParsedDocument fullDocument,
   }) {
     if (_activePaper?.id != fullPaper.id) return;
+    _streaming = false;
     _activePaper = fullPaper;
     _activeDocument = fullDocument;
 
@@ -1170,7 +1216,16 @@ class NarrationController extends ChangeNotifier {
     );
     if (fullQueue.isEmpty) return;
 
-    final clampedIndex = _currentIndex.clamp(0, fullQueue.length - 1);
+    final anchor = currentSegment;
+    final located = fullQueue.indexWhere(
+      (s) =>
+          s.pageNumber == anchor?.pageNumber &&
+          s.displayText == anchor?.displayText &&
+          s.bounds?.top == anchor?.bounds?.top,
+    );
+    final clampedIndex = located >= 0
+        ? located
+        : _currentIndex.clamp(0, fullQueue.length - 1);
     if (_inFlightIndex case final int i) {
       if (i >= fullQueue.length ||
           i >= _queue.length ||
@@ -1191,6 +1246,11 @@ class NarrationController extends ChangeNotifier {
     _reserve.durations.removeWhere((i, _) => changed(i));
     _queue = fullQueue;
     _currentIndex = clampedIndex;
+    if (_atFrontier) {
+      _atFrontier = false;
+      if (isPlaying) _handleSegmentFinished();
+    }
+    _prepareIdle();
     notifyListeners();
 
     if (_useConcurrentReserve && isPlaying && !_usingNativeEngine) {
@@ -1304,8 +1364,7 @@ class NarrationController extends ChangeNotifier {
 
     final alreadyBakedFile =
         _prefetchRingBuffer[_currentIndex] ?? _bakedChunkWavs[_currentIndex];
-    final hasInstantCachedWav =
-        alreadyBakedFile != null && alreadyBakedFile.existsSync();
+    final hasInstantCachedWav = alreadyBakedFile != null;
 
     final preservedLookahead = <int, File>{};
     for (
@@ -1314,11 +1373,11 @@ class NarrationController extends ChangeNotifier {
       i++
     ) {
       final f = _prefetchRingBuffer[i];
-      if (f != null && f.existsSync()) {
+      if (f != null) {
         preservedLookahead[i] = f;
       }
     }
-    if (keepReserve &&
+    if ((keepReserve || preparingOpening) &&
         _useConcurrentReserve &&
         (_inFlightIndex == null || _inFlightIndex! >= _currentIndex)) {
       _playbackSessionToken++;
@@ -1332,6 +1391,10 @@ class NarrationController extends ChangeNotifier {
       );
     }
     final token = _playbackSessionToken;
+    _prefetchRingBuffer.removeWhere(
+      (i, _) =>
+          i < _currentIndex || i > _currentIndex + SpeechBuffer.maxSegments,
+    );
     _prefetchRingBuffer.addAll(preservedLookahead);
     if (enablePlatformAudio && !advancing) {
       try {
@@ -1345,6 +1408,7 @@ class NarrationController extends ChangeNotifier {
     final cancelToken = CancellationToken();
     _activeCancelToken = cancelToken;
 
+    _atFrontier = false;
     _status = PlaybackStatus.synthesizing;
     _statusMessage = null;
     _segmentPosition = Duration.zero;
@@ -1352,7 +1416,7 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (advancing && hasInstantCachedWav) {
+      if (hasInstantCachedWav) {
         unawaited(_persistProgress().catchError((Object _) {}));
       } else {
         await _persistProgress();
@@ -1476,40 +1540,25 @@ class NarrationController extends ChangeNotifier {
     CancellationToken? cancelToken,
   }) async {
     final pdfSha256 = _activePaperHashKey();
-    if (!forceResynthesize) {
-      final existingPaperWav = await audioCache.getPaperChunkWav(
-        pdfSha256: pdfSha256,
-        voiceId: voice.id,
-        chunkId: chunkIndex,
-        expectedText: segment.spokenText,
-        expectedSpeed: _settings.playbackSpeed,
-      );
-      if (existingPaperWav != null) {
-        if ((_reserve.durations[chunkIndex] ?? 0) <= 0) {
-          try {
-            final ms = SpeechBuffer.wavDurationMs(
-              await existingPaperWav.readAsBytes(),
-            );
-            _reserve.recordDuration(chunkIndex, ms);
-          } catch (_) {}
-        }
-        return existingPaperWav;
-      }
-    }
-
+    final epoch = _cacheVoiceEpoch;
     final key = audioCache.computeKey(
-      spokenText: '$pdfSha256:${segment.spokenText}',
+      spokenText: segment.spokenText,
       voiceId: voice.id,
       speed: _settings.playbackSpeed,
       pauseAfterMs: segment.pauseAfterMs,
     );
     if (!forceResynthesize) {
       final existing = await audioCache.getCachedWav(key);
-      if (existing != null &&
-          !existing.uri.pathSegments.last.startsWith('chunk_')) {
-        return existing;
+      if (existing != null) {
+        final bytes = await existing.readAsBytes();
+        final ms = SpeechBuffer.wavDurationMs(bytes);
+        if (ms > 0 && epoch == _cacheVoiceEpoch) {
+          _reserve.recordDuration(chunkIndex, ms);
+          return existing;
+        }
       }
     }
+    if (epoch != _cacheVoiceEpoch) return null;
     if (cancelToken?.isCancelled == true) return null;
 
     final elapsed = Stopwatch()..start();
@@ -1524,6 +1573,9 @@ class NarrationController extends ChangeNotifier {
       cancelToken: cancelToken,
     );
     if (result == null ||
+        epoch != _cacheVoiceEpoch ||
+        chunkIndex >= _queue.length ||
+        _queue[chunkIndex].spokenText != segment.spokenText ||
         cancelToken?.isCancelled == true ||
         _isDisposed ||
         _activePaper == null) {
@@ -1550,6 +1602,9 @@ class NarrationController extends ChangeNotifier {
       pageIndex: segment.pageNumber,
       bboxes: segment.effectiveHighlightRects,
       wavBytes: result.wavBytes,
+      deferMetadata:
+          priority == TtsJobPriority.instant &&
+          !_settings.downloadFullAudioForOffline,
       cacheKey: key,
       durationMs: result.durationMs,
       isAiSummarized: segment.isAiSummarized,
@@ -1821,6 +1876,12 @@ class NarrationController extends ChangeNotifier {
         }
       });
     } else {
+      if (_streaming) {
+        _atFrontier = true;
+        _statusMessage = 'Preparing next page…';
+        _notifySafe();
+        return;
+      }
       _status = PlaybackStatus.completed;
       _persistProgress(completed: true);
       _updateMediaSession();

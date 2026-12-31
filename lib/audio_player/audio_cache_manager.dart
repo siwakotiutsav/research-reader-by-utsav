@@ -217,8 +217,8 @@ class AudioCacheManager {
     return dir;
   }
 
-  String _chunkFileName(int chunkId) =>
-      'chunk_${chunkId.toString().padLeft(4, '0')}.wav';
+  int _generation = 0;
+  int _serial = 0;
 
   /// Loads `appCacheDir/papers/<pdf_sha256>/<voice_id>/manifest.json` and
   /// filters out any chunk whose `.wav` file is missing or corrupt.
@@ -226,6 +226,7 @@ class AudioCacheManager {
     required String pdfSha256,
     required String voiceId,
     double? expectedSpeed,
+    bool verify = true,
   }) async {
     if (pdfSha256.trim().isEmpty) return null;
     final dir = await paperVoiceCacheDir(
@@ -243,6 +244,7 @@ class AudioCacheManager {
           (parsed.speed - expectedSpeed).abs() > 0.015) {
         return null;
       }
+      if (!verify) return parsed;
       final validChunks = <int, PaperCachedChunkEntry>{};
       for (final entry in parsed.chunks.entries) {
         final f = File(entry.value.audioPath);
@@ -311,20 +313,30 @@ class AudioCacheManager {
     int durationMs = 0,
     bool isAiSummarized = false,
     bool isFigureOrTable = false,
+    bool deferMetadata = false,
   }) async {
     final dir = await paperVoiceCacheDir(
       pdfSha256: pdfSha256,
       voiceId: voiceId,
       create: true,
     );
-    final wavFile = File(p.join(dir.path, _chunkFileName(chunkId)));
-    await wavFile.writeAsBytes(wavBytes, flush: true);
+    final generation = _generation;
+    final wavFile = File(p.join(dir.path, '$cacheKey.wav'));
+    final tmp = File('${wavFile.path}.${_serial++}.tmp');
+    await tmp.writeAsBytes(wavBytes);
+    if (generation != _generation) {
+      await tmp.delete();
+      throw StateError('Cache cleared');
+    }
+    await tmp.rename(wavFile.path);
 
-    await _withManifestLock(dir.path, () async {
+    final metadata = _withManifestLock<void>(dir.path, () async {
+      if (generation != _generation) return;
       final existing = await loadPaperManifest(
         pdfSha256: pdfSha256,
         voiceId: voiceId,
         expectedSpeed: speed,
+        verify: false,
       );
       final merged = Map<int, PaperCachedChunkEntry>.from(
         existing?.chunks ?? const {},
@@ -359,22 +371,23 @@ class AudioCacheManager {
         const JsonEncoder.withIndent('  ').convert(updatedManifest.toJson()),
         flush: true,
       );
-      if (await manifestFile.exists()) {
-        await manifestFile.delete();
-      }
       await tmpFile.rename(manifestFile.path);
+
+      await repository.saveCachedAudioEntry(
+        cacheKey: cacheKey,
+        paperId: paperId,
+        blockId: blockId,
+        voiceId: voiceId,
+        speed: speed,
+        filePath: wavFile.path,
+        durationMs: durationMs,
+      );
     });
-
-    await repository.saveCachedAudioEntry(
-      cacheKey: cacheKey,
-      paperId: paperId,
-      blockId: blockId,
-      voiceId: voiceId,
-      speed: speed,
-      filePath: wavFile.path,
-      durationMs: durationMs,
-    );
-
+    if (deferMetadata) {
+      unawaited(metadata.catchError((Object _) {}));
+    } else {
+      await metadata;
+    }
     return wavFile;
   }
 
@@ -384,9 +397,9 @@ class AudioCacheManager {
     required double speed,
     required int pauseAfterMs,
   }) {
-    final normalizedSpeed = speed.toStringAsFixed(2);
+    final normalizedSpeed = speed.toString();
     return HashUtils.sha256String(
-      '$voiceId|$normalizedSpeed|$pauseAfterMs|$spokenText',
+      'kokoro-v1.0/pcm16|$voiceId|$normalizedSpeed|$pauseAfterMs|$spokenText',
     );
   }
 
@@ -443,6 +456,8 @@ class AudioCacheManager {
   }
 
   Future<void> clearAll() async {
+    _generation++;
+    await Future.wait(_manifestWriteLocks.values.toList());
     final dir = await _rootCacheDir();
     if (await dir.exists()) {
       await for (final entity in dir.list(followLinks: false)) {

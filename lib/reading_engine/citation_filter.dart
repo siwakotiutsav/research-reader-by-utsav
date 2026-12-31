@@ -27,7 +27,7 @@ class CitationFilter {
   );
 
   static final RegExp _intervalContextBefore = RegExp(
-    r'(?:in|range|interval|between|from|∈|within|domain)\s*$',
+    r'(?:in|range|interval|between|from|∈|within|domain|bounds?|CI|index|indices|matrix|limits?)\s*$',
     caseSensitive: false,
   );
 
@@ -64,7 +64,9 @@ class CitationFilter {
           _intervalContextBefore.hasMatch(before)) {
         return raw;
       }
-      if (_intervalContextBefore.hasMatch(before) && raw.contains(',')) {
+      if (_intervalContextBefore.hasMatch(before) &&
+              (raw.contains(',') || raw.contains('–')) ||
+          (raw.startsWith('[') && RegExp(r'\b[a-zA-Z]$').hasMatch(before))) {
         return raw;
       }
       return '';

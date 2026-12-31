@@ -109,7 +109,7 @@ class ScientificDocumentParser {
     r'^(\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z])\.?\s+([A-Za-z].+)$',
   );
   static final RegExp _knownSectionNameRegex = RegExp(
-    r'^(?:introduction|background|related\s+work|literature\s+review|preliminaries|problem\s+(?:statement|formulation)|theory|theoretical\s+framework|mathematical\s+formulation|methods?|methodology|materials?\s+and\s+methods?|experimental\s+(?:setup|design|methods?|results?)|experiments?|data(?:\s+and\s+methods?)?|dataset|implementation|model|architecture|results?|results?\s+and\s+discussion|evaluation|analysis|discussion|limitations?|future\s+work|conclusions?|concluding\s+remarks|summary\s+and\s+conclusions?|acknowledg(?:e)?ments?|ethics\s+statement|broader\s+impact|appendix(?:\s+[A-Z0-9]+.*)?|appendices|supplementary\s+material)$',
+    r'^(?:introduction|background|related\s+work|literature\s+review|preliminaries|problem\s+(?:statement|formulation)|theory|theoretical\s+framework|mathematical\s+(?:framework|formulation)|author\s+contributions?|disclosures?|observations?|study\s+design|datasets?|methods?|methodology|materials?\s+and\s+methods?|experimental\s+(?:setup|design|methods?|results?)|experiments?|data(?:\s+and\s+methods?)?|dataset|implementation|model|architecture|results?|results?\s+and\s+discussion|evaluation|analysis|discussion|limitations?|future\s+work|conclusions?|concluding\s+remarks|summary\s+and\s+conclusions?|acknowledg(?:e)?ments?|ethics\s+statement|broader\s+impact|appendix(?:\s+[A-Z0-9]+.*)?|appendices|supplementary\s+material)$',
     caseSensitive: false,
   );
   static final RegExp _affiliationHintRegex = RegExp(
@@ -498,6 +498,14 @@ class ScientificDocumentParser {
           continue;
         }
 
+        if (inReferences &&
+            RegExp(
+              r'^(?:appendix(?:\s+[A-Z0-9].*)?|appendices|supplementary (?:material|information))$',
+              caseSensitive: false,
+            ).hasMatch(trimmed)) {
+          flushParagraph();
+          inReferences = false;
+        }
         if (inReferences) {
           if (paragraphBuffer.isNotEmpty &&
               (_referenceEntryStartRegex.hasMatch(trimmed) ||

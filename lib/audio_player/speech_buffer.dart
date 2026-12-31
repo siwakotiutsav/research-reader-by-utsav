@@ -62,7 +62,9 @@ class SpeechBuffer {
       i < length && i < first + maxSegments && ready(i);
       i++
     ) {
-      ms += durations[i] ?? 0;
+      final duration = durations[i] ?? 0;
+      if (duration <= 0) break;
+      ms += duration;
     }
     return ms;
   }

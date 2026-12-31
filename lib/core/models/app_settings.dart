@@ -20,6 +20,7 @@ class NarrationSettings {
     this.skipReferencesSection = true,
     this.skipTrailingBoilerplateSections = true,
     this.skipFigureCaptions = false,
+    this.includeTableRanges = false,
     this.skipTables = false,
     this.skipFootnotes = true,
     this.skipHeadersFooters = true,
@@ -51,6 +52,7 @@ class NarrationSettings {
   /// Skips Acknowledgments, Funding, Conflict of Interest, and Appendix by default.
   final bool skipTrailingBoilerplateSections;
   final bool skipFigureCaptions;
+  final bool includeTableRanges;
   final bool skipTables;
   final bool skipFootnotes;
   final bool skipHeadersFooters;
@@ -90,6 +92,7 @@ class NarrationSettings {
     bool? skipReferencesSection,
     bool? skipTrailingBoilerplateSections,
     bool? skipFigureCaptions,
+    bool? includeTableRanges,
     bool? skipTables,
     bool? skipFootnotes,
     bool? skipHeadersFooters,
@@ -119,6 +122,7 @@ class NarrationSettings {
           skipTrailingBoilerplateSections ??
           this.skipTrailingBoilerplateSections,
       skipFigureCaptions: skipFigureCaptions ?? this.skipFigureCaptions,
+      includeTableRanges: includeTableRanges ?? this.includeTableRanges,
       skipTables: skipTables ?? this.skipTables,
       skipFootnotes: skipFootnotes ?? this.skipFootnotes,
       skipHeadersFooters: skipHeadersFooters ?? this.skipHeadersFooters,
@@ -153,6 +157,7 @@ class NarrationSettings {
     'skipTrailingBoilerplateSections': skipTrailingBoilerplateSections,
     'paperAware': true,
     'skipFigureCaptions': skipFigureCaptions,
+    'includeTableRanges': includeTableRanges,
     'skipTables': skipTables,
     'skipFootnotes': skipFootnotes,
     'skipHeadersFooters': skipHeadersFooters,
@@ -188,6 +193,7 @@ class NarrationSettings {
     if (voiceId == 'kokoro-en-emma') voiceId = 'kokoro-bf-emma';
 
     return NarrationSettings(
+      includeTableRanges: json['includeTableRanges'] == true,
       researchPaperMode: json['researchPaperMode'] as bool? ?? true,
       skipCitations: json['skipCitations'] as bool? ?? true,
       skipReferencesSection: json['skipReferencesSection'] as bool? ?? true,
@@ -244,7 +250,7 @@ class AppSettings {
     this.cleanViewFontSize = 17.0,
     this.autoCheckUpdates = true,
     this.kokoroSetupDismissed = false,
-    this.narration = const NarrationSettings(),
+    this.narration = const NarrationSettings(smartPreparation: true),
     this.lastOpenedPaperId,
   });
 
@@ -329,7 +335,7 @@ class AppSettings {
           ? NarrationSettings.fromJson(
               json['narration'] as Map<String, dynamic>,
             )
-          : const NarrationSettings(),
+          : const NarrationSettings(smartPreparation: true),
       lastOpenedPaperId: json['lastOpenedPaperId'] as String?,
     );
   }

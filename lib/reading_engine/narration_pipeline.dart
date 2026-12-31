@@ -153,7 +153,7 @@ class NarrationPipeline {
     caseSensitive: false,
   );
   static final RegExp _trailingBoilerplateHeadingRegex = RegExp(
-    r'^(?:(?:\d+|[IVXLCDM]+|[A-Z])\.?\s+)?(?:acknowledg(?:e)?ments?|funding(?:\s+statement|\s+information)?|financial\s+support|conflict(?:s)?\s+of\s+interest|competing\s+interests?|declarations?|disclosure(?:s)?|appendix(?:\s+[A-Z0-9]+.*)?|appendices|supplementary\s+(?:material|information))\s*$',
+    r'^(?:(?:\d+|[IVXLCDM]+|[A-Z])\.?\s+)?(?:acknowledg(?:e)?ments?|funding(?:\s+statement|\s+information)?|financial\s+support|conflict(?:s)?\s+of\s+interest|competing\s+interests?|declarations?|author\s+contributions?|ethics\s+(?:statement|approval)|disclosure(?:s)?|appendix(?:\s+[A-Z0-9]+.*)?|appendices|supplementary\s+(?:material|information))\s*$',
     caseSensitive: false,
   );
 
@@ -224,6 +224,13 @@ class NarrationPipeline {
           block.type != DocumentBlockType.title &&
           mode != ReadingMode.readFromHere) {
         continue;
+      }
+      if (block.isHeading &&
+          RegExp(
+            r'^(?:appendix|appendices|supplementary)\b',
+            caseSensitive: false,
+          ).hasMatch(block.effectiveText)) {
+        reachedReferences = false;
       }
       // References / Bibliography boundary
       if (block.type == DocumentBlockType.referencesHeading ||
@@ -335,7 +342,7 @@ class NarrationPipeline {
                 captionClean,
                 isTable: !isFigure,
               ) +
-              tableRange(rows);
+              (settings.includeTableRanges ? tableRange(rows) : '');
           final spoken = prepareSpokenText(
             fallbackAnnouncement,
             blockType: DocumentBlockType.bodyParagraph,

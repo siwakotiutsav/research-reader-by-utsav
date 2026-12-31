@@ -640,9 +640,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const Divider(),
                     SwitchListTile(
+                      title: const Text('Include measured table ranges'),
+                      subtitle: const Text(
+                        'Read the range of a consistent numeric column after the caption.',
+                      ),
+                      value: nSet.includeTableRanges,
+                      onChanged: (v) =>
+                          saveNarration(nSet.copyWith(includeTableRanges: v)),
+                    ),
+                    SwitchListTile(
                       title: const Text('Smart preparation'),
                       subtitle: const Text(
-                        'Prepare up to 15 seconds of speech as the paper opens. Play waits at most 20 seconds from preparation start for this reserve. Tap Play now to skip the wait. Turn off for instant streaming.',
+                        'Prepare up to eight clips while you read. Listen starts as soon as the requested clip is available. Turn off for Battery Saver.',
                       ),
                       value: nSet.smartPreparation,
                       onChanged: nSet.downloadFullAudioForOffline
