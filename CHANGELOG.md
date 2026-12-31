@@ -2,6 +2,13 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.2.0] - 2026-12-31
+
+- Smart preparation starts near your reading position without playing aloud. Battery Saver limits background work. You can still prepare a whole paper for offline listening.
+- Improved handling of scientific units, intervals, equations, captions and section boundaries. Check the original PDF for complex layouts and formulas.
+- Web playback reuses speech across speed changes and schedules prepared clips at 1×. Native playback preloads the next clip and validates saved audio before reuse.
+- See [measurements and limitations](https://github.com/siwakotiutsav/research-reader-by-utsav/blob/v4.2.0/docs/4.2-performance.md). Uncached speech can still take several seconds on CPU.
+
 ## [4.1.0] - 2026-12-30
 
 ### Fixed & Added

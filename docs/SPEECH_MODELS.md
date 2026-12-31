@@ -1,19 +1,13 @@
-# Offline Speech Models — Research Reader by Utsav
+# Local speech engines in 4.2
 
-All speech synthesis runs **100% locally** on your device with no mandatory GPU or cloud API.
+## Native
 
-## Included & Downloadable Voices
+The [catalog](../lib/speech_engine/voice_catalog.dart) includes the shared Sherpa-ONNX Kokoro v1.0 INT8 pack (Heart, Bella, Michael, Emma and George), Piper VITS voices and system speech. Download neural voices while online from the [Sherpa model releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models). For system speech install and select an offline voice in OS settings. Availability and behavior depend on the device.
 
-| Voice Profile | Engine | Size | License | Best For |
-| --- | --- | --- | --- | --- |
-| System Offline Voice | OS Native (`flutter_tts`) | 0 MB | OS Built-in | Instant offline reading out of the box |
-| Lessac (US) | Sherpa-ONNX Piper VITS | ~64 MB | MIT | Fast, crisp CPU academic narration |
-| Ryan (US Male) | Sherpa-ONNX Piper VITS | ~64 MB | MIT | Warm, steady long-paper narration |
-| Alba (UK) | Sherpa-ONNX Piper VITS | ~64 MB | MIT | Clear British English, low RAM |
-| Heart / Michael / Emma | Sherpa-ONNX Kokoro-82M v0.19 | ~120 MB (shared) | Apache 2.0 | Expressive studio-grade audiobook quality |
+The worker requests XNNPACK on Android or experimental NNAPI if enabled, DirectML on Windows and CPU on Linux and macOS. The direct Sherpa path uses CPU. XNNPACK runs on CPU. Provider requests and badges alone do not prove hardware acceleration. Libraries, driver support and fallback determine which operations run on a GPU. No native accelerator was benchmarked for this release.
 
-## Download Source & Integrity
+## Web
 
-- Models are downloaded only when initiated by the user inside **Settings → Offline Text-to-Speech Voices**.
-- Official release source: `https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models`.
-- Models can be previewed, switched, or deleted at any time from Settings to reclaim storage.
+Kokoro runs in a worker. The browser can attempt WebGPU with FP16 or quantized weights and fall back to WASM. First use needs a network connection for model and voice assets. Allow warm-up before judging performance. Production Pages does not provide cross-origin isolation in the tested configuration, so do not assume multithreaded WASM. The [benchmark](4.2-performance.md) used single-threaded WASM.
+
+For travel, disable clear-on-close, select **Download full audio offline**, wait for completion, then test reopening the same PDF offline in the same profile. Changing pronunciation or voice may require new audio. Clearing browser data removes cached resources.

@@ -289,10 +289,10 @@ jobs:
           **Read research. Naturally.**
 
           ### What's New in v4.2.0
-          - **Fixed Page-1 Stuck Bug (Full Multi-Page Loading):** Both `/web` and Native Flutter now guarantee Pages `1..N` are extracted, queued progressively (with per-page error isolation in `/web`), and upgraded seamlessly in `ReaderScreen` so narration flows continuously from Page 1 through the end of the paper.
-          - **Strict Page-1 Front-Matter Rule & Equation Pointer:** Speaks strictly `Title. By First Author et al.` → `Abstract`, hard-skipping corresponding-author notes, preprints, licenses, university addresses, DOIs, emails, headers/footers, and References by default. Formulas default to `"See equation N in the paper."` (zero raw math read aloud).
-          - **Dedicated `/web` Settings Tab:** Polished frosted-glass `⚙ Settings` panel in the top bar covering Appearance & Theme (`Pure White` / `AMOLED Black` / `Invert PDF Page` / 10 palettes), Reading Rules, Voice & Playback (speed & buffer target sliders), and Vision Layout & Engine Diagnostics (live backend badge + cache status + `Clear Cache`), persisted in `localStorage`.
-          - **GPU-First Execution Policy:** `/web` & `/extension` request WebGPU with `powerPreference: "high-performance"` (preferring dedicated NVIDIA GPUs on dual-GPU laptops), and Windows Desktop tries **DirectML GPU** first before CPU fallback with a visible active backend badge (`Kokoro: WebGPU`, `Kokoro: DirectML GPU`, `Kokoro: XNNPACK CPU`, or `Kokoro: WASM CPU`).
+          - Smart preparation starts near your reading position without playing aloud. Battery Saver limits background work. You can still prepare a whole paper for offline listening.
+          - Improved handling of scientific units, intervals, equations, captions and section boundaries. Check the original PDF for complex layouts and formulas.
+          - Web playback reuses speech across speed changes and schedules prepared clips at 1×. Native playback preloads the next clip and validates saved audio before reuse.
+          - See [measurements and limitations](https://github.com/siwakotiutsav/research-reader-by-utsav/blob/v4.2.0/docs/4.2-performance.md). Uncached speech can still take several seconds on CPU.
 
           ### Android migration from 2.3.0 and earlier
 

@@ -32,10 +32,14 @@ await page.waitForTimeout(inspectionMs);
 const before = await page.evaluate(()=>window.readerMetrics.synthesisMs?.count || 0);
 await page.click('#play-btn');
 await page.waitForFunction(()=>window.readerMetrics.transitionMs?.count >= 6, null, {timeout:35000});
+const prior = await page.evaluate(() => readerMetrics.playToPlayingMs);
+await page.click("#prev-btn");
+await page.waitForFunction(n => readerMetrics.playToPlayingMs.count > n, prior.count);
+console.log("back jump ms", await page.evaluate(n => readerMetrics.playToPlayingMs.total - n, prior.total));
 await page.click('#stop-btn');
 const summary=await page.evaluate(()=>window.readerMetrics);
 console.log(JSON.stringify({root,latency,inspectionMs,before,misses:summary.bufferMiss?.count || 0,
-  playToPlayingMs:summary.playToPlayingMs.mean,transitionMs:summary.transitionMs.mean,
+  playToPlayingMs:prior.mean,transitionMs:summary.transitionMs.mean,
   transitions:summary.transitionMs.count}));
 assert.deepEqual(errors,[]);
 if (root==='web/dist') {

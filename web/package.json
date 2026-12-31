@@ -3,7 +3,7 @@
   "version": "4.2.0",
   "private": true,
   "type": "module",
-  "description": "100% client-side PWA Web Companion for Research Reader by Utsav (PDF.js + DocLayout-YOLO Vision Layout + Kokoro-82M WebGPU/WASM + siwakotiutsav.com.np palettes).",
+  "description": "100% client-side PWA Web Companion for Research Reader by Utsav (PDF.js + geometric layout analysis + Kokoro-82M WebGPU/WASM + siwakotiutsav.com.np palettes).",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
