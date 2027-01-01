@@ -162,7 +162,7 @@ export function watermarks(seconds, effectiveRatio, battery, memory) {
       );
   return {
     high,
-    low: Math.round(high * (effectiveRatio >= 0.85 ? 0.85 : 2 / 3)),
+    low: !battery && high<=60000 ? high-1 : Math.round(high * (effectiveRatio >= 0.85 ? 0.85 : 2 / 3)),
     critical: Math.min(15000, high / 2),
     clips: battery ? 3 : constrained ? 128 : 256,
     bytes: (constrained ? 12 : 24) * 1024 * 1024,

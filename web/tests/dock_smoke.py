@@ -85,6 +85,23 @@ def check(page):
         const played = parseFloat(track.getPropertyValue('--played'));
         return played > 0 && parseFloat(track.getPropertyValue('--ready')) > played;
     }""")
+    page.set_viewport_size(dict(width=1100,height=1150))
+    page.evaluate("document.querySelector('main').scrollTop=0")
+    page.wait_for_timeout(300)
+    box=page.locator('.pdf-page-wrapper').first.bounding_box()
+    x,y=box['x']+box['width']*.2,box['y']+box['height']*.33
+    page.mouse.click(x,y)
+    assert page.locator('#play-btn').inner_text()=='Pause'
+    assert 'group 4' not in page.locator('#now-reading-sub').inner_text()
+    page.mouse.dblclick(x,y)
+    page.wait_for_function("document.querySelector('#now-reading-sub').innerText.includes('group 4')")
+    page.click('#stop-btn')
+    page.evaluate("document.querySelector('#read-region').click()")
+    page.mouse.move(x-30,y-16)
+    page.mouse.down()
+    page.mouse.move(x+110,y+38,steps=5)
+    page.mouse.up()
+    assert page.locator('#read-region').inner_text()=='Restore paper'
     for width in (320, 390, 800, 1100, 1450):
         page.set_viewport_size(dict(width=width, height=800))
         assert page.evaluate("""[document.querySelector('footer'),document.querySelector('main')]

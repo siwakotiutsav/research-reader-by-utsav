@@ -179,7 +179,7 @@ async function handle(event) {
         return;
       }
       const start = performance.now();
-      console.info(`[RR Audio] t2=synthStart req=${requestId} chars=${text.length} voice=${voice} backend=${activeBackend}`);
+      msg.diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t2=synthStart req=${requestId} chars=${text.length} voice=${voice} backend=${activeBackend}`);
       const buf = await tts(text, { voice, speed });
       if (epoch < activeEpoch) {
         self.postMessage({ type: 'result', requestId, cancelled: true });
@@ -187,7 +187,7 @@ async function handle(event) {
       }
       const stats = getWavStats(buf);
       const inferenceMs = performance.now() - start;
-      console.info(`[RR Audio] t3=pcmReturned req=${requestId} samples=${stats.samples} sampleRate=${stats.sampleRate} durationMs=${stats.durationMs} inferMs=${Math.round(inferenceMs)}`);
+      msg.diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t3=pcmReturned req=${requestId} samples=${stats.samples} sampleRate=${stats.sampleRate} durationMs=${stats.durationMs} inferMs=${Math.round(inferenceMs)}`);
       self.postMessage(
         {
           type: 'result',

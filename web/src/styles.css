@@ -721,3 +721,5 @@ body > header, .palette-stripe { flex: none; }
 .return-to-text-pill:hover {
   transform: translateX(-50%) translateY(-1px);
 }
+.select-region .pdf-page-wrapper { touch-action:none; cursor:crosshair; }
+.read-selection { position:absolute; pointer-events:none; border:2px solid #147ada; background:#147ada33; z-index:5; }

@@ -1,4 +1,4 @@
-# Local speech engines in 4.2
+# Local speech engines in 4.5
 
 ## Native
 
@@ -8,7 +8,7 @@ The worker requests XNNPACK on Android or experimental NNAPI if enabled, DirectM
 
 ## Web
 
-Kokoro runs in a worker. Web 4.2.1 defaults to CPU/WASM q8. Explicit WebGPU tries q8 and, on compatible adapters, FP16. Both startup and generated clips must pass waveform checks. On a failed accelerated generation the worker retries that text on CPU. If an accelerated request hangs, a 90-second watchdog replaces its worker. A CPU request times out after 180 seconds. The app cannot detect every audible artifact or measure driver output. Use CPU/WASM if WebGPU sounds unusual.
+Kokoro runs in a worker. Auto requests a high-performance WebGPU adapter and tries q8, then FP16 on compatible adapters. WASM q8 uses multiple threads when isolated and falls back to a single thread. Both startup and generated clips must pass waveform checks. On a failed accelerated generation the worker retries that text on CPU. If an accelerated request hangs, a 90-second watchdog replaces its worker. A CPU request times out after 180 seconds. The app cannot detect every audible artifact or measure driver output. Use CPU/WASM if WebGPU sounds unusual.
 
 The worker checks sample rate, finite values, level, clipping, DC offset and first-difference energy. It writes 24 kHz mono PCM16 and the player checks the WAV header and samples before admitting a clip. These checks reject gross corruption. They do not filter the voice. WebGPU and CPU modes use separate recording keys to prevent suspect output following a switch to CPU. Speed changes reuse recordings. Older float recordings are checked and converted on offline cache misses.
 

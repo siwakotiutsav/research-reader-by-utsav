@@ -289,9 +289,9 @@ jobs:
           **Read research. Naturally.**
 
           ### What's New in v4.5.0
-          - **Clause-Level Instant First Chunk (`~50–100 chars`):** Opening sentences split cleanly at commas, semicolons, and em-dashes across `/web`, `/extension`, and Flutter for minimal TTFB before ramping smoothly to full sentences for natural prosody.
-          - **Floating "Return to Text" Pill:** Manually scrolling away while reading surfaces a subtle **Return to Text** pill that jumps smoothly back to the active sentence on both `/web` and Flutter.
-          - **`crossOriginIsolated` Diagnostic Warning & Full Release Hardening:** TTS workers clearly warn when running single-threaded WASM (`q8`) without COOP/COEP isolation. Retains all `v4.3.x` fixes (`t0 → t4` diagnostics, awaited `AudioContext.resume()`, visible error banners + **Retry**, double-click/double-tap jump, MV3 `'wasm-unsafe-eval'` CSP + local bundled WASM, 60s concurrent prefetch + SHA-256 cache, multi-page loading, column-first order, `Picture`/`Table`/`Formula` masking, `7–10%` → `"7 to 10 percent"`, and root `manifest.json` in extension zip).
+          - Native Smart preparation now targets 60 seconds. Opening a saved paper checks the requested audio first and defers the rest of the cache scan.
+          - The extension prepares speech as text arrives, continues across pages and can remember audio on this device. Web playback prioritizes a double-click jump over queued work.
+          - The web reader adds a draggable reading region and optional DocLayout-YOLO masks for figures, tables, formulas and footnotes. Choose Vision layout in Settings to download the model. Geometry works without the download.
 
           ### Android migration from 2.3.0 and earlier
 

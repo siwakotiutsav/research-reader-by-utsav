@@ -2,41 +2,19 @@
 
 Read a paper in its original PDF while listening to local narration. The native Flutter app includes a searchable library. The web companion runs in your browser. Both use Kokoro v1.0 with Heart as the preferred voice.
 
-> **Web, Native & Extension** `4.4.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
+> **Web, Native & Extension** `4.5.0` · [Download Native Installers](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) · [GitHub Packages](https://github.com/siwakotiutsav/research-reader-by-utsav/pkgs/container/research-reader-by-utsav) · [Open Web Companion (GitHub Pages)](https://siwakotiutsav.com.np/research-reader-by-utsav/)
 
-## New in 4.4.0
+## New in 4.5.0
 
-- **Clause-Level Instant First Chunk (`~50–100 chars`):** Opening sentences split at natural clause boundaries (`,`, `;`, `—`) across `/web`, `/extension`, and Flutter for minimal TTFB, then ramp smoothly to full sentences for natural prosody.
-- **Floating "Return to Text" Pill:** Manually scrolling away while reading shows a subtle **Return to Text** pill that jumps smoothly back to the active sentence on both `/web` and Flutter.
-- **`crossOriginIsolated` Diagnostic Warning:** TTS workers log a clear warning when running single-threaded WASM (`q8`) without COOP/COEP isolation.
+- Native Smart preparation now targets 60 seconds. Opening a saved paper checks the requested audio first and defers the rest of the cache scan.
+- The extension prepares speech as text arrives, continues across pages and can remember audio on this device. Web playback prioritizes a double-click jump over queued work.
+- The web reader adds a draggable reading region and optional DocLayout-YOLO masks for figures, tables, formulas and footnotes. Choose Vision layout in Settings to download the model. Geometry works without the download.
 
-## New in 4.3.1
-
-- **End-to-End Kokoro Audio Fix & Visible Errors:** Fixed silent `AudioContext`/playback failures across `/web`, `/extension`, and Flutter (`AudioContext.resume()` awaited inside gesture handler, `AudioSession.setActive(true)` on mobile, non-empty model file verification, local bundled WASM paths + MV3 `'wasm-unsafe-eval'` CSP in `/extension`, and inline error banners with **Retry** instead of silent failure or silent OS-voice fallback).
-- **Double-Click / Double-Tap to Jump to Paragraph:** Single-clicking inside a PDF or Clean reading view no longer interrupts reading; **double-click** (or **double-tap** on Flutter) immediately cancels stale lookahead and starts speaking from that paragraph with `t0 → t4` diagnostics.
-
-## New in 4.3.0
-
-- **Instant Warm Engine, Priority 0 Interrupt & 60s Prefetch:** Kokoro (`af_heart`) warms up once at launch across Flutter, `/web`, and `/extension` with WebGPU (`high-performance`) → multi-threaded WASM `q8` → single-threaded WASM `q8` on web/extension and DirectML → CUDA → CPU on Windows Desktop. Clicking any paragraph immediately cancels stale lookahead, plays with zero upfront multi-chunk wait, and builds up to **60 seconds ready ahead** (with `0 ms` replay cache).
-- **Stronger Academic Layout & Filtering:** Splits columns cleanly below centered spanning titles/figures, hard-masks spans inside `Picture`/`Table` boxes (`>= 30%` area or center, keeping captions), unifies formula pointers to `"See the equation in the paper."`, normalizes numeric/percentage ranges before punctuation stripping (`7–10%` → `"7 to 10 percent"`), logs explicit XY-Cut fallback diagnostics, and bumps layout cache schema (`v43` / `layoutSchemaVersion = 2`).
-- **Extension Parity:** Side Panel now warms Kokoro at launch, runs a concurrent 60s background producer, caches replay chunks, and loads multi-page PDFs lazily Page-1-first.
-
-## Web narration hotfix 4.2.1
-
-In Settings, **Auto** uses CPU/WASM for consistent Kokoro audio. Choose WebGPU to try acceleration. If the sound is distorted, choose **CPU/WASM**. This bypasses recordings made in WebGPU mode. The active engine, precision and buffer statistics appear in Settings.
-
-Smart starts preparing the next 90 seconds as soon as the paper has readable text. It normally refills at 60 seconds. Battery Saver, lower-memory devices and custom targets use smaller reserves. If synthesis cannot keep up, pause to let Smart refill or prepare the full recording offline.
-
-## New in 4.2.0
-
-- Smart preparation starts near your reading position without playing aloud. Battery Saver limits background work. You can still prepare a whole paper for offline listening.
-- Improved handling of scientific units, intervals, equations, captions and section boundaries. Check the original PDF for complex layouts and formulas.
-- Web playback reuses speech across speed changes and schedules prepared clips at 1×. Native playback preloads the next clip and validates saved audio before reuse.
-- See [measurements and limitations](https://github.com/siwakotiutsav/research-reader-by-utsav/blob/v4.2.0/docs/4.2-performance.md). Uncached speech can still take several seconds on CPU.
+[Recovery notes and performance limits](docs/4.5-recovery.md)
 
 ## Start listening
 
-Open a PDF with selectable text. Check the highlighted reading order, choose a voice and press Listen when ready. Smart prepares a short opening reserve. For a slow processor or a long trip, allow time to prepare the full recording. Speech can run behind playback on slower hardware.
+Open a PDF with selectable text. Check the highlighted reading order, choose a voice and press Listen when ready. Smart starts preparing audio before Play. Playback can begin after one clip. For a slow processor or a long trip, allow time to prepare the full recording. Speech can run behind playback on slower hardware.
 
 The web player has a pronunciation editor. Add one substitution per line using `term=reading` and check the speech preview. In the native app use the pronunciation dictionary in Settings.
 
@@ -71,25 +49,25 @@ Open **[https://siwakotiutsav.com.np/research-reader-by-utsav/](https://siwakoti
 
 ### 2. Native Desktop & Android Installers
 
-For a single installer, use GitHub Releases. To download all nine 4.4.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
+For a single installer, use GitHub Releases. To download all nine 4.5.0 files together from GitHub Packages, use [ORAS](https://oras.land/) in an empty folder. The package contains installers and checksums, so use `oras pull` to extract the files.
 
 ```sh
-oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:4.4.0
+oras pull ghcr.io/siwakotiutsav/research-reader-by-utsav:4.5.0
 sha256sum -c SHA256SUMS.txt
 ```
 
 Download the latest verified release from [GitHub Releases](https://github.com/siwakotiutsav/research-reader-by-utsav/releases/latest) and verify against `SHA256SUMS.txt`:
 
-- **Windows (x64):** Run `ResearchReader-4.4.0-Windows-x64-Setup.exe`
+- **Windows (x64):** Run `ResearchReader-4.5.0-Windows-x64-Setup.exe`
 - **Ubuntu / Debian (x64 or ARM64):**
   ```bash
-  sudo apt install ./ResearchReader-4.4.0-Ubuntu-x64.deb
+  sudo apt install ./ResearchReader-4.5.0-Ubuntu-x64.deb
   # or on ARM64:
-  sudo apt install ./ResearchReader-4.4.0-Ubuntu-ARM64.deb
+  sudo apt install ./ResearchReader-4.5.0-Ubuntu-ARM64.deb
   ```
-- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-4.4.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
-- **Android (API 26+):** Sideload `ResearchReader-4.4.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
-- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-4.4.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
+- **macOS (Apple Silicon, macOS 14+):** Open `ResearchReader-4.5.0-macOS-AppleSilicon.dmg` and drag **Research Reader.app** to **Applications**.
+- **Android (API 26+):** Sideload `ResearchReader-4.5.0-Android-arm64.apk` (Pixel 10 Pro, Samsung Galaxy Tab S10 FE & modern devices), `armeabi-v7a.apk`, or `x64.apk`.
+- **Browser Extension (Chrome / Edge / Brave / Firefox):** Unzip `ResearchReader-4.5.0-Browser-Extension.zip`, open `chrome://extensions`, enable **Developer mode**, and drag the unzipped folder onto the page.
 
 ### 3. Voice setup
 

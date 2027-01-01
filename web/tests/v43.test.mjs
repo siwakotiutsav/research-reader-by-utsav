@@ -75,17 +75,17 @@ test('v4.3.0 hard-masks Picture/Table spans (>=30% area or center) while preserv
   assert.equal(explainEquation('a + b = c'), 'See the equation in the paper.');
 });
 
-test('v4.3.0 LayoutBoxCache invalidates older schema versions and main.js uses v43 cache keys', () => {
-  assert.equal(LAYOUT_CACHE_SCHEMA_VERSION, 'v43');
+test('v4.3.0 LayoutBoxCache invalidates older schema versions and main.js uses v45 cache keys', () => {
+  assert.equal(LAYOUT_CACHE_SCHEMA_VERSION, 'v45');
   const cache = new LayoutBoxCache('v42');
   cache.set('abc', 1, [{ layoutClass: 'text', left: 0, top: 0, right: 1, bottom: 1 }]);
   assert.ok(cache.get('abc', 1));
-  cache.invalidateOldSchemas('v43');
+  cache.invalidateOldSchemas('v45');
   assert.equal(cache.get('abc', 1), null);
 
   const mainJs = readFileSync(resolve('src/main.js'), 'utf8');
-  assert.ok(mainJs.includes("'geometry/v43/'"));
-  assert.ok(mainJs.includes("'plan/v43/'"));
+  assert.ok(mainJs.includes("'geometry/v45/'"));
+  assert.ok(mainJs.includes("'plan/v45/'"));
   assert.ok(!mainJs.includes("'geometry/v42/'"));
   assert.ok(!mainJs.includes("'plan/v42/'"));
   assert.ok(mainJs.includes('let lookaheadTargetSeconds = 60;'));

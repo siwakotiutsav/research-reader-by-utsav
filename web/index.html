@@ -102,7 +102,7 @@
         <div class="status-right">
           <label class="ephemeral-toggle" title="Use background geometric classification">
             <input type="checkbox" id="vision-layout-checkbox" checked />
-            <span>Page geometry</span>
+            <span>Vision layout</span>
           </label>
           <label class="ephemeral-toggle" title="Prepare the entire document for offline playback">
             <input type="checkbox" id="offline-bake-checkbox" />
@@ -211,6 +211,7 @@
       <div class="filters" hidden>
         <select id="section-nav" aria-label="Go to section" style="max-width: 12rem"></select>
         <button class="btn-outline" id="review-order" disabled>Reading order</button>
+        <button class="btn-outline" id="read-region" aria-pressed="false" disabled>Read region</button>
         <strong>Narrate</strong>
         <label><input type="checkbox" name="figures" checked>Figure captions</label>
         <label><input type="checkbox" name="tables" checked>Table captions</label>
@@ -335,10 +336,10 @@
           <p class="dialog-sub">Auto prefers WebGPU (high-performance), then multi-threaded WASM q8, then single-threaded WASM q8.</p>
           <output id="audio-stats" class="dialog-sub">Waiting for a paper</output>
           <div class="rule-row">
-            <span>Page geometry</span>
+            <span>Vision layout</span>
             <select id="settings-vision-mode">
               <option value="auto">Auto (Recommended)</option>
-              <option value="on">ON (Force Page geometry)</option>
+              <option value="on">DocLayout-YOLO (75 MB download)</option>
               <option value="off">OFF (2-Pass XY-Cut Only)</option>
             </select>
           </div>

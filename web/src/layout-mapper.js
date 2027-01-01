@@ -14,7 +14,7 @@
 export const LAYOUT_CPU_THREAD_CAP = 2;
 export const DOCLAYOUT_INPUT_SIZE = 1024;
 export const DOCLAYOUT_MIN_CONF = 0.25;
-export const LAYOUT_CACHE_SCHEMA_VERSION = 'v43';
+export const LAYOUT_CACHE_SCHEMA_VERSION = 'v45';
 
 export const DOC_LAYOUT_CLASSES = Object.freeze({
   TITLE: 'title',
@@ -223,4 +223,36 @@ export async function processLayoutLazy({
     cache?.set(pdfHash, pageNumber, boxes);
     onPageReady?.(pageNumber, boxes, false);
   }
+}
+
+// Mask only covered spans. Keep uncovered body text, even on partially detected pages.
+export function maskPage(lines,boxes=[],{footnotes=false,skipHeadersFooters=true}={}){
+  const visible=boxes.filter(b=>b.confidence==null||b.confidence>=DOCLAYOUT_MIN_CONF);
+  const by=kind=>visible.filter(b=>b.layoutClass===kind);
+  const captions=by('caption'), formulas=by('formula');
+  const numbers=by('formula_number');
+  const blocked=visible.filter(b=>['picture','table','formula_number'].includes(b.layoutClass) ||
+    (!footnotes && b.layoutClass==='footnote') ||
+    (skipHeadersFooters && (['page_header','page_footer'].includes(b.layoutClass) ||
+      (b.layoutClass==='margin'&&(b.top<.08||b.bottom>.92)))));
+  const groups=new Map();
+  const kept=lines.filter(line=>{
+    if(captions.some(b=>boxMasksRect(b,line)))return true;
+    const formula=formulas.find(b=>boxMasksRect(b,line));
+    if(formula){
+      if(!groups.has(formula))groups.set(formula,[]);
+      groups.get(formula).push(line);
+      return false;
+    }
+    return !blocked.some(b=>boxMasksRect(b,line));
+  });
+  for(const formula of formulas){
+    const nearest=numbers.find(n=>Math.abs(n.top+n.bottom-formula.top-formula.bottom)<.05 &&
+      n.left>=formula.right-.03 && n.left-formula.right<.32);
+    const spans=groups.get(formula)||[];
+    if(nearest)spans.push(...lines.filter(l=>boxMasksRect(nearest,l)));
+    const pointer=formatFormulaReplacement(spans.map(l=>l.text).join(' '));
+    kept.push({...formula,text:pointer,formulaPointer:pointer,fontSize:10});
+  }
+  return kept;
 }

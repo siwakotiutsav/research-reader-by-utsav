@@ -2,6 +2,12 @@
 
 All notable changes to **Research Reader by Utsav** are documented here.
 
+## [4.5.0] - 2027-01-01
+
+- Native Smart preparation now targets 60 seconds. Opening a saved paper checks the requested audio first and defers the rest of the cache scan.
+- The extension prepares speech as text arrives, continues across pages and can remember audio on this device. Web playback prioritizes a double-click jump over queued work.
+- The web reader adds a draggable reading region and optional DocLayout-YOLO masks for figures, tables, formulas and footnotes. Choose Vision layout in Settings to download the model. Geometry works without the download.
+
 ## [4.4.0] - 2026-12-31
 
 ### Final Production Stability & Performance Pass

@@ -35,13 +35,23 @@ self.onmessage = async (event) => {
     return;
   }
 
+  if(msg.type==='vision'){
+    try{
+      const {detect}=await import('./vision.js');
+      const boxes=await detect(msg.bitmap);
+      self.postMessage({type:'vision',requestId:msg.requestId,boxes});
+    }catch(error){
+      self.postMessage({type:'vision',requestId:msg.requestId,error:String(error)});
+    }finally{msg.bitmap.close();}
+    return;
+  }
   if (msg.type === 'detect') {
     const { requestId, pageNumber, lines = [] } = msg;
     const boxes = classifyLinesAsLayoutBoxes(pageNumber, lines);
     self.postMessage({
       type: 'diagnostic',
       pageNumber,
-      message: `Page ${pageNumber} fell back from DocLayout-YOLO ONNX (not bundled) to 2-Pass XY-Cut geometry (input=${DOCLAYOUT_INPUT_SIZE}, minConf=${DOCLAYOUT_MIN_CONF}).`,
+      message: `Page ${pageNumber} fell back from DocLayout-YOLO ONNX (geometry mode) to 2-Pass XY-Cut geometry (input=${DOCLAYOUT_INPUT_SIZE}, minConf=${DOCLAYOUT_MIN_CONF}).`,
     });
     self.postMessage({
       type: 'result',

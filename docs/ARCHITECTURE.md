@@ -35,22 +35,22 @@ lib/
    - Handles standalone and inline equations per user mode (`EquationDetector`).
    - Applies scientific pronunciation rules (`PronunciationDictionary`) and preserves/normalizes numbers (`ScientificNumberNormalizer`).
 
-## From text to audio in 4.2
+## From text to audio in 4.5
 
-Native PDFium and web PDF.js provide positioned text. Local gutters and spanning blocks guide column order. Web classification uses geometric rules, including in the layout worker. No trained layout weights are required. Scanned pages without usable text need OCR. Irregular columns, mixed sidebars and split tables can still be misordered.
+Native PDFium and web PDF.js provide positioned text. Local gutters and spanning blocks guide column order. Web users can enable [additional layout masks](4.5-recovery.md) in a separate worker.
 
 The planner keeps original display text and source references separate from the speech string. It checks headings, page furniture, citation patterns and back matter before applying dictionary and scientific number rules. Reading options control equations and captions. Explanations use recognizable patterns and captions supply figure descriptions. Optional table ranges require structured numeric data. There is no visual inference of plotted values. Check units, signs and confidence intervals against the PDF.
 
 ### Web
 
 - Progressive extraction publishes partial plans while retaining the current source anchor. Long papers batch updates. The player can wait at a temporary frontier. Clause splits must preserve the normalized speech. Highlight positions are approximate within a sentence.
-- Web 4.2.1 uses a single producer that checks the current read position and contiguous duration after each result. Consumption, parsing, speed changes and a 500 ms timer can wake it. The default 90 s high and 60 s low targets count playback time. Slow generation moves the refill point to 85% of the target. Inside 15 s the first missing clip has priority over speculative work. A separate reserve holds at most 256 clips with a 24 MiB budget, allowing one oversized required clip. Devices reporting at most 2 GiB use 60 s, 128 clips and 12 MiB. Battery Saver uses 6 s and up to three clips during playback. The queue in `session.js` prioritizes current speech and nearby work over distant preparation, shares pending requests and discards stale work after jumps. Count only contiguous ready clips. Divide synthesis time by spoken duration to estimate pressure on the reserve.
+- Web refills a 60-second reserve based on the remaining active audio and contiguous prepared clips at the selected playback rate. Battery mode and custom targets change the thresholds.
 - The reusable memory cache keeps up to 32 WAV clips or 32 MiB in memory. At 1× use AudioContext time to schedule up to three decoded clips. The HTML audio path handles pitch-preserving speed changes and fallback. Boundary timing there depends on browser dispatch.
 - In persistent mode, IndexedDB stores reusable speech and paper mappings asynchronously. Speech identity includes normalized text, model, voice, synthesis rate and format. Playback rate is independent. Parsed plans use the full document digest and settings signature. Existing short document IDs still support saved positions. The service worker caches app resources including the inference runtime. Model storage is separate. Site quotas and eviction apply.
 
 ### Native
 
-- The controller can start Smart preparation from the saved position and reconcile the preview with a longer plan. It shares pending synthesis, bounds opening work to about 16 seconds or eight clips, and can preload a standby player. The next player resumes on completion, with ordinary playback available if preload fails. OS speech uses its own lifecycle.
+- Native Smart preparation targets 60 seconds from the saved position. The controller shares pending synthesis and can preload the next clip on a standby player.
 - The file cache uses SHA-256 speech identity including voice, model, format, speed and pause settings. It validates PCM before reuse, stages writes through temporary files and serializes metadata updates. Paper manifests and SQLite retain mappings and progress. Native synthesis speed changes may require new audio. Full preparation uses the existing worker pool.
 
 See [voice selection](SPEECH_MODELS.md) and [test results](4.2-performance.md).

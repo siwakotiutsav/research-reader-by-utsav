@@ -94,11 +94,62 @@ try {
   equationModeSetting = localStorage.getItem('rr-equation-mode') || 'explain';
 } catch {}
 
+const pendingVision=new Map();
+async function classifyDocument(doc,pages,id,hash){
+  for(const pg of pages){
+    if(id!==documentId || visionLayoutMode!=='on'||!visionLayoutCheckbox.checked)return;
+    const key='doclayout/v45/'+hash+'/'+pg.pageNumber;
+    try{
+      let boxes=await cache.get(key);
+      if(!Array.isArray(boxes)){
+        const pdf=await doc.getPage(pg.pageNumber);
+        const size=pdf.getViewport({scale:1});
+        const viewport=pdf.getViewport({scale:1024/Math.max(size.width,size.height)});
+        const canvas=document.createElement('canvas');
+        canvas.width=Math.round(viewport.width);canvas.height=Math.round(viewport.height);
+        await pdf.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+        if(id!==documentId)return;
+        const bitmap=await createImageBitmap(canvas);
+        const requestId=layoutReqId++;
+        const worker=ensureLayoutWorker();
+        boxes=await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error('Layout timeout')),90000);
+          pendingVision.set(requestId,msg=>{
+            clearTimeout(timer);
+            if(msg.error)reject(Error(msg.error));else resolve(msg.boxes);
+          });
+          worker.postMessage({type:'vision',requestId,bitmap},[bitmap]);
+        }).finally(()=>pendingVision.delete(requestId));
+        if(id!==documentId)return;
+        if(!cache.ephemeralMode)void cache.commit(key,boxes,key);
+      }
+      if(id!==documentId||visionLayoutMode!=='on'||!visionLayoutCheckbox.checked)return;
+      layoutBoxCache.set(hash,pg.pageNumber,boxes);
+      pg.boxes=boxes;
+      layoutBadge.classList.remove('hidden');
+      layoutBadge.textContent='DocLayout · p'+pg.pageNumber;
+      if(region.onclick!==restorePaper && !extracting && (pg.pageNumber<=3 || pg.pageNumber%5===0 || pg===pages.at(-1))){
+        installQueue(parsePages(pages).chunks,true);
+        renderActiveHighlight();
+      }
+    }catch(error){
+      if(id!==documentId)return;
+      layoutBadge.classList.remove('hidden');
+      layoutBadge.textContent='XY-Cut · p'+pg.pageNumber;
+      console.warn('DocLayout failed, using XY-Cut on page',pg.pageNumber,error);
+      if(!String(error).includes('No confident')) {
+        for(const rest of pages)if(rest.pageNumber>pg.pageNumber)console.warn('XY-Cut fallback on page',rest.pageNumber);
+        return;
+      }
+    }
+  }
+}
 function ensureLayoutWorker() {
   if (layoutWorker) return layoutWorker;
   layoutWorker = new Worker(new URL('./layout.worker.js', import.meta.url), { type: 'module' });
   layoutWorker.onmessage = (ev) => {
     const msg = ev.data || {};
+    if(msg.type==='vision'){pendingVision.get(msg.requestId)?.(msg);return;}
     if (msg.type === 'diagnostic') {
       console.info('[Research Reader Layout]', msg.message);
     } else if (msg.type === 'result' && msg.documentId===documentId && currentPdfHash && Array.isArray(msg.boxes)) {
@@ -108,6 +159,10 @@ function ensureLayoutWorker() {
         layoutBadge.textContent = `${msg.fallback === 'xy-cut' ? 'XY-Cut' : 'DocLayout'} · p${msg.pageNumber}`;
       }
     }
+  };
+  layoutWorker.onerror=()=>{
+    for(const finish of pendingVision.values())finish({error:'Layout worker unavailable'});
+    layoutWorker?.terminate();layoutWorker=null;
   };
   layoutWorker.postMessage({ type: 'init' });
   return layoutWorker;
@@ -251,7 +306,10 @@ review.onclick=()=>{
 function parsePages(pages,raw=false) {
   const options = Object.fromEntries([...filters.querySelectorAll('input')].map(el => [el.name, el.checked]));
   const ruleOpts = rulesToParserOptions(activeReadingRules);
-  const parsed=buildSanitizedChunksFromPages(pages, {
+  const inputs=pages.map(pg=>({
+    ...pg, boxes: visionLayoutMode==='on' && visionLayoutCheckbox.checked?pg.boxes:undefined
+  }));
+  const parsed=buildSanitizedChunksFromPages(inputs, {
     fallbackTitle,
     ...options,
     readTitle:activeReadingRules.readTitle,
@@ -469,6 +527,9 @@ clearCacheBtn.addEventListener('click', async () => {
   ttsWorker?.terminate();
   ttsWorker=null;
   setEnginePill(false,'Voice cache cleared');
+  layoutWorker?.terminate();layoutWorker=null;
+  for(const finish of pendingVision.values())finish({error:'Cache cleared'});
+  await window.caches?.delete('rr-layout-v45');
   await cache.clearAllLocalCaches();
   updatePrebakeBadge();
   engineBadge.textContent = 'Local cache & Kokoro model cache cleared';
@@ -681,8 +742,8 @@ async function requestSpeech(index,epoch,text,voice){
       }
       pendingWorkerReqs.set(requestId,finish);
       try{
-        console.info(`[RR Audio] t1=chunkQueued idx=${index} req=${requestId} chars=${text.length} voice=${voice} pref=${preference}`);
-        worker.postMessage({type:'synthesize',preference,requestId,epoch,text,voice,speed:1});
+        diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t1=chunkQueued idx=${index} req=${requestId} chars=${text.length} voice=${voice} pref=${preference}`);
+        worker.postMessage({type:'synthesize',diagnostics,preference,requestId,epoch,text,voice,speed:1});
       }
       catch(error){finish({failedWorker:true,error:String(error)});}
     });
@@ -703,12 +764,13 @@ function synthesizeChunkCached(index,priority=0){
     paper===currentPdfHash && currentChunks[index]?.spokenText===chunk.spokenText;
   return (async()=>{
     const base=await identity(text,voice);
-    const key=base+(backendSelect.value==='webgpu'?'/gpu2':'/cpu2');
+    const key=base+(backendSelect.value==='wasm'?'/cpu45':backendSelect.value==='webgpu'?'/gpu2':'/auto45');
     if(!valid())return null;
     let wav=await cache.get(key);
+    if(!isWav(wav)&&backendSelect.value==='auto')wav=await cache.get(base+'/cpu45');
     const persisted=isWav(wav)&&!cache.ephemeralMode&&!saving.has(key);
     if(!isWav(wav) && !cache.ephemeralMode && !navigator.onLine){
-      wav=legacySpeech(await cache.get(base));
+      wav=legacySpeech(await cache.get(base+'/cpu2')) || legacySpeech(await cache.get(base));
     }
     if(!isWav(wav) && !cache.ephemeralMode && !navigator.onLine){
       const legacy=await cache.getManifest(paper.slice(0,16),voice,1);
@@ -742,7 +804,7 @@ function synthesizeChunkCached(index,priority=0){
         return res.wavBuffer;
       });
     } else {
-      console.info(`[RR Audio] t3=cacheHit idx=${index} bytes=${wav.byteLength} durationMs=${durationMs(wav)}`);
+      diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t3=cacheHit idx=${index} bytes=${wav.byteLength} durationMs=${durationMs(wav)}`);
     }
     if(!valid()||!isWav(wav))return null;
     if(!firstReady){firstReady=performance.now();record('firstPreparedMs',firstReady-openedAt);}
@@ -960,9 +1022,7 @@ async function renderVisualPdfPage(pdfPage, pageNumber) {
   const scale = Math.min(1.8, (window.devicePixelRatio || 1) * 1.25);
   const viewport = pdfPage.getViewport({ scale });
 
-  const wrapper = document.createElement('div');
-  wrapper.className = 'pdf-page-wrapper';
-  wrapper.dataset.page = String(pageNumber);
+  const wrapper = pdfPagesEl.children[pageNumber-1];
 
   const canvas = document.createElement('canvas');
   wrapper.style.aspectRatio = viewport.width + ' / ' + viewport.height;
@@ -973,26 +1033,27 @@ async function renderVisualPdfPage(pdfPage, pageNumber) {
 
   wrapper.appendChild(canvas);
   wrapper.appendChild(highlightLayer);
-  pdfPagesEl.appendChild(wrapper);
+  wireRegion(wrapper,pageNumber);
 
   wrapper.title = 'Double-click any paragraph to read from here';
   wrapper.addEventListener('dblclick', (e) => {
     const rect = wrapper.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width;
     const ny = (e.clientY - rect.top) / rect.height;
-    console.info(`[RR Audio] t0=pdfDoubleClick page=${pageNumber} nx=${nx.toFixed(3)} ny=${ny.toFixed(3)}`);
+    diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t0=pdfDoubleClick page=${pageNumber} nx=${nx.toFixed(3)} ny=${ny.toFixed(3)}`);
     handlePdfTap(pageNumber, nx, ny);
   });
 
   let task;
+  const requestedAt=openedAt;
   const paint = async () => {
     canvas.width = Math.floor(viewport.width);
     canvas.height = Math.floor(viewport.height);
     task = pdfPage.render({ canvasContext: ctx, viewport });
-    try { await task.promise; }
+    try { await task.promise; if(pageNumber===1&&wrapper.isConnected)record('firstCanvasMs', performance.now()-requestedAt); }
     catch (error) { if (error.name !== 'RenderingCancelledException') throw error; }
   };
-  if (pageNumber === 1) await paint();
+  if (pageNumber === 1) void paint().catch(()=>{if(wrapper.isConnected)engineBadge.textContent='Page rendering failed';});
   else {
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
@@ -1009,6 +1070,52 @@ async function renderVisualPdfPage(pdfPage, pageNumber) {
 }
 
 const observers = [];
+const region=document.querySelector('#read-region');
+region.onclick=()=>{
+  const enabled=pdfPagesEl.classList.toggle('select-region');
+  region.setAttribute('aria-pressed',String(enabled));
+  region.textContent=enabled?'Cancel selection':'Read region';
+};
+function wireRegion(wrapper,pageNumber){
+  let start,box;
+  function point(e){
+    const rect=wrapper.getBoundingClientRect();
+    return [Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height))];
+  }
+  wrapper.onpointerdown=e=>{
+    if(!pdfPagesEl.classList.contains('select-region')||!e.isPrimary)return;
+    wrapper.setPointerCapture(e.pointerId);
+    start=point(e);
+    box=document.createElement('div');box.className='read-selection';wrapper.append(box);
+  };
+  wrapper.onpointermove=e=>{
+    if(!start)return;
+    const [x,y]=point(e);
+    Object.assign(box.style,{left:100*Math.min(x,start[0])+'%',top:100*Math.min(y,start[1])+'%',width:100*Math.abs(x-start[0])+'%',height:100*Math.abs(y-start[1])+'%'});
+  };
+  wrapper.onpointercancel=()=>{box?.remove();start=null;};
+  wrapper.onpointerup=e=>{
+    if(!start)return;
+    const [x,y]=point(e),[a,b]=start;start=null;box.remove();
+    const lines=extracted.find(p=>p.pageNumber===pageNumber)?.lines.filter(l=>
+      l.right>Math.min(x,a)&&l.left<Math.max(x,a)&&l.bottom>Math.min(y,b)&&l.top<Math.max(y,b))||[];
+    if(!lines.length){engineBadge.textContent='Draw over selectable text';return;}
+    region.click();
+    const list=buildChunksFromPlainText(lines.map(l=>l.text).join(' '),{title:''}).chunks.filter(c=>c.kind!=='title');
+    if(!list.length)return;
+    const unlockPromise=unlock();
+    stopPlayback();cancelWorkerQueue();lookaheadBuffer.clear();prebakedIndices.clear();
+    currentChunks=applyMicroChunkStart(list.map((c,i)=>({...c,rects:lines,pageNumber,sourceId:'region/'+pageNumber+'/'+i})));
+    currentIndex=0;region.textContent='Restore paper';
+    region.onclick=restorePaper;
+    void playCurrentChunk(unlockPromise);
+  };
+}
+const startRegion=region.onclick;
+function restorePaper(){
+  region.onclick=startRegion;region.textContent='Read region';
+  if(extracted.length)filters.onchange();
+}
 function renderActiveHighlight(force = false) {
   updateDock();
   if (textReaderEl && !textReaderEl.classList.contains('hidden')) {
@@ -1097,6 +1204,8 @@ async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown =
   extracted = [];
   currentPdfDoc?.destroy();
   currentPdfDoc = null;
+  region.onclick=startRegion;region.textContent='Read region';region.disabled=true;
+  pdfPagesEl.classList.remove('select-region');
   const digest=await sha256Hex(new TextEncoder().encode(rawText).buffer);
   if(id!==documentId)return;
   currentPdfHash=digest;
@@ -1117,7 +1226,7 @@ async function openPlainTextDocument(rawText, { title = 'Document', isMarkdown =
       p.textContent = c.displayText;
       p.title = 'Double-click to read from here';
       p.ondblclick = () => {
-        console.info(`[RR Audio] t0=textDoubleClick idx=${idx}`);
+        diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t0=textDoubleClick idx=${idx}`);
         jumpAndPlay(idx);
       };
       textReaderEl.appendChild(p);
@@ -1152,6 +1261,7 @@ async function handlePdfFile(file) {
 
 async function openPdf(file, id) {
   underruns=hits=reads=0;
+  region.onclick=startRegion;region.textContent='Read region';region.disabled=true;pdfPagesEl.classList.remove('select-region');
   const start = openedAt = performance.now(); firstReady=0; extracting=true; resumeSource="";
   observers.splice(0).forEach(o => o.disconnect());
   review.disabled=true;
@@ -1181,6 +1291,14 @@ async function openPdf(file, id) {
   emptyState.classList.add('hidden');
   pdfPagesEl.classList.remove('hidden');
   pdfPagesEl.innerHTML = '';
+  const shells=document.createDocumentFragment();
+  for(let n=1;n<=doc.numPages;n++){
+    const shell=document.createElement('div');
+    shell.className='pdf-page-wrapper';shell.dataset.page=String(n);
+    shell.style.aspectRatio='0.707';
+    shells.appendChild(shell);
+  }
+  pdfPagesEl.appendChild(shells);
   playerBar.classList.remove('hidden');
 
   // 1. Immediately render & extract Page 1 text + bounding boxes (ZERO upfront TTS batch!)
@@ -1188,10 +1306,10 @@ async function openPdf(file, id) {
   if (id !== documentId) return;
   await renderVisualPdfPage(page1, 1);
   if (id !== documentId) return;
-  record('firstCanvasMs', performance.now() - start);
+
   const extractionStart = performance.now();
   const digest=await hash;
-  const geometryKey='geometry/v43/'+digest;
+  const geometryKey='geometry/v45/'+digest;
   const saved=cache.ephemeralMode?null:await cache.get(geometryKey);
   const geometry=Array.isArray(saved)&&saved.length===doc.numPages&&saved.every((p,i)=>p.pageNumber===i+1&&Array.isArray(p.lines))?saved:null;
   const page1Extracted=geometry?.[0]??await extractPageLines(page1,1);
@@ -1207,7 +1325,7 @@ async function openPdf(file, id) {
   engineBadge.textContent = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
   const signature=()=>JSON.stringify([order,activeReadingRules,captionsOnlySetting,equationModeSetting,
     skipHeadersFootersSetting,skipNotes.checked,fallbackTitle,[...filters.querySelectorAll('input')].map(el=>el.checked)]);
-  const planKey='plan/v43/'+digest;
+  const planKey='plan/v45/'+digest;
   const cachedPlan=geometry?await cache.get(planKey):null;
   if(id!==documentId)return;
   const validPlan=()=>cachedPlan?.signature===signature()&&Array.isArray(cachedPlan?.plan?.chunks)&&
@@ -1226,7 +1344,7 @@ async function openPdf(file, id) {
   updatePrebakeBadge();
 
   // 2. Dispatch lazy Page-1 layout classification in dedicated worker (2 CPU threads max)
-  if (visionLayoutMode !== 'off' && visionLayoutCheckbox?.checked) {
+  if (visionLayoutMode === 'auto' && visionLayoutCheckbox?.checked) {
     ensureLayoutWorker().postMessage({
       type: 'detect',documentId:id,
       requestId: layoutReqId++,
@@ -1248,7 +1366,7 @@ async function openPdf(file, id) {
       const pgExtracted = geometry?.[p-1]??await extractPageLines(pg, p);
       if (id !== documentId) return;
       allPages.push(pgExtracted);
-      if (visionLayoutMode !== 'off' && visionLayoutCheckbox?.checked) {
+      if (visionLayoutMode === 'auto' && visionLayoutCheckbox?.checked) {
         ensureLayoutWorker().postMessage({
           type: 'detect',documentId:id,
           requestId: layoutReqId++,
@@ -1276,7 +1394,9 @@ async function openPdf(file, id) {
   if(!geometry&&!cache.ephemeralMode&&allPages.length===doc.numPages)
     void cache.commit(geometryKey,allPages,'parsed/'+digest);
   installQueue(fullParsed.chunks,true);
-  review.disabled=false;
+  if(visionLayoutMode==='on'&&visionLayoutCheckbox.checked)
+    void classifyDocument(doc,allPages,id,digest);
+  review.disabled=false;region.disabled=false;
   renderActiveHighlight();
   nowTitleEl.textContent = fullParsed.title;
   nowSubEl.textContent = currentChunks[currentIndex]?.displayText || 'No selectable text found';
@@ -1301,7 +1421,7 @@ function unlock(){
     if(context.state==='suspended'){
       return context.resume().then(
         ()=>{
-          console.info(`[RR Audio] AudioContext resumed state=${context.state}`);
+          diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} AudioContext resumed state=${context.state}`);
           return context.state==='running';
         },
         (err)=>{
@@ -1334,7 +1454,7 @@ async function scheduleMore(){
 }
 function rememberPosition(){
   const c=currentChunks[currentIndex];
-  if(c&&!cache.ephemeralMode){
+  if(c&&!cache.ephemeralMode&&!c.sourceId?.startsWith('region/')){
     try{localStorage.setItem('rr-position-'+currentPdfHash,c.sourceId||c.anchor||String(currentIndex));}catch{}
   }
 }
@@ -1406,7 +1526,7 @@ async function playCurrentChunk(unlockPromise = unlock()) {
   rememberPosition();
   const ticket = ++playId;
   const requested=performance.now();
-  console.info(`[RR Audio] t0=playTrigger idx=${currentIndex} rate=${rate()} chunks=${currentChunks.length}`);
+  diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t0=playTrigger idx=${currentIndex} rate=${rate()} chunks=${currentChunks.length}`);
   stopAudioElement();
   isPlaying = true;
   playBtn.textContent = 'Pause';
@@ -1420,11 +1540,20 @@ async function playCurrentChunk(unlockPromise = unlock()) {
   let wavBuf = lookaheadBuffer.get(currentIndex) || null;
   if (wavBuf) {
     lookaheadBuffer.delete(currentIndex);
-    console.info(`[RR Audio] t3=lookaheadHit idx=${currentIndex} bytes=${wavBuf.byteLength} durationMs=${durationMs(wavBuf)}`);
+    diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t3=lookaheadHit idx=${currentIndex} bytes=${wavBuf.byteLength} durationMs=${durationMs(wavBuf)}`);
   } else {
     if (endedAt) { underruns++; record('bufferMiss'); }
-    wavBuf = await synthesizeChunkCached(currentIndex);
+    // The producer owns cache lookup and inference. Resume only this ticket.
+    const index=currentIndex;
+    void synthesizeChunkCached(index).then(wav=>{
+      if(ticket===playId && isPlaying && index===currentIndex)return consume(wav);
+    }).catch(error=>{
+      if(ticket===playId){showKokoroError(String(error),{playback:true});stopPlayback();}
+    });
+    return;
   }
+  return consume(wavBuf);
+  async function consume(wavBuf){
 
   if (!isPlaying || ticket !== playId) return;
 
@@ -1441,7 +1570,7 @@ async function playCurrentChunk(unlockPromise = unlock()) {
   if (!isPlaying || ticket !== playId) return;
 
   function started(mode){
-    console.info(`[RR Audio] t4=audioStarted mode=${mode} idx=${currentIndex} ctxState=${context?.state || 'none'} elapsedMs=${Math.round(performance.now()-(endedAt||requested))}`);
+    diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t4=audioStarted mode=${mode} idx=${currentIndex} ctxState=${context?.state || 'none'} elapsedMs=${Math.round(performance.now()-(endedAt||requested))}`);
     if (!lastPlaybackError) hideKokoroError();
     record(endedAt?'transitionMs':'playToPlayingMs',performance.now()-(endedAt||requested));
     endedAt=0;
@@ -1489,13 +1618,15 @@ async function playCurrentChunk(unlockPromise = unlock()) {
 
 }
 
+}
 function jumpAndPlay(targetIndex) {
   const clamped = Math.max(0, Math.min(currentChunks.length - 1, targetIndex));
   const unlockPromise = unlock();
   lookaheadCancelled = true;
   lookaheadRunId++;
   // Drop pending speculative jobs but preserve the in-flight, shared kernel.
-  queue.dropPending();
+  if(activeJob!==clamped+1)cancelWorkerQueue();
+  else queue.dropPending();
   for (const k of Array.from(lookaheadBuffer.keys())) {
     if (k < clamped || k > clamped + 256) {
       lookaheadBuffer.delete(k);
@@ -1504,6 +1635,18 @@ function jumpAndPlay(targetIndex) {
   endedAt = 0;
   retryAfter=0; filling=true;
   currentIndex = clamped;
+  const selected=currentChunks[clamped];
+  if(selected && !lookaheadBuffer.has(clamped) && !extracting && currentPdfDoc && !prebakedIndices.has(clamped)){
+    const split=applyMicroChunkStart([selected],{microCount:1});
+    if(split.length>1){
+      cancelWorkerQueue();
+      for(const i of lookaheadBuffer.keys())if(i>=clamped)lookaheadBuffer.delete(i);
+      for(const i of prebakedIndices)if(i>=clamped)prebakedIndices.delete(i);
+      split[0].sourceId=selected.sourceId;
+      currentChunks.splice(clamped,1,...split);
+      currentChunks.forEach((c,i)=>c.id=i);
+    }
+  }
   void playCurrentChunk(unlockPromise);
 }
 
@@ -1531,7 +1674,7 @@ playBtn.addEventListener('click', () => {
     playBtn.textContent = 'Pause';
     manual=false;
     Promise.resolve(currentAudio.play()).then(
-      () => console.info(`[RR Audio] t4=audioResumed idx=${currentIndex}`),
+      () => diagnostics && console.info(`[RR Audio] at=${Math.round(performance.timeOrigin+performance.now())} t4=audioResumed idx=${currentIndex}`),
       (err) => {
         showKokoroError(`Audio resume failed: ${err?.message || err}. Click Retry Kokoro.`, { playback: true });
         stopPlayback();
@@ -1933,6 +2076,10 @@ document.getElementById('rules-save-btn')?.addEventListener('click', () => {
     visionLayoutMode = visionSel.value;
     localStorage.setItem('rr-vision-mode', visionLayoutMode);
     if (visionLayoutCheckbox) visionLayoutCheckbox.checked = visionLayoutMode !== 'off';
+    if(currentPdfDoc && extracted.length && !extracting){
+      if(visionLayoutMode==='on')void classifyDocument(currentPdfDoc,extracted,documentId,currentPdfHash);
+      else installQueue(parsePages(extracted).chunks,true);
+    }
   });
   clearBtn?.addEventListener('click', () => {
     clearCacheBtn.click();

@@ -1,6 +1,6 @@
 import {science} from './science.js';
 import {regions,gridRows,tableRange,explainEquation} from './paper.js';
-import { formatFormulaReplacement } from './layout-mapper.js';
+import { maskPage, formatFormulaReplacement } from './layout-mapper.js';
 /**
  * Always-on deterministic Academic Paper Sanitizer & Column-Aware Extractor
  * for `/web` companion app — mirroring the exact native Dart rules:
@@ -417,7 +417,8 @@ export function buildSanitizedChunksFromPages(
   for (const pg of pages) {
     const sizes = pg.lines.map(l => l.fontSize || 10).sort((a,b) => a-b);
     const typical = sizes[Math.floor(sizes.length/2)];
-    const filtered = pg.lines.filter(l => {
+    const body=pg.boxes?.length?maskPage(pg.lines,pg.boxes,{footnotes,skipHeadersFooters}):pg.lines;
+    const filtered = body.filter(l => {
       const t = l.text.trim();
       if (skipHeadersFooters && marginKey(l) && (PAGE_NUM_ONLY_RE.test(t) ||
           (margins.get(marginKey(l)) >= 2 && !(pg.pageNumber === 1 && l.fontSize > typical)))) return false;
@@ -739,12 +740,12 @@ export function buildSanitizedChunksFromPages(
       /[=+×−∑]$/.test(t) && !/[a-z]{4}/i.test(t) &&
       /^[\dα-ωA-Za-z^()+*/=∑∫× .−-]+$/.test(continuation.text)&&!/[a-z]{4}/i.test(continuation.text);
     const formula=wraps?t+' '+continuation.text:t;
-    const explanation=explainEquation(formula);
+    const explanation=l.formulaPointer||explainEquation(formula);
     if(explanation){
       if(wraps)i++;
       flushParagraph();
       if(equations && equationMode !== 'skip'){
-        const text = equationMode === 'pointer' ? formatFormulaReplacement(formula) : explanation;
+        const text = l.formulaPointer || (equationMode === 'pointer' ? formatFormulaReplacement(formula) : explanation);
         chunks.push({id:chunks.length,kind:'equation',originalText:formula,pageNumber:l.pageNumber,displayText:text,spokenText:prepareSpokenText(text),rects:wraps?[l,continuation]:[l],isFigureOrTable:false});
       }
       continue;

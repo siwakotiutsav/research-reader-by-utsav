@@ -22,9 +22,9 @@ return route.fulfill({path:'web/dist'+(path==='/'?'/index.html':path)});
 await page.goto('https://reader.test/?readerMetrics');
 await page.setInputFiles('#pdf-input',{name:'fixture.pdf',mimeType:'application/pdf',buffer});
 await page.waitForFunction(()=>document.querySelectorAll('canvas').length===12);
-await page.waitForFunction(()=>document.querySelector('#prebake-badge').textContent.includes('90 s ready'));
+await page.waitForFunction(()=>document.querySelector('#prebake-badge').textContent.includes('60 s ready'));
 assert.equal(await page.textContent('#play-btn'),'Listen');
-assert.equal(await page.evaluate(()=>window.readerMetrics.synthesisMs.count),45);
+assert.equal(await page.evaluate(()=>window.readerMetrics.synthesisMs.count),30);
 console.log(await page.evaluate(()=>[window.readerMetrics,document.querySelector('#position').max,[...document.querySelectorAll('canvas')].filter(c=>c.width>300).length]));
 for(const width of [1366,768,390,320]){
  await page.setViewportSize({width,height:800});

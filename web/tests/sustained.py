@@ -65,7 +65,7 @@ with ThreadingHTTPServer(
         )
         p.locator("#pdf-input").set_input_files(paper)
         p.wait_for_function(
-            "readerMetrics.audio?.ahead >= (navigator.deviceMemory<=2 ? 60 : 90)",
+            "readerMetrics.audio?.ahead >= 60",
             timeout=340000,
         )
         print(

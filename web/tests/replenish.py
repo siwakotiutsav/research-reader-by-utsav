@@ -29,6 +29,7 @@ paper = dict(name="reserve.pdf", mimeType="application/pdf", buffer=pdf.getvalue
 
 # A hung WebGPU worker must be replaced. Shorten only its watchdog.
 script = """
+localStorage.setItem('rr-buffer-target','90');
 localStorage.setItem('rr-backend','webgpu');
 const delay=window.setTimeout;
 window.setTimeout=(fn,ms,...args)=>delay(fn,ms===90000?350:ms,...args);

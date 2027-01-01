@@ -61,6 +61,7 @@ with ThreadingHTTPServer(
             "(n)=>(readerMetrics.playToPlayingMs?.count||0)>n", arg=count, timeout=95000
         )
         page.wait_for_timeout(200)
+        assert page.evaluate("readerMetrics.playToPlayingMs.count>0 && readerMetrics.cacheHit.count>0")
         print(
             "METRICS",
             i,

@@ -8,10 +8,11 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test tests/web-companion.test.mjs tests/v33.test.mjs tests/v40.test.mjs tests/v41.test.mjs tests/v42.test.mjs tests/v43.test.mjs tests/v431.test.mjs tests/v44.test.mjs tests/hotfix.test.mjs"
+    "test": "node --test tests/web-companion.test.mjs tests/v33.test.mjs tests/v40.test.mjs tests/v41.test.mjs tests/v42.test.mjs tests/v43.test.mjs tests/v431.test.mjs tests/v44.test.mjs tests/hotfix.test.mjs tests/v45.test.mjs"
   },
   "dependencies": {
     "kokoro-js": "^1.2.1",
+    "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
     "pdfjs-dist": "^4.10.38"
   },
   "devDependencies": {
