@@ -2008,9 +2008,6 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
     if (wasActive) {
       await playCurrentSegment();
-      if (load == _loadId && !_isDisposed) {
-        unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
-      }
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -2044,9 +2041,6 @@ class NarrationController extends ChangeNotifier {
 
     if (wasActive) {
       await playCurrentSegment();
-      if (load == _loadId && !_isDisposed) {
-        unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
-      }
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
