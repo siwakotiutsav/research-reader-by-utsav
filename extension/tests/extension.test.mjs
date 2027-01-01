@@ -10,10 +10,10 @@ import {
 } from '../src/extractor.js';
 import { DEFAULT_THEME_MODE, SITE_PALETTES } from '../../web/src/palettes.js';
 
-test('Manifest V3 is valid and versioned 4.4.0 with sidePanel and contextMenus (zero Ollama host permission)', () => {
+test('Manifest V3 is valid and versioned 4.5.0 with sidePanel and contextMenus (zero Ollama host permission)', () => {
   const manifest = JSON.parse(readFileSync(resolve('manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '4.4.0');
+  assert.equal(manifest.version, '4.5.0');
   assert.ok(manifest.permissions.includes('sidePanel'));
   assert.ok(manifest.permissions.includes('contextMenus'));
   assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
@@ -22,7 +22,7 @@ test('Manifest V3 is valid and versioned 4.4.0 with sidePanel and contextMenus (
 
   const fx = JSON.parse(readFileSync(resolve('manifest.firefox.json'), 'utf8'));
   assert.equal(fx.manifest_version, 3);
-  assert.equal(fx.version, '4.4.0');
+  assert.equal(fx.version, '4.5.0');
   assert.ok(fx.browser_specific_settings?.gecko?.id);
 });
 

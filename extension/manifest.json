@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Research Reader by Utsav",
-  "version": "4.4.0",
+  "version": "4.5.0",
   "description": "Fast, clean Manifest V3 Side Panel that reads any webpage, arXiv paper, selection, plain text, Markdown, or PDF locally with Kokoro (af_heart).",
   "permissions": [
     "sidePanel",

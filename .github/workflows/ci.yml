@@ -2,7 +2,7 @@ name: CI — Analyze & Test
 
 on:
   push:
-    branches: [main, codex/v4.2.0, codex/web-4.2.1]
+    branches: [main, codex/v4.2.0, codex/web-4.2.1, codex/recovery-4.5]
   pull_request:
     branches: [main]
 

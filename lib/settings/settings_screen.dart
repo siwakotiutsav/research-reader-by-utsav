@@ -651,7 +651,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     SwitchListTile(
                       title: const Text('Smart preparation'),
                       subtitle: const Text(
-                        'Prepare up to eight clips while you read. Listen starts as soon as the requested clip is available. Turn off for Battery Saver.',
+                        'Prepare about a minute of audio while you read. Listen starts as soon as the requested clip is available. Turn off for Battery Saver.',
                       ),
                       value: nSet.smartPreparation,
                       onChanged: nSet.downloadFullAudioForOffline

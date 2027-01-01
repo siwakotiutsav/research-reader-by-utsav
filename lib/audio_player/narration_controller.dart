@@ -123,6 +123,12 @@ class ResearchAudioHandler extends BaseAudioHandler {
   Future<void> skipToPrevious() => onSkipPrevious();
 }
 
+void _traceAudio(String message) {
+  if (kDebugMode && const bool.fromEnvironment('READER_METRICS')) {
+    debugPrint('${DateTime.now().microsecondsSinceEpoch} $message');
+  }
+}
+
 /// Lean, speed-first audiobook narration controller backed by:
 /// - Persistent singleton [TtsWorkerIsolate] for Kokoro-ONNX (`af_heart`) / Piper
 ///   (loaded once, cached in memory; switching Kokoro voices never reloads)
@@ -344,7 +350,7 @@ class NarrationController extends ChangeNotifier {
       _bakedChunkWavs.containsKey(i) || _prefetchRingBuffer.containsKey(i);
 
   int get bufferedMs => _reserve.contiguousMs(
-    _currentIndex + (isPlaying ? 1 : 0),
+    firstAhead,
     _queue.length,
     _isChunkReady,
     activeRemainingMs: _activeRemainingMs,
@@ -437,17 +443,6 @@ class NarrationController extends ChangeNotifier {
           }
           final initial = opening && !isPlaying;
           final first = _currentIndex + (initial ? 0 : 1);
-          if (initial &&
-              (_reserve.contiguousMs(first, _queue.length, _isChunkReady) >=
-                      16000 ||
-                  _reserve.contiguousChunkCount(
-                        first,
-                        _queue.length,
-                        _isChunkReady,
-                      ) >=
-                      8)) {
-            break;
-          }
           final shouldKeepFilling = _reserve.needsMoreAhead(
             first,
             _queue.length,
@@ -517,6 +512,7 @@ class NarrationController extends ChangeNotifier {
     }());
   }
 
+  int _lastReserveCheck = -1;
   Duration _segmentPosition = Duration.zero;
   Duration _segmentDuration = Duration.zero;
   DateTime? _sleepTimerEndsAt;
@@ -745,7 +741,7 @@ class NarrationController extends ChangeNotifier {
     return _activePaper?.id ?? 'paper';
   }
 
-  Future<void> _hydrateFromPersistentPaperCache() async {
+  Future<void> _hydrateFromPersistentPaperCache({int? only}) async {
     if (_activePaper == null || _queue.isEmpty) return;
     final voice = VoiceCatalog.findById(_settings.selectedVoiceId);
     if (voice.engineType == VoiceEngineType.systemNative) return;
@@ -758,6 +754,7 @@ class NarrationController extends ChangeNotifier {
       pdfSha256: _activePaperHashKey(),
       voiceId: expectedVoiceId,
       expectedSpeed: expectedSpeed,
+      verify: false,
     );
     if (manifest == null ||
         manifest.chunks.isEmpty ||
@@ -771,6 +768,7 @@ class NarrationController extends ChangeNotifier {
 
     for (final entry in manifest.chunks.entries) {
       final idx = entry.key;
+      if (only != null && idx != only) continue;
       final cached = entry.value;
       if (idx < 0 || idx >= _queue.length) continue;
       final segment = _queue[idx];
@@ -1018,6 +1016,13 @@ class NarrationController extends ChangeNotifier {
     _playerPosSub = player.onPositionChanged.listen((pos) {
       if (!identical(_audioPlayer, player)) return;
       _segmentPosition = pos;
+      if (isPlaying && _fill == null && pos.inSeconds != _lastReserveCheck) {
+        _lastReserveCheck = pos.inSeconds;
+        if (_currentIndex + 1 < _queue.length &&
+            bufferedMs < SpeechBuffer.minTargetMs) {
+          _fillReserve();
+        }
+      }
       notifyListeners();
     });
     _playerDurSub = player.onDurationChanged.listen((dur) {
@@ -1029,7 +1034,7 @@ class NarrationController extends ChangeNotifier {
       if (!identical(_audioPlayer, player)) return;
       final lower = msg.toLowerCase();
       if (lower.contains('error') || lower.contains('failed')) {
-        debugPrint('[RR Audio] AudioPlayer log error: $msg');
+        _traceAudio('[RR Audio] AudioPlayer log error: $msg');
         if (_status == PlaybackStatus.playing) {
           _status = PlaybackStatus.error;
           _statusMessage = 'Audio playback error: $msg';
@@ -1049,7 +1054,7 @@ class NarrationController extends ChangeNotifier {
       final session = await AudioSession.instance;
       await session.setActive(true);
     } catch (e) {
-      debugPrint('[RR Audio] AudioSession setActive failed: $e');
+      _traceAudio('[RR Audio] AudioSession setActive failed: $e');
     }
   }
 
@@ -1099,7 +1104,7 @@ class NarrationController extends ChangeNotifier {
         } catch (_) {}
       }
     } catch (e) {
-      debugPrint('[RR Audio] _initAudioSubsystem failed: $e');
+      _traceAudio('[RR Audio] _initAudioSubsystem failed: $e');
     }
   }
 
@@ -1230,14 +1235,19 @@ class NarrationController extends ChangeNotifier {
     _prebakedIndices.clear();
     _bakedChunkWavs.clear();
     if (_settings.smartPreparation && !autoPlay) _prepareIdle();
-    // Finish restoring compatible legacy entries before an explicit autoplay.
-    // Smart prefetch runs independently while the manifest is checked.
-    await _hydrateFromPersistentPaperCache();
+    // Validate just the requested legacy entry first. Avoid opening every
+    // audio file before the user can hear a paper with a long history.
+    await _hydrateFromPersistentPaperCache(
+      only: autoPlay ? _currentIndex : null,
+    );
     if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
     if (autoPlay && _queue.isNotEmpty) {
       await playCurrentSegment();
+      if (load == _loadId && !_isDisposed) {
+        unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
+      }
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -1282,14 +1292,19 @@ class NarrationController extends ChangeNotifier {
     _status = PlaybackStatus.idle;
     _statusMessage = null;
     if (_settings.smartPreparation && !autoPlay) _prepareIdle();
-    // Finish restoring compatible legacy entries before an explicit autoplay.
-    // Smart prefetch runs independently while the manifest is checked.
-    await _hydrateFromPersistentPaperCache();
+    // Validate just the requested legacy entry first. Avoid opening every
+    // audio file before the user can hear a paper with a long history.
+    await _hydrateFromPersistentPaperCache(
+      only: autoPlay ? _currentIndex : null,
+    );
     if (load != _loadId || _isDisposed) return;
     notifyListeners();
 
     if (autoPlay && _queue.isNotEmpty) {
       await playCurrentSegment();
+      if (load == _loadId && !_isDisposed) {
+        unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
+      }
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -1516,7 +1531,7 @@ class NarrationController extends ChangeNotifier {
     _activeCancelToken = cancelToken;
 
     final segment0 = _queue[_currentIndex];
-    debugPrint(
+    _traceAudio(
       '[RR Audio] t0=playTrigger idx=$_currentIndex advancing=$advancing cached=$hasInstantCachedWav chars=${segment0.spokenText.length}',
     );
     _atFrontier = false;
@@ -1563,7 +1578,7 @@ class NarrationController extends ChangeNotifier {
             }
           }
           if (wavFile == null) {
-            debugPrint(
+            _traceAudio(
               '[RR Audio] t1=chunkQueued idx=$_currentIndex voice=${voice.id} modelDir=$modelDir',
             );
           }
@@ -1581,7 +1596,7 @@ class NarrationController extends ChangeNotifier {
             final reason =
                 _neuralBackend.lastError ??
                 'Kokoro synthesis returned no audio samples.';
-            debugPrint('[RR Audio] ERROR idx=$_currentIndex reason=$reason');
+            _traceAudio('[RR Audio] ERROR idx=$_currentIndex reason=$reason');
             _status = PlaybackStatus.error;
             _statusMessage = 'Kokoro synthesis failed: $reason';
             notifyListeners();
@@ -1642,7 +1657,7 @@ class NarrationController extends ChangeNotifier {
               return;
             }
           }
-          debugPrint(
+          _traceAudio(
             '[RR Audio] t4=audioStarted idx=$_currentIndex durationMs=$measuredMs file=${wavFile.path}',
           );
           _status = PlaybackStatus.playing;
@@ -1699,7 +1714,7 @@ class NarrationController extends ChangeNotifier {
       if (token != _playbackSessionToken) return;
       _status = PlaybackStatus.error;
       _statusMessage = 'Narration chunk failed safely: $e';
-      debugPrint('[RR Audio] ERROR exception idx=$_currentIndex: $e');
+      _traceAudio('[RR Audio] ERROR exception idx=$_currentIndex: $e');
       notifyListeners();
     }
   }
@@ -1729,7 +1744,7 @@ class NarrationController extends ChangeNotifier {
         final ms = SpeechBuffer.wavDurationMs(bytes);
         if (ms > 0 && epoch == _cacheVoiceEpoch) {
           _reserve.recordDuration(chunkIndex, ms);
-          debugPrint(
+          _traceAudio(
             '[RR Audio] t3=cacheHit idx=$chunkIndex bytes=${bytes.length} durationMs=$ms',
           );
           return existing;
@@ -1757,7 +1772,7 @@ class NarrationController extends ChangeNotifier {
     final share = Completer<({File file, int durationMs})?>();
     _syntheses[sharedKey] = share.future;
     try {
-      debugPrint(
+      _traceAudio(
         '[RR Audio] t2=synthStart idx=$chunkIndex voice=${voice.id} chars=${segment.spokenText.length} priority=${priority.name}',
       );
       final result = await _neuralBackend.synthesize(
@@ -1779,7 +1794,7 @@ class NarrationController extends ChangeNotifier {
           _activePaper == null) {
         return null;
       }
-      debugPrint(
+      _traceAudio(
         '[RR Audio] t3=pcmReturned idx=$chunkIndex bytes=${result.wavBytes.length} sampleRate=${result.sampleRate} durationMs=${result.durationMs} inferMs=${elapsed.elapsedMilliseconds}',
       );
 
@@ -1993,6 +2008,9 @@ class NarrationController extends ChangeNotifier {
     notifyListeners();
     if (wasActive) {
       await playCurrentSegment();
+      if (load == _loadId && !_isDisposed) {
+        unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
+      }
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {
@@ -2026,6 +2044,9 @@ class NarrationController extends ChangeNotifier {
 
     if (wasActive) {
       await playCurrentSegment();
+      if (load == _loadId && !_isDisposed) {
+        unawaited(_hydrateFromPersistentPaperCache().catchError((Object _) {}));
+      }
     } else if (_settings.downloadFullAudioForOffline &&
         _queue.isNotEmpty &&
         _prebakedIndices.length < _queue.length) {

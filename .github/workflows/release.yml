@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v4.4.0)'
+        description: 'Release tag (e.g. v4.5.0)'
         required: true
-        default: 'v4.4.0'
+        default: 'v4.5.0'
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.4.0' }}
+  RELEASE_TAG: ${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v4.5.0' }}
 
 jobs:
   verify:
@@ -288,7 +288,7 @@ jobs:
 
           **Read research. Naturally.**
 
-          ### What's New in v4.4.0
+          ### What's New in v4.5.0
           - **Clause-Level Instant First Chunk (`~50–100 chars`):** Opening sentences split cleanly at commas, semicolons, and em-dashes across `/web`, `/extension`, and Flutter for minimal TTFB before ramping smoothly to full sentences for natural prosody.
           - **Floating "Return to Text" Pill:** Manually scrolling away while reading surfaces a subtle **Return to Text** pill that jumps smoothly back to the active sentence on both `/web` and Flutter.
           - **`crossOriginIsolated` Diagnostic Warning & Full Release Hardening:** TTS workers clearly warn when running single-threaded WASM (`q8`) without COOP/COEP isolation. Retains all `v4.3.x` fixes (`t0 → t4` diagnostics, awaited `AudioContext.resume()`, visible error banners + **Retry**, double-click/double-tap jump, MV3 `'wasm-unsafe-eval'` CSP + local bundled WASM, 60s concurrent prefetch + SHA-256 cache, multi-page loading, column-first order, `Picture`/`Table`/`Formula` masking, `7–10%` → `"7 to 10 percent"`, and root `manifest.json` in extension zip).

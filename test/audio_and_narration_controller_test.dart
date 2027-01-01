@@ -302,7 +302,8 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(controller.isPlaying, isFalse);
-      expect(controller.prebakedChunkCount, inInclusiveRange(1, 8));
+      expect(controller.prebakedChunkCount, inInclusiveRange(9, 50));
+      expect(controller.bufferedMs, greaterThan(0));
       final opening = fakeBackend.synthesizedTexts.first;
       await controller.resume();
       expect(controller.isPlaying, isTrue);
