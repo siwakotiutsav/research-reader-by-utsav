@@ -23,6 +23,14 @@ self.addEventListener('fetch',event => {
   if(request.method!=='GET'||!request.url.startsWith(self.registration.scope))return;
   event.respondWith((async()=>{
     const cache=await caches.open(name);
-    return (await cache.match(request,{ignoreSearch:true})) || fetch(request);
+    const response=(await cache.match(request,{ignoreSearch:true})) || await fetch(request);
+    // Pages cannot set these headers. Isolate controlled navigations and their
+    // dedicated workers so ONNX can use SharedArrayBuffer on subsequent visits.
+    if (!response.ok || !['document','worker','sharedworker'].includes(request.destination))
+      return response;
+    const headers=new Headers(response.headers);
+    headers.set('Cross-Origin-Embedder-Policy','require-corp');
+    if(request.destination==='document')headers.set('Cross-Origin-Opener-Policy','same-origin');
+    return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
   })());
 });

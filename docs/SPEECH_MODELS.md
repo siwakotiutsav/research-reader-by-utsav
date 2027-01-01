@@ -14,6 +14,6 @@ The worker checks sample rate, finite values, level, clipping, DC offset and fir
 
 An RTF of 1 means generating one second of audio takes one second. Multiply by playback speed to estimate demand. Above 1, fresh synthesis will eventually exhaust a finite reserve. Prepare the entire paper before listening for the most reliable playback on a slower CPU.
 
-First use needs a network connection for model and voice assets. Allow warm-up before judging performance. Production Pages does not provide cross-origin isolation in the tested configuration, so do not assume multithreaded WASM. The [benchmark](4.2-performance.md) used single-threaded WASM.
+First use needs a network connection for model and voice assets. Allow warm-up before judging performance. The first visit to GitHub Pages can use single-threaded WASM. Once the service worker controls navigation, reloading enables cross-origin isolation in supported browsers. The [benchmark](4.2-performance.md) used single-threaded WASM.
 
 For travel, disable clear-on-close, select **Download full audio offline**, wait for completion, then test reopening the same PDF offline in the same profile. Changing pronunciation or voice may require new audio. Clearing browser data removes cached resources.

@@ -54,6 +54,7 @@ def verify(browser, root):
     page.evaluate("localStorage.useReal='1'")
     ctx.set_offline(True)
     page.reload()
+    assert page.evaluate("crossOriginIsolated")
     page.locator('#pdf-input').set_input_files(paper)
     page.wait_for_function("document.querySelector('#now-reading-sub').textContent.includes('group 1')")
     page.click('#play-btn')
